@@ -46,13 +46,25 @@ Step-by-step checks for the firmware, the radar frames stream (phase P1) and the
 
    Expected: every line `ok`, last line `ALL PASSED`, exit code 0.
 
-2. Firmware build:
+2. Host test of the spectrum core (`include/spectrum_dsp.h`, `src/spectrum_dsp.cpp`): band edges and bin mapping (the warped axis: 7 columns below 500 Hz, no band narrower than 1.5 bins, at 44.1 / 48 / 32 / 22.05 / 8 kHz), tilt, smoothing, the automatic gain (steady tone, loud bass with quiet treble at three loudness levels, steps up and down in level, silence, a signal below the floor, and its three moves: noise after music is not raised into view, a wake-up starts at 14 rows), peak steps, bar row mapping (solid bars, 0..16 rows), and a synthetic-tone chain, compared with reference values from the formulas in `tools/tests/spectrum_reference.py`. Needs a C or C++ compiler, `make` and Python 3:
+
+   ```bash
+   python3 -I -B tools/tests/spectrum_reference.py --check   # the reference header is up to date
+   make -C test/host                                         # build and run (g++)
+   make -C test/host CXX=gcc LANGOPT="-x c -std=c99"         # with only a C compiler (the sources are C99 / C++ compatible)
+   ```
+
+   Expected: `60144 checks, 0 failed` and `ALL PASSED`.
+
+   Optional, about 20 s: `python3 -I -B tools/tests/spectrum_reference.py --music` runs music-like input (pink noise, a kick drum, a bass line) at -30, -18 and -6 dBFS RMS through the model of the chain as it was before 2026-11-25 and as it is now, and prints the mean bar height per column and how often a column shows 16 rows. Expected now: the same picture at all three levels (mean 9.0-9.1 rows, loudest column about 13 rows), 0 % of the ticks with a column at 16 rows (before: 74-100 % for the bass columns at -6 dBFS RMS). `--panel` (about 2 minutes) runs the test signals of section 9 through the same model together with the sleep logic (wake delay, settled columns, sweep, burst, level switch, noise after music, wake-up); the expected readings of section 9 are its output.
+
+3. Firmware build:
 
    ```bash
    pio run
    ```
 
-   Expected: `[SUCCESS]`, RAM about 17.6 %, flash about 36.4 %, no warnings from `src/` or `include/` (the `FFTReal.h` warnings come from the audio-tools library). If PlatformIO only installs packages and exits, run it again. The image is `.pio/build/seeed_xiao_esp32s3/firmware.bin`.
+   Expected: `[SUCCESS]`, RAM 70148 B (21.4 %), flash 1148330 B (36.5 %), no warnings from `src/` or `include/` (the `FFTReal.h` warnings come from the audio-tools library). If PlatformIO only installs packages and exits, run it again. The image is `.pio/build/seeed_xiao_esp32s3/firmware.bin`.
 
 ## 3. Flashing
 
@@ -175,10 +187,10 @@ mosquitto_sub -h <broker> -u <user> -P "$MQTT_PASSWORD" -v -t 'led_matrix_node/r
 
    | Image | RAM | Flash |
    |---|---|---|
-   | default (`.pio/build/seeed_xiao_esp32s3/firmware.bin`) | 57652 B (17.6 %) | 1143882 B (36.4 %), the P1 numbers exactly |
-   | rev2 (`.pio/build/seeed_xiao_esp32s3_rev2/firmware.bin`) | 58972 B (18.0 %), +1320 B | 1178754 B (37.5 %), +34872 B |
+   | default (`.pio/build/seeed_xiao_esp32s3/firmware.bin`) | 70148 B (21.4 %) | 1148330 B (36.5 %) |
+   | rev2 (`.pio/build/seeed_xiao_esp32s3_rev2/firmware.bin`) | 71468 B (21.8 %), +1320 B | 1183090 B (37.6 %), +34760 B |
 
-   The default image has no radar code at all: `xtensa-esp-elf-nm` on its `firmware.elf` shows no `radarPower*` / `radarStatusSnapshot` symbol, and `strings .pio/build/seeed_xiao_esp32s3/firmware.bin | grep -c radar/power` prints `0` (the rev2 image: 3). To prove that the default image is the P1 firmware, build `git archive HEAD` of the P1 commit into an empty folder and compare every `.pio/build/seeed_xiao_esp32s3/src/*.cpp.o` with `xtensa-esp-elf-size -A` and `xtensa-esp-elf-objdump -dr`: all project objects are identical, `radar_power.cpp.o` has only zero-size sections, and the only difference in `firmware.elf` is the length of build-folder paths inside the audio-tools assert strings (`.rodata`). The numbers in the table are those of the repository folder `C:/dev/my/LedMatrixSensorNode`; another folder changes the flash size by a few bytes for that reason.
+   The default image has no radar code at all: `xtensa-esp-elf-nm` on its `firmware.elf` shows no `radarPower*` / `radarStatusSnapshot` symbol, and `strings .pio/build/seeed_xiao_esp32s3/firmware.bin | grep -c radar/power` prints `0` (the rev2 image: 3). The size figures are those of this repository folder; another folder changes the flash size by a few bytes (build-folder paths inside the audio-tools assert strings).
 
 3. **Flash the rev2 image** (only on the reworked board). By USB, `pio run -e seeed_xiao_esp32s3_rev2 -t upload`, or over WiFi as in section 3 with the rev2 path:
 
@@ -302,3 +314,28 @@ mosquitto_sub -h <broker> -u <user> -P "$MQTT_PASSWORD" -v -t 'led_matrix_node/r
 12. **One live week** (rev2, the schedule ON, the window 00:00-06:00). In the history of 'Radar state' there is exactly one OFF and one ON per night, at 00:00 and 06:00 (each within a couple of seconds); no unexpected reset (the web page's uptime and the `b` boot id in the frames); no misdecoded button press; the 24 h frames check of step 9 passes; and, if the learner of section 7 runs, it treats those hours as censored (no stays, no empty-room evidence) and shows its zones `unavailable` while the radars are off.
 
 **Not verifiable on a PC** (so these are the bench items above): the C++ itself (only the Python models and the source-link checks ran), GPIO9 across `ESP.restart()`, the real RADAR_5V fall time against `RADAR_OFF_SETTLE_MS`, the stack headroom of RadarPower and MqttTask, the watchdog across a 60 s upload, the empty retained publish on the real broker, the ladder levels on the real cable, and the HA entity ids.
+
+## 9. Spectrum analyzer (fixed look): one test round, about 15 minutes
+
+The analyzer has one fixed look (README, *Audio Spectrum Analyzer*): 24 bands 30 Hz - 16 kHz on a warped axis (7 columns below 500 Hz), tilt +3 dB/octave, smoothing 0.7, automatic gain (48 dB range, the loudest band at about 14 rows), solid bars of 16 rows, peaks 500 ms hold then falling, green/yellow/red. There are no options, MQTT keys or HA entities to test. Test with tones, so the expected result can be stated. Serve a WAV stream the node can fetch (the URL in `secrets.h`), for example with ffmpeg's built-in server (stops after one client; restart it for each tone):
+
+```bash
+# 1 kHz sine, mono, 44.1 kHz. ffmpeg's sine source has an amplitude of 0.125 = -18 dBFS; volume=12dB makes it 0.5 = -6 dBFS
+ffmpeg -re -f lavfi -i "sine=frequency=1000:sample_rate=44100" -af volume=12dB -ac 1 -c:a pcm_s16le -f wav -listen 1 http://0.0.0.0:8000/stream.wav
+# pink noise (no -af):  -f lavfi -i "anoisesrc=color=pink:amplitude=0.3:sample_rate=44100"
+# sweep (no -af):       -f lavfi -i "aevalsrc='0.5*sin(2*PI*30*20/log(533.33)*(exp(t*log(533.33)/20)-1))':s=44100:d=20"
+#                       (30 Hz to 16 kHz in 20 s, the same time for every octave, then the stream ends)
+```
+
+**Keep `-af volume=12dB` on every tone.** The sleep rule (unchanged) wakes the bars only when the 2 s average of the frame level passes its threshold, and a lone sine at ffmpeg's default -18 dBFS sits right on it: at 1 kHz the bars appear only after about 6 s, at 60 Hz never. At -6 dBFS every tone shows its first rows after about 0.6 s and is at full brightness after about 0.8 s (the sweep after about 1.1 s). The height no longer depends on the level, so louder is always fine. These ffmpeg lines were not run when this was written (no ffmpeg on that PC); the readings come from the model fed with the same signals (`spectrum_reference.py --panel`).
+
+1. **Band positions.** A 1 kHz sine at -6 dBFS: columns 9 and 10 (counted from 0 on the left; 1 kHz is the edge between them), both 14 rows high as solid bars (no dark rows; green, then yellow, two red rows at the top), blue peak dots above them; all other columns at most 2 rows. The bars fade in over 0.25 s at 14 rows; they do not overshoot. 100 Hz: column 1 with 13 rows and column 2 with 14 (the bass FFT's bins are 21.5 Hz wide and the tilt favours the upper neighbour), column 0 about 9 rows. 60 Hz: column 0 with 13 rows, column 1 with 14, column 2 about 6. 250 Hz: column 4 with 14 rows, column 3 about 11, column 5 about 5. 500 Hz: columns 6 and 7 with 14 and 13 rows (the edge between the two FFTs). 10 kHz: column 21, 14 rows. Each tone is within +-1 column and +-2 rows of this; a tone that appears in several far columns, or never, is a fault.
+   **Automatic gain.** The same tones at full scale (`-af volume=18dB`) settle at the same 14 rows. Switching between loud and quiet while the stream runs (`-af "volume=18dB,volume='if(lt(mod(t,20),10),1,0.25)':eval=frame"`: full scale for 10 s, 12 dB down for 10 s): on the way down the bar drops to about 10 rows, is at 12 rows after about 2 s, 13 after about 4 s and 14 again after about 7 s; on the way up it jumps to the top row for about 0.1 s and is back at 14 rows within 0.3 s. (A lone tone cannot be tested quiet: below about -18 dBFS it is under the sleep threshold and the bars stay dark or fade out, as before. Quiet music is the test for that, step 4.)
+2. **Sweep.** The bars appear about 1 s after the start (the sweep is at about 40 Hz then). The bright column moves smoothly left to right at 14 rows, with no jump of more than two columns and no gap at columns 6-7 (about 500 Hz, the split between the two FFTs; it is there at about 9 s). Highest column at 2, 4, 6, 8, 10, 12, 14, 16, 18 s: 1, 2, 3, 5, 8, 11, 14, 17, 20. So the 7 bass columns (30-500 Hz) take the first 9 of the 20 seconds, although that range is 4 of the 9 octaves: about 1.7 columns per octave in the bass, 3.4 above 1 kHz.
+3. **Noise.** Pink noise: all 24 columns lit at about the same height, 12-13 rows (the tilt makes pink noise flat); no step between columns 6 and 7 (about 500 Hz, the split between the two FFTs). White noise (`color=white`) rises from about 5 rows on the left to about 14 on the right. The height does not depend on `amplitude`. Silence (stop ffmpeg): the bars fade out over about 2 s, then the clock returns, as before the port. If your source keeps sending a noise floor instead of digital silence (an analogue input, some lossy codecs), pause real music on it: the bars drop within 0.3 s and nothing may creep back up in the treble columns during the following seconds, until the clock returns.
+4. **Smoothing and peaks.** A full-scale tone burst, 0.5 s on and 1 s off (`-af "volume=18dB,volume='if(lt(mod(t,1.5),0.5),1,0)':eval=frame"`; a quieter or shorter burst stays under the sleep threshold and shows nothing): the bar rises and falls within a few frames (smoothing 0.7: a fall of about 0.2-0.3 s; the automatic gain does not hold it up); the peak dot stays at the burst's height for about 500 ms, then falls faster and faster (gone about 0.35-0.4 s after the hold ends, like the dots before the port). The bar touches rows 15-16 for the first 0.1-0.2 s of each burst and then stands at 14: during the silent second the reference has sunk a little.
+   **Music.** Loud and quiet tracks, or the same track at different stream volumes, fill the panel alike: the loudest columns around 12-14 rows, the left (bass) columns not stuck at 16 rows, mids and highs clearly visible. After a loud passage ends, a quiet one grows back to full height within a few seconds. A new track after a pause long enough for the clock to return fades in at its normal height, with no flash to the top row and no peak dot stuck on row 16.
+5. **No options.** `mosquitto_sub -v -t 'led_matrix_node/spectrum/#'` shows nothing after a reconnect, no `spectrum_*` entities appear in Home Assistant (remove retained ones from an earlier build with an empty retained publish on their `homeassistant/<component>/Led_Matrix_Node_{id}/spectrum_<key>/config` topics), and the node's other MQTT behaviour (sensor states every 10 s, display commands) is unchanged.
+6. **Load.** With a stereo 48 kHz stream of music (the largest normal case): no flicker of the panel (the MatrixEngine must not be disturbed), the clock returns after the music stops, `mosquitto_sub -v -t 'led_matrix_node/#'` keeps delivering the sensor states every 10 s, no watchdog reset in 30 minutes. Note the free heap and the `StreamIngest` stack high-water mark (8192 B) once.
+
+Not verifiable on a PC: the panel's look, the CPU load on both cores and the free heap. The numbers in steps 1-4 follow from the formulas (host test) and were not seen on the real panel when this round was written: correct a figure here if the panel shows something different and the host test still passes.
