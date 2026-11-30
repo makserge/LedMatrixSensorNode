@@ -30,6 +30,7 @@ from .observation import MIN_BOOT_WALL_MS, Censor, Observation, TrackFrames
 from .p5state import P5State
 from .p6state import Zone6, variant_id
 from .p7state import Zone7
+from .quality import Quality
 from .zoneeval import ZoneEval
 from .params import DEFAULT_P5, DEFAULT_P6, DEFAULT_P7, DEFAULT_PARAMS, P5Params, P6Params, P7Params, Params
 from .review import ReviewModel, hhmm
@@ -97,6 +98,7 @@ class Learner:
         self.p7_errors = 0                                 # failed P7 nightly steps since start (RAM, spec 4.1)
         self.p7_own_seen: dict = {}                        # RAM: zid -> ((sid, rev), first run ordinal) of an own modify
         self.p7_requalified: set = set()                   # RAM: moved-from entry keys re-qualified in tonight's gate 7
+        self.quality = Quality(self.zone7)                # 0.7.3: everyday quality counters (kept in zone7.qt / zone7.qy)
         self.zone7_pruned = 0
         self.p7_radar_dbg: dict = {}                       # RAM: the last radar-moved verdict (hit rates, for the replay)
         self.p7_sp_prev: Optional[dict] = None             # RAM: the hidden-spell lists of the last tuning line
@@ -290,7 +292,7 @@ class Learner:
         self.zone_eval.on_tick(now)
         force = self._p4_step(outs, now, False) or force
         self._status(outs, force, periodic=True)
-        self._zone_outputs(outs)
+        self._zone_outputs(outs, True)
         return self._order(outs)
 
     def _p4_step(self, outs: list, now: int, immediate: bool) -> bool:
@@ -466,6 +468,17 @@ class Learner:
             return RadarMovedView("none", 0, 0, (0, 0, 0), False)
         return radarmoved_mod.view(self)
 
+    def quality_for(self, day_ord: int) -> Optional[dict]:
+        """Read-only (0.7.3, for the daily export): the quality counters of the local day ``day_ord`` (every zone, not capped) and
+        the same pooled over zones, or ``None`` when that day is not held (the app was not running at that midnight)."""
+        z7 = self.zone7
+        for snap in (z7.qy, z7.qt):
+            if snap is not None and snap["d"] == day_ord:
+                return {"date": date.fromordinal(day_ord).isoformat(),
+                        "zones": {zid: dict(row) for zid, row in sorted(snap["z"].items())},
+                        "pooled": Quality.pooled(snap)}
+        return None
+
     def moved_from_count(self) -> int:
         return len(self.zone7.mf)
 
@@ -532,9 +545,13 @@ class Learner:
         if zones:
             self._zones_seen = True
 
-    def _zone_outputs(self, outs: list) -> None:
+    def _zone_outputs(self, outs: list, tick: bool = False) -> None:
         ze = self.zone_eval
-        outs.extend(ze.drain())
+        events = ze.drain()
+        outs.extend(events)
+        notes = ze.drain_notes()
+        if (events or notes or tick) and self.p7on and self.now is not None:        # a tick also freezes the day at midnight
+            self.quality.feed(events, notes, self.tm.local(self.now).date_ord)      # 0.7.3: the everyday quality counters
         st = ze.take_states()
         if st is not None:
             outs.append(st)
@@ -900,7 +917,7 @@ class Learner:
             "zones_total": len(self.review.zones) + len(self.label_list),
             "pending_places": rv["tier2"],
             "learning_paused": self._paused_on,
-            "settings": {name: bool(self.p5.settings.get(name, False)) for name in SETTING_NAMES},
+            "settings": {name: self.p5.setting(name) for name in SETTING_NAMES},
             "pet_spots": sum(1 for s in shadow if s["kind"] == "pet"),
             # P6 (spec 7.2): counts only, no name, no id, no coordinate
             "zones_live": len(self.zone_eval.zones) if self.zone_eval.valid and not self.zone_eval.suspended else 0,
@@ -915,6 +932,7 @@ class Learner:
     def _p7_attributes(self) -> dict:
         """P7 (spec 7.2): counts only, no name, no id, no coordinate; added only when P7 is enabled."""
         z7 = self.zone7
+        today = self.tm.local(self.now if self.now is not None else 0).date_ord
         ids = {z["zid"] for z in self.review.zones} | {lb["id"] for lb in self.label_list}
         ents = [e for zid, e in z7.z.items() if zid in ids]
         rstate = radarmoved_mod.state_name(z7.rm)
@@ -924,6 +942,8 @@ class Learner:
                 "zones_unused": sum(1 for e in ents if e["lo"] >= self.p7params.flag_nights),
                 "zones_recheck": sum(1 for e in ents if e["rc"]),
                 "moved_from": len(z7.mf), "radar_moved": rstate,
+                "zone_quality_today": self.quality.attr(self.quality.today_snapshot(today)),
+                "zone_quality_yesterday": self.quality.attr(self.quality.yesterday_snapshot(today)),
                 "places_probation": self.review.probation_held, "places_recheck_held": self.review.recheck_held}
 
     def _night_attributes(self) -> dict:

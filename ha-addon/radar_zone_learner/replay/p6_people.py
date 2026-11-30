@@ -27,6 +27,7 @@ unseen leave every hour), ``count`` (two and three people in one zone) and ``bus
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 from . import jobs as J
 from . import world as W
@@ -50,6 +51,80 @@ DOOR_ROOM_DIR = (-1.0, 0.0)         # from the door into the room
 DOOR_EXIT_FROM_DAY = 12             # exits at the door start once the door suggestion exists (spec 11.6a: evaluation day 12)
 DOOR_EXIT_DISTS = (3.5, 2.8, 2.1, 1.4, 0.7, 0.2)         # metres from the door at each second of an exit (0.7 m/s, a last step of 0.5 m)
 DOOR_IN_DISTS = (0.2, 0.45, 0.7, 1.4, 2.1, 2.8, 3.5)      # and of a passage into the room (born by the door)
+
+
+@dataclass(frozen=True)
+class StillProfile:
+    """The detection model of a real, seated, still person (0.7.3; default: not used by any job, ``ScriptedPeople`` never reads it).
+
+    ORIGIN: ONE hand test (the 0.7.1 field report: a seated person in a zone, the occupancy flipped on at +2.0 s, off at +6.1 s, on at
+    +13.2 s, off at +23.3 s). The numbers are estimates from that single observation and from the reported symptoms, NOT measured
+    distributions. They are to be recalibrated from a real capture export ('Export debug data' of the app; ``replay/analyze_capture.py``
+    reads captures): dropout and jitter statistics of a seated person, and the rate and length of the outlier detections.
+
+    * ``visible_s``: a person is detected for a time drawn uniformly from this range (10 to 20 s), then ...
+    * ``dropout_s``: ... not detected at all for a time drawn from this range (2 to 10 s), and so on;
+    * ``detect_p``: the probability that a frame of a visible spell lists the person at all (the radar reports a still person on a
+      fraction of its 10 Hz frames; 1.0 = every frame). CALIBRATED: with 1.0 the 0.7.2 rule (one detection outside the area clears the zone)
+      gives 7.3 off/on transitions in the first 25 s of a stay (mean of 20 seeds), the report has 4; with 0.5 it gives 3.6 (min 1, max 7), with 0.3
+      2.5. 0.5 is the value that is closest to the report and still above its count of 'several';
+    * ``jitter_m``: the standard deviation of the position noise of every detection (0.12 m; the world's seated person has 0.03 m);
+    * ``outlier_p``: the probability that a detection is an outlier (multipath, 0.05), which is then at a distance of
+      ``outlier_m`` (0.6 to 1.2 m, uniform) from the true position in a random direction.
+    """
+    visible_s: tuple = (10.0, 20.0)
+    dropout_s: tuple = (2.0, 10.0)
+    detect_p: float = 0.5
+    jitter_m: float = 0.12
+    outlier_p: float = 0.05
+    outlier_m: tuple = (0.6, 1.2)
+
+
+REAL_STILL = StillProfile()
+
+
+class StillPerson:
+    """A person who sits still at ``pos`` (metres) between ``t0_ms`` and ``t1_ms`` (simulated ms) and is detected as ``profile`` says.
+
+    ``__call__(t_ms)`` gives the targets ``[(x, y)]`` of the frame at ``t_ms`` (empty during a dropout and outside the stay). It draws from
+    ``rng`` and keeps the dropout schedule as it goes, so it must be called for increasing times (the 10 Hz frame grid of a feed);
+    the same rng and the same calls give the same detections. ``log`` is the list of ``(t_ms, 'visible'|'dropout')`` spell starts.
+    """
+
+    def __init__(self, rng, pos, t0_ms: int, t1_ms: int, profile: StillProfile = REAL_STILL, start_visible: bool = True):
+        self.rng = rng
+        self.pos = pos
+        self.t0 = t0_ms
+        self.t1 = t1_ms
+        self.pr = profile
+        self.visible = start_visible
+        self.log = []
+        self._until = None
+
+    def _spell(self, t_ms: int) -> None:
+        lo, hi = self.pr.visible_s if self.visible else self.pr.dropout_s
+        self._until = t_ms + int(self.rng.uniform(lo, hi) * 1000)
+        self.log.append((t_ms, "visible" if self.visible else "dropout"))
+
+    def __call__(self, t_ms: int) -> list:
+        if t_ms < self.t0 or t_ms >= self.t1:
+            return []
+        if self._until is None:
+            self._spell(self.t0)
+        while t_ms >= self._until:
+            self.visible = not self.visible
+            self._spell(self._until)
+        if not self.visible:
+            return []
+        rng, pr = self.rng, self.pr
+        x, y = self.pos
+        if pr.detect_p < 1.0 and rng.random() >= pr.detect_p:
+            return []
+        if rng.random() < pr.outlier_p:
+            d = rng.uniform(*pr.outlier_m)
+            a = rng.uniform(0.0, 2.0 * math.pi)
+            return [(x + d * math.cos(a), y + d * math.sin(a))]
+        return [(x + rng.gauss(0.0, pr.jitter_m), y + rng.gauss(0.0, pr.jitter_m))]
 
 
 def at(d: int, h: int = 0, m: int = 0, s: int = 0) -> int:

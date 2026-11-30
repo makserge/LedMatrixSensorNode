@@ -16,6 +16,8 @@ from typing import Optional
 
 from . import drift, labels as labels_mod
 from .extraction import GATE_KEYS, PLACE_TYPES
+from .p7state import Q_KEYS
+from .quality import POOL_MAX_KEYS
 from .types import DRIFT_STATES, TuningLine
 
 FORMAT_VERSION = 1
@@ -38,7 +40,7 @@ BINS = {
     "la": (7, 14, 28),                       # label age, days (4)
 }
 SUM_KEYS = ("ob", "sn", "sd", "sl", "sf", "sg", "hs", "hn", "dl", "cn", "gf", "nm", "ch", "dr", "zs", "zf", "zr", "dg",
-            "lb", "la")
+            "lb", "la", "q")
 LAST_KEYS = ("cd", "ac")
 KINDS = ("dwell", "short_task", "bed", "manual")
 CH_KEYS = ("n", "cd", "ld", "gs", "cv", "cf")
@@ -54,6 +56,7 @@ _CAP = 10 ** 9
 SHAPE = {
     "v": None, "ob": None, "cd": None, "sn": None, "hn": None, "cn": None, "zf": None, "zr": None, "dg": None,
     "sd": 6, "sl": 5, "sf": 4, "sg": 5, "hs": 10, "gf": 8, "nm": 8, "dr": 6, "zs": 7, "lb": 2, "la": 4,
+    "q": {k: None for k in Q_KEYS},                        # 0.7.3: yesterday's zone quality counters pooled over zones (optional)
     "dl": {k: 6 for k in KINDS},
     "ch": {k: 6 for k in CH_KEYS},
     "ac": {"op": {k: len(v) for k, v in OP_KINDS.items()},
@@ -204,12 +207,18 @@ def nightly(L, night: int) -> Optional[TuningLine]:
     line["lb"] = lb
     line["la"] = la
     line["ac"] = copy.deepcopy(L.zone7.ac)
+    q = L.quality.yesterday_pooled(L.tm.local(L.now if L.now is not None else 0).date_ord)
+    if q is not None:                                                          # 0.7.3: absent when no zone had anything to count
+        line["q"] = q
     text = _dumps(line)
     if len(text.encode("utf-8")) > p.agg_night_bytes_max:                      # a safety net: cap the cumulative counters
         line["ac"] = _capped(line["ac"], 9999)
         text = _dumps(line)
     if len(text.encode("utf-8")) > p.agg_night_bytes_max:
         line["ac"]["gh"] = {k: [[0] * 6, [0] * 6] for k in PLACE_VARS}
+        text = _dumps(line)
+    if len(text.encode("utf-8")) > p.agg_night_bytes_max and "q" in line:      # the quality counters are the newest, optional key
+        del line["q"]
         text = _dumps(line)
     return TuningLine(night, text)
 
@@ -235,6 +244,11 @@ def _add(a, b):
     return a + b
 
 
+def _add_q(a: dict, b: dict) -> dict:
+    """The quality counters of two nights: sums, except the longest vanish (``gap_max_s``), which is a maximum."""
+    return {k: (max(a[k], b[k]) if k in POOL_MAX_KEYS else a[k] + b[k]) for k in a}
+
+
 def _line(x) -> dict:
     return json.loads(x) if isinstance(x, (str, bytes)) else x
 
@@ -253,7 +267,7 @@ def pool(lines: list) -> dict:
             continue
         acc = have[0]
         for x in have[1:]:
-            acc = _add(acc, x)
+            acc = _add_q(acc, x) if k == "q" else _add(acc, x)
         out["sum"][k] = round(acc, 1) if isinstance(acc, float) else acc
     newest = ls[-1]
     for k in LAST_KEYS:

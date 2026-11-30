@@ -126,7 +126,7 @@ class SettingTest(unittest.TestCase):
     def test_default_off(self):
         L = Learner(P, FixedOffsetTime(0))
         self.assertEqual(L.p5.settings, {"approve_sched": False, "guests_pause": False, "pets": False,
-                                         "detail_text": False})
+                                         "detail_text": False, "daily_export": True})   # 0.7.3: the daily export is ON by default
         L.handle(NodeStatus(True, BASE_MS))
         self.assertEqual(L.status().attributes["settings"], L.p5.settings)
 

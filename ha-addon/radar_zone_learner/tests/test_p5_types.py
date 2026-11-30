@@ -46,14 +46,15 @@ class TypesTest(unittest.TestCase):
         self.assertEqual(T.ANSWER_IGNORED_REASONS, ("no_item", "no_such_item", "stale", "not_pending", "not_applicable",
                                                     "name_needed", "zone_limit", "times_invalid", "zone_busy"))
         self.assertEqual(T.PUSH_KINDS, ("none", "setup", "daily"))
-        self.assertEqual(T.SETTING_NAMES, ("approve_sched", "guests_pause", "pets", "detail_text"))
+        self.assertEqual(T.SETTING_NAMES, ("approve_sched", "guests_pause", "pets", "detail_text", "daily_export"))
+        self.assertEqual(T.SETTING_DEFAULTS, {"daily_export": True})
         self.assertEqual(T.ZONE_SRC, ("approve", "mark"))
         self.assertIn("pet", T.KINDS)
         self.assertEqual(len(T.SUGGESTION_TYPES), 6)                      # unchanged on purpose
         self.assertEqual(T.ITEM_IDS, ("night_window", "bed_needs_data"))
         self.assertEqual(T.MARK_FAIL_REASONS, ("not_observing", "no_stay", "several_stays", "too_soon"))
         self.assertEqual(T.NODE_COMMAND_KINDS, ("schedule", "window"))
-        self.assertEqual((T.SCHEMA_VERSION, T.MIN_SCHEMA_VERSION, T.APP_VERSION), (4, 3, "0.7.2"))
+        self.assertEqual((T.SCHEMA_VERSION, T.MIN_SCHEMA_VERSION, T.APP_VERSION), (4, 3, "0.7.3"))
 
     def test_id_grammars(self):
         item = re.compile(T.ITEM_ID_RE)

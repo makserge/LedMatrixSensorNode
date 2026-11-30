@@ -45,7 +45,7 @@ _AID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _SEQ_RE = re.compile(r"^[0-9]{1,%d}$" % PUSH_SEQ_MAX_DIGITS)
 _SETTING_TOPIC_FIELDS = {"approve_sched": "review_approve_sched_set", "guests_pause": "learner_guests_pause_set",
                          "pets": "learner_pets_set", "detail_text": "learner_detail_text_set"}
-assert tuple(_SETTING_TOPIC_FIELDS) == SETTING_NAMES
+assert tuple(_SETTING_TOPIC_FIELDS) == SETTING_NAMES[:4]       # daily_export (0.7.3) is mapped by the P7 topics
 
 
 @dataclass(frozen=True)

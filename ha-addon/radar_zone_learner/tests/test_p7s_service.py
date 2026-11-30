@@ -83,11 +83,11 @@ class WiringTest(FakeCoreBase, unittest.TestCase):
             self.assertEqual(attr[key], 0, key)
         self.assertNotIn("Desk", json.dumps(attr))
 
-    def test_the_layers_mapper_is_the_mqtt_threads_mapper_and_the_client_subscribes_to_36(self):
+    def test_the_layers_mapper_is_the_mqtt_threads_mapper_and_the_client_subscribes_to_37(self):
         self.up()
         self.assertIs(self.layer.mapper, self.mqtt.mapper)
         self.assertIs(type(self.mqtt.mapper), TopicMapperP7)
-        self.assertEqual(len(self.client.subscriptions), 36)
+        self.assertEqual(len(self.client.subscriptions), 37)
         self.assertIn((EXPORT_CMD, 1), self.client.subscriptions)
 
     def test_an_error_in_the_p7_code_is_contained_and_the_review_path_goes_on(self):
@@ -102,17 +102,18 @@ class WiringTest(FakeCoreBase, unittest.TestCase):
 
 
 class BurstTest(FakeCoreBase, unittest.TestCase):
-    def test_a_burst_is_p6s_plus_the_two_p7_configs(self):
+    def test_a_burst_is_p6s_plus_the_four_p7_configs(self):
         self.up()
         self.client.published.clear()
         self.svc._republish()
         configs = [p for p in self.client.published if p[0].startswith("homeassistant/") and p[0].endswith("/config")]
-        self.assertEqual(len(configs), 35 + 3 + 6)                    # P5 and the service's four, the three of P7, one zone
-        self.assertEqual(len({p[0] for p in configs}), 44)
+        self.assertEqual(len(configs), 35 + 4 + 6)                    # P5 and the service's four, the four of P7, one zone
+        self.assertEqual(len({p[0] for p in configs}), 45)
         self.assertTrue(all(p[2:] == (1, False) for p in configs))    # QoS 1, not retained
         self.assertIn("homeassistant/button/radar_zones_learner_export_tuning/config", {p[0] for p in configs})
         self.assertIn("homeassistant/sensor/radar_zones_learner_tuning/config", {p[0] for p in configs})
         self.assertIn("homeassistant/button/radar_zones_learner_export_debug/config", {p[0] for p in configs})
+        self.assertIn("homeassistant/switch/radar_zones_learner_daily_export/config", {p[0] for p in configs})
 
     def test_the_sensor_state_is_published_retained_after_a_connect(self):
         self.up()
@@ -259,7 +260,7 @@ class MainWiringTest(unittest.TestCase):
         self.assertIsInstance(topics, TopicsP7)
         self.assertIsInstance(topics, TopicsP6)
         self.assertEqual(topics.frames, "node_b/radar/ld2454/frames")
-        self.assertEqual(len(topics.subscriptions()), 36)
+        self.assertEqual(len(topics.subscriptions()), 37)
         self.assertIs(mqtt.topics, topics)
         self.assertIs(layer.mapper, mqtt.mapper)
         self.assertIs(type(mqtt.mapper), TopicMapperP7)
@@ -298,7 +299,7 @@ class ManifestTest(unittest.TestCase):
 
     def test_version_description_and_no_new_option(self):
         lines = self.lines()
-        self.assertIn('version: "0.7.2"', lines)
+        self.assertIn('version: "0.7.3"', lines)
         self.assertTrue(any(ln.startswith("description: ") and "(P7)" in ln for ln in lines))
         i = lines.index("options:")
         j = lines.index("schema:")

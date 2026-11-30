@@ -446,7 +446,7 @@ class MainWiringTest(unittest.TestCase):
         self.assertEqual(kwargs["topics"].frames, "node_b/radar/ld2454/frames")
         self.assertFalse(kwargs["p4"].debug_map)
         self.assertFalse(kwargs["p4"].maps.enabled)
-        self.assertEqual(len(kwargs["topics"].subscriptions()), 30 + 4 + 2)  # the 30 of P5, the four zone command patterns and P7's two exports
+        self.assertEqual(len(kwargs["topics"].subscriptions()), 30 + 4 + 3)  # the 30 of P5, the four zone command patterns, P7's two exports and its daily_export switch
         self.assertEqual(len(TopicsP5.subscriptions(kwargs["topics"])), 30)   # the P5 part is exactly P5's, unchanged
         self.assertEqual(kwargs["topics"].subscriptions()[:30], TopicsP5.subscriptions(kwargs["topics"]))
         self.assertIs(mqtt_cls.call_args.args[1], kwargs["topics"])
@@ -509,7 +509,8 @@ class RealCoreTest(P5Harness, unittest.TestCase):
             self.pump(node)
             self.assertEqual(self.last(topic), "ON", name)             # the state follows the core's status, not the command
         attr = json.loads(self.last("radar_zones/learner/attr"))
-        self.assertEqual(attr["settings"], {"approve_sched": True, "guests_pause": True, "pets": True, "detail_text": True})
+        self.assertEqual(attr["settings"], {"approve_sched": True, "guests_pause": True, "pets": True, "detail_text": True,
+                                    "daily_export": True})
         self.assertEqual(self.svc.core_errors, 0)
         self.client.fire_message("radar_zones/learner/pets/set", "OFF")
         self.pump(node)

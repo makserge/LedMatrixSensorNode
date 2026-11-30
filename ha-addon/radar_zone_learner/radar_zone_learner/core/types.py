@@ -11,7 +11,7 @@ from typing import Optional, Protocol, Union
 
 SCHEMA_VERSION = 4
 MIN_SCHEMA_VERSION = 3            # older files are migrated on load (state.migrate_3_to_4)
-APP_VERSION = "0.7.2"
+APP_VERSION = "0.7.3"
 STATUS_STATES = ("starting", "learning", "not_observing", "no_data")
 SUGGESTION_TYPES = ("dwell_zone", "short_task_zone", "reflection", "ignore_zone", "room_outline", "entry_zone")
 KINDS = ("dwell", "short_task", "bed", "reflection", "ignore", "entry", "outline", "pet")   # documentation only
@@ -29,7 +29,8 @@ NODE_COMMAND_KINDS = ("schedule", "window")
 ANSWER_IGNORED_REASONS = ("no_item", "no_such_item", "stale", "not_pending", "not_applicable", "name_needed",
                           "zone_limit", "times_invalid", "zone_busy")   # the eight of P5 first; zone_busy is P7 (spec 6.2)
 PUSH_KINDS = ("none", "setup", "daily")
-SETTING_NAMES = ("approve_sched", "guests_pause", "pets", "detail_text")
+SETTING_NAMES = ("approve_sched", "guests_pause", "pets", "detail_text", "daily_export")
+SETTING_DEFAULTS = {"daily_export": True}     # 0.7.3: the daily export is ON by default; every other switch is OFF
 ZONE_SRC = ("approve", "mark")           # a record made by approval (merge and modify included) / a label
 ITEM_RADAR_MOVED = "radar_moved"         # P7 (spec A.1): the tier-1 item after the two P4 ones; ITEM_IDS stays the P4 pair
 ITEM_ID_RE = r"^(night_window|bed_needs_data|radar_moved|s[0-9]{4,}-[0-9]+|mrg-s[0-9]{4,}-[0-9]+|mod-z[0-9]{4,}|ret-z[0-9]{4,})$"
@@ -143,7 +144,7 @@ class NightTimeEdit:
 
 @dataclass(frozen=True, slots=True)
 class SettingSwitch:
-    name: str                 # one of SETTING_NAMES: the four persistent switches (P5 spec 3.4, 7.3-7.5)
+    name: str                 # one of SETTING_NAMES: the persistent switches (P5 spec 3.4, 7.3-7.5; 0.7.3 adds daily_export)
     on: bool
     recv_ms: int
 

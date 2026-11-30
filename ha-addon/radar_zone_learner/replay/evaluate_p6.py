@@ -33,6 +33,7 @@ from typing import Optional
 from . import evaluate_p4 as E4
 from . import jobs as J
 from . import world as W
+from radar_zone_learner.core.params import DEFAULT_P6
 from .evaluate import FAIL, INCOMPLETE, PASS, REPORTED, _need
 from .framegen import BASE_MS, OBSERVE_MS
 from .p6_scenarios import EVENT_COLUMNS
@@ -46,6 +47,7 @@ DWELL_KINDS = ("dwell", "bed", "manual")
 GATED_NOISE = (0.02, 0.05)                 # P6-1, P6-2, P6-15 are gated at these noise levels; 0.08 m is reported
 ENTER_FRAME_S, ENTER_BATCH_S, ENTER_ARRIVAL_S = 0.8, 0.57, 0.84
 LEAVE_FRAME_S = 0.5
+LEAVE_RULE_S = round((DEFAULT_P6.leave_k - 1) * 0.1, 3)     # 0.7.3: the leave comes with the leave_k-th detection outside, (k - 1) frames later
 EARLY_TOL_MIN_S = 0.2
 MIN_PROBES = 10                            # fewer counted crossings in a seed: INCOMPLETE
 SPELL_MIN_CLASS = 4                        # P6-3: fewer classified spells of a class in a seed: INCOMPLETE
@@ -86,6 +88,8 @@ OTHER_COMMANDS = [
      "--a <base> --b <p6>"),
     ("P6-R2", "State compatibility in both directions", "replay/compat_check.py --p6 --base <baseline tree> --out <dir>"),
     ("P6-R3", "Cost", "replay/resource_probe.py --p6 --out <dir>"),
+    ("P6-F1 to P6-F5 (0.7.3)", "Rule scenarios on a real learner, no nights: still person, walk-out latency, passes, 'Mark spot here' "
+     "with nobody there, ingest counters over an outage", "replay/p6_rules.py [--seeds 20] [--leave-k 1 --leave-n 1]"),
 ]
 
 INTERPRETATION = [
@@ -105,7 +109,7 @@ INTERPRETATION = [
     "the sum is reported against the design-level 0.84 s. An enter earlier than the crossing minus max(0.2 s, 4 x noise / speed) is a fail. "
     "For a dwell, bed or manual zone only 0.7 m/s is an enter probe (1.0 and 1.2 m/s are passes: P6-15); a short_task zone takes 0.7, 1.0 "
     "and 1.2 m/s; 0.5 m/s and noise 0.08 m are reported only.",
-    "P6-2: a leave probe is a counted crossing from inside to outside of a walker that was entered (an enter event of the zone within the "
+    "P6-2 (0.7.3): the leave needs ``leave_k`` of the last ``leave_n`` detections outside (3 of 3), so the frame lag is gated at 0.5 s + (leave_k - 1) x 0.1 s = 0.7 s; the arrival lag is reported. P6-2: a leave probe is a counted crossing from inside to outside of a walker that was entered (an enter event of the zone within the "
     "crossing) while it was alone in the zone; the frame lag is gated at 0.5 s and via 'edge'; the arrival lag is reported (0.1 s + the "
     "firmware batch gate 0.5 s + 0.04 s). The leave that matches the crossing is the first one in [crossing - tolerance, crossing + 3 s]; "
     "an earlier leave that is followed by an enter before the crossing is the flicker of the entry edge (noise puts one detection outside "
@@ -467,7 +471,7 @@ def _leave_probe(view, z, c, tol_ms, dwell) -> Optional[dict]:
         return out
     frame = (ev["sim_ms"] - t_out) / 1000.0
     arrival = (ev["recv_ms"] - t_out) / 1000.0 if ev.get("recv_ms") is not None else None
-    ok = frame <= LEAVE_FRAME_S and ev["via"] == "edge" and not early
+    ok = frame <= LEAVE_FRAME_S + LEAVE_RULE_S and ev["via"] == "edge" and not early
     out.update(ok=ok, frame=round(frame, 3), arrival=round(arrival, 3) if arrival is not None else None, via=ev["via"],
                early=bool(early), why=None if ok else ("early" if early else ("via " + ev["via"] if ev["via"] != "edge" else "frame lag")))
     return out

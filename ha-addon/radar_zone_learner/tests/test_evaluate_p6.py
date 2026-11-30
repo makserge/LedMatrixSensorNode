@@ -195,7 +195,9 @@ class EdgeChecksTest(unittest.TestCase):
         self.assertIn("no enter", miss["details"]["by_noise"]["0.02"]["seeds"][0]["note"])
 
     def test_a_leave_that_is_late_or_not_at_the_edge_fails_p6_2(self):
-        self.assertEqual(self.crits(perfect_edge(0.02, leave_lag=700), perfect_edge(0.05))["P6-2"]["status"], E.FAIL)
+        # 0.7.3: the gate is 0.5 s + (leave_k - 1) x 0.1 s = 0.7 s (the leave comes with the third detection outside); the lag was 700 ms here
+        self.assertEqual(self.crits(perfect_edge(0.02, leave_lag=800), perfect_edge(0.05))["P6-2"]["status"], E.FAIL)
+        self.assertEqual(self.crits(perfect_edge(0.02, leave_lag=700), perfect_edge(0.05))["P6-2"]["status"], E.PASS)
 
     def test_a_flicker_of_the_entry_edge_is_not_an_early_leave_but_a_leave_without_a_re_enter_is(self):
         def with_extra(add):

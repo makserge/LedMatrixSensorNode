@@ -226,7 +226,9 @@ class P6Params:
     A value marked CD is the design's; PROPOSAL is the spec's where the design is silent."""
     enter_k: int = 3                  # CD: a track enters after >= 3 of its last 10 detections inside the zone area
     enter_n: int = 10
-    exit_frames: int = 1              # CD: one detection outside the area is a leave at once
+    exit_frames: int = 1              # CD (the design's value, kept for the record; since 0.7.3 ``leave_k`` / ``leave_n`` decide the leave)
+    leave_k: int = 3                  # 0.7.3: a member leaves when >= leave_k of its last leave_n detections are outside the area (1 and 1: the old
+    leave_n: int = 3                  #   rule, one detection outside leaves at once). 3 of 3: one or two outliers of a still person do not clear the zone
     margin_cm: int = 25               # CD:data_model/zones
     margin_min_cm: int = -50          # CD:entities/Zone tuning
     margin_max_cm: int = 100

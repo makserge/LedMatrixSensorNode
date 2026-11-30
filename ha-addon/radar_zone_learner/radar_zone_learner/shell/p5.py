@@ -31,7 +31,7 @@ import time
 from collections import deque
 from typing import Callable, Optional
 
-from ..core.types import (AdvancedChanged, AnswerIgnored, ContextState, DebugMapChanged, FramesMessage, LuxSample,
+from ..core.types import (SETTING_DEFAULTS, AdvancedChanged, AnswerIgnored, ContextState, DebugMapChanged, FramesMessage, LuxSample,
                           NightTimeEdit, NodeStatus, PushAck, PushRequest, ScheduleState, SettingSwitch,
                           StatusChanged)
 from .capture import DebugCapture
@@ -58,7 +58,7 @@ LIVE_FAIL_LIMIT = 3                # frames in a row without an answer from the 
 EMPTY_REQUEST = PushRequest(0, 0, "none", 0, None, None, ())
 _SETTING_TOPICS = (("approve_sched", "review_approve_sched"), ("guests_pause", "learner_guests_pause"),
                    ("pets", "learner_pets"), ("detail_text", "learner_detail_text"))
-assert tuple(n for n, _ in _SETTING_TOPICS) == SETTING_NAMES
+assert tuple(n for n, _ in _SETTING_TOPICS) == SETTING_NAMES[:4]      # daily_export (0.7.3) is the P7 layer's
 
 log = logging.getLogger("radar_zone_learner.p5")
 
@@ -136,7 +136,7 @@ class P5Layer(P4Layer):
         self.learner = None
         # what the core said last (mirrors)
         self.adv_entries: dict = {}
-        self.setting = {name: False for name in SETTING_NAMES}
+        self.setting = {name: SETTING_DEFAULTS.get(name, False) for name in SETTING_NAMES}
         self.more = 0                              # open tier-2 items that did not fit under the cap
         self.command_pending = False               # an approved night window waits for the node's echo
         self.push: PushRequest = EMPTY_REQUEST

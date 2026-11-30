@@ -216,7 +216,7 @@ class ValidationTest(unittest.TestCase):
         d["p5"]["settings"] = {"pets": True}                              # a missing bool is False
         L = load(d)
         self.assertEqual(L.p5.settings, {"approve_sched": False, "guests_pause": False, "pets": True,
-                                         "detail_text": False})
+                                         "detail_text": False, "daily_export": True})    # 0.7.3: a missing daily_export is ON
 
     def test_zone_records(self):
         self.bad(lambda d: d["zones"][0].update(poly_cm=[[1, 2]] * 13))
@@ -294,7 +294,7 @@ class CompatibilityTest(unittest.TestCase):
 
     def test_phase_and_writer(self):
         st = Learner(P, FixedOffsetTime(0)).export_state()
-        self.assertEqual((st["schema"], st["writer"], st["phase"]), (4, "radar_zone_learner 0.7.2", "p5"))
+        self.assertEqual((st["schema"], st["writer"], st["phase"]), (4, "radar_zone_learner 0.7.3", "p5"))
 
 
 class P5StateUnitTest(unittest.TestCase):

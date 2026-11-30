@@ -234,6 +234,7 @@ class FakeLearner:
         self.p5_paused_stays = 0            # paused_stays()
         self.p5_map = None                  # review_map(): a DebugMapData, else empty_debug_map()
         self.p5_reset_result = None         # reset(): the learner returned, else a new FakeLearner
+        self.quality: dict = {}             # quality_for(day ordinal): the view the daily export writes (0.7.3)
         self.map_calls: list = []           # (selected, live) of every review_map() call
         self.where_calls: list = []         # selected of every where_am_i() call
         self.resets = 0                     # reset() calls
@@ -272,6 +273,9 @@ class FakeLearner:
     def export_state(self) -> dict:
         return {"schema": 3, "writer": "radar_zone_learner 0.3.0", "phase": "p3",
                 "events": len(self.events), "settings": {"spot_name": self.spot_name}}
+
+    def quality_for(self, day_ord: int):
+        return self.quality.get(day_ord)
 
     def status(self) -> StatusChanged:
         return StatusChanged(self.state_name, {"version": "0.3.0", "schema": 3, "mode": "shadow", **self.attributes})

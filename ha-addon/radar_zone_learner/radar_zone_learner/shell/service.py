@@ -542,7 +542,7 @@ def main(argv: Optional[list] = None) -> int:
     store = StateStore(settings.data_dir, validate=learner_factory)
     # the one layer object (P7Layer is a P6Layer is a P5Layer is a P4Layer); the zone day of its valve is the local day
     p4 = P7Layer(topics, mqtt.publish, settings.data_dir, debug_map=settings.debug_map,
-                 day_of=lambda ms: time_model.local(ms).date_ord, p7params=p7params)
+                 day_of=lambda ms: time_model.local(ms).date_ord, p7params=p7params, time_model=time_model)
     p4.attach_mapper(mqtt.mapper)
     service = Service(settings, learner_factory, mqtt, store, HealthServer(args.health_port), StallWatchdog(),
                       clock_ms=lambda: time.time_ns() // 1_000_000, monotonic=time.monotonic,

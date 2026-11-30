@@ -14,7 +14,7 @@ import re
 from datetime import date
 
 from .grids import rle_decode, rle_encode
-from .types import ITEM_ID_RE, PUSH_KINDS, PUSH_TARGET_RE, SETTING_NAMES, StateError
+from .types import ITEM_ID_RE, PUSH_KINDS, PUSH_TARGET_RE, SETTING_DEFAULTS, SETTING_NAMES, StateError
 
 LATER_MAX = 400
 TAGS_MAX = 400
@@ -35,7 +35,7 @@ def default_push() -> dict:
 
 
 def default_settings() -> dict:
-    return {name: False for name in SETTING_NAMES}
+    return {name: SETTING_DEFAULTS.get(name, False) for name in SETTING_NAMES}
 
 
 def tag_text(n: int) -> str:
@@ -204,7 +204,8 @@ def _parse(d, nc: int) -> dict:
                 if not isinstance(v, bool):
                     _bad("bad p5.settings " + k)
                 out["settings"][k] = v
-            # an unknown setting is dropped on the next save: settings are written from the four known names
+            # an unknown setting is dropped on the next save: settings are written from the known names; a known one
+            # that is absent keeps its default (0.7.3: ``daily_export`` is ON for a state written before it existed)
     return out
 
 
@@ -243,7 +244,10 @@ class P5State:
                      "setup_sent": self.push["setup_sent"], "last_day": self.push["last_day"],
                      "sig": list(self.push["sig"]), "acks": list(self.push["acks"]),
                      "head_id": self.push["head_id"], "head_rev": self.push["head_rev"]},
-            "settings": {name: bool(self.settings.get(name, False)) for name in SETTING_NAMES},
+            # a setting whose default is not OFF (0.7.3: daily_export, ON) is written only when it differs from its default, so
+            # the section of an installation that never switched it off is exactly what 0.7.2 wrote, and an absent key means ON
+            "settings": {name: self.setting(name) for name in SETTING_NAMES
+                         if name not in SETTING_DEFAULTS or self.setting(name) != SETTING_DEFAULTS[name]},
         }
         for k, v in self.extra.items():
             out[k] = copy.deepcopy(v)
@@ -279,14 +283,14 @@ class P5State:
 
     # ------------------------------------------------------------ settings
     def setting(self, name: str) -> bool:
-        return bool(self.settings.get(name, False))
+        return bool(self.settings.get(name, SETTING_DEFAULTS.get(name, False)))
 
     def set_setting(self, name: str, on: bool) -> bool:
         """Sets one of the four switches. True when it changed. An unknown name changes nothing."""
         if name not in SETTING_NAMES:
             return False
         on = bool(on)
-        if self.settings.get(name, False) == on:
+        if self.setting(name) == on:
             return False
         self.settings[name] = on
         return True

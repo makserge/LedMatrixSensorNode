@@ -1,5 +1,128 @@
 # Changelog
 
+## 0.7.3 - The leave rule: a still person no longer flickers, and everyday quality counters
+
+**PRIVACY CHANGE - read before you update.** From this version the app writes **raw radar positions and a copy of the learned state
+to Home Assistant's `share` folder every day, BY DEFAULT**: `/share/radar_zone_learner/daily/<YYYY-MM-DD>/` holds the radar frames
+(positions of everyone in the room) of that local day, a copy of `state.json` and `quality.json`; the newest 7 days are kept. It is
+reachable over Samba and by any app that maps `share`, and a Home Assistant backup that includes `share` contains it. The new switch
+`switch.radar_zones_learner_daily_export` ('Daily export') is **ON** after the update, also on an existing installation (a state
+written before 0.7.3 has no such key and loads as ON). **Switch it OFF to stop it**; 'Forget all learned data' does not delete the
+exported folders (delete them yourself). README sections 3 ('Privacy changes (read before you update)'), 6 and 12.11.
+
+- **Everyday quality counters** (`core/quality.py`): per local day and per confirmed zone the core counts `enters`, `periods`
+  (on-to-off cycles), `short_periods` (shorter than 10 s), `flips` (back on within 30 s), `edge_leaves`, `hold_leaves`,
+  `door_leaves`, `early_leaves`, `gaps` (a member vanished: no detection for 2 s while inside), `gap_max_s` (the longest vanish that
+  ended with a return) and `occ_s`. They come from the evaluator's own events (`ZoneEvent`) and two passive notes of the evaluator
+  (`drain_notes`; its behaviour is unchanged), so a real radar is tested by everyday life and not by hand tasks. Status attributes
+  `zone_quality_today` and `zone_quality_yesterday` (`{"date", "zones": {"<zone id>": {...}}}`, at most 20 zones, frozen at local
+  midnight); they live in `zone7.qt` / `zone7.qy` (a new key inside `zone7`, loaded defensively: a damaged snapshot is dropped alone, an
+  old state loads clean; the state is unchanged for a learner that counted nothing); pooled over zones as the dict `q` of the nightly
+  tuning line (optional key, `FORMAT_VERSION` stays 1; `gap_max_s` pools by the maximum) and of the pooled export record, with the
+  P7-9 privacy scan extended (no id, name, date or position). Tracked when P7 is enabled (the production app).
+- **Rolling capture and daily export** (`shell/capture.py`, `shell/debugexport.py`, `shell/p7.py`): the new persistent core setting
+  `daily_export` (default ON, `SETTING_DEFAULTS`; `SETTING_NAMES` has five names) is the switch `switch.radar_zones_learner_daily_export`
+  (config; topics `radar_zones/learner/daily_export` and `.../set`, QoS 1; 37 subscriptions instead of 36; 4 P7 discovery messages
+  instead of 3). While it is ON the Debug capture is rolling: ON at every start, no 48 h limit, the oldest hourly file is deleted at
+  the 100 MiB cap instead of switching off, the 72 h limit stays; 'Debug capture' shows ON and an OFF command is refused. With it OFF
+  'Debug capture' is the manual switch of 0.7.2. Once per local day from 04:00 (a missed 04:00 at the first tick after; the day is
+  kept in `/data/daily_export_last`) the day before is copied to `/share/radar_zone_learner/daily/<date>/` (`capture-*.jsonl` of that local
+  day, `state.json`, `quality.json`, `README.txt`) with the bounds of the manual export (100 MiB, links never followed, temporary name and
+  rename, nothing outside the base, `/share` never created); the newest 7 daily folders and the 3 manual `export-*` folders are kept
+  separately. Status attributes `daily_exports`, `daily_export_refused`, `daily_export_reason`, `daily_export_last` and `capture.rolling`;
+  a refusal fires the review event `export_refused` (with `source` `daily`) once a day and is retried every 30 min. A rolling capture that
+  stopped on a write error is started again after 10 min. 'Forget all learned data' deletes the rolling capture (it starts again at once)
+  and keeps the daily folders. The share root and the data folder are injected in every test; no test touches `/share`.
+- Tests: `tests/test_quality.py` (counters, midnight freeze, state, nightly `q`, privacy scan), `tests/test_p7s_daily.py` (rolling
+  capture, daily export, schedule, retention, refusals, default ON for an existing install, discovery and subscriptions).
+
+The 0.7.1 hand test found that a person who sits still in a zone makes the occupancy flip (on at +2.0 s, off at +6.1 s, on at
++13.2 s, off at +23.3 s). The cause is in the code: a member left the zone with ONE detection outside the area (the cell mask grown
+by the 25 cm margin), and the radar reports a seated person now and then 0.6 to 1.2 m away from where they sit (multipath);
+that one frame cleared the zone, and it came back after the next 3 of 10 inside detections. This release changes the leave rule
+and adds the automated scenarios that reproduce the report without a person.
+
+- **Leave rule.** A member leaves a zone when `leave_k` of its last `leave_n` detections (counted while it is a member) are
+  outside the area; an inside detection counts as a 0 in that history. New `P6Params` `leave_k = 3`, `leave_n = 3` (the old
+  rule is `1` and `1`; `exit_frames` stays as the design's value and is no longer read). A person who walks out of the area is
+  noticed two frames (0.2 s) later; one or two outlier detections of a still person do nothing. Not changed: the enter rule (3 of 10),
+  the vanish hold and its delays, the door fast-clear, GAP and POWER (they never used the leave rule); the one thing that moves is
+  the time of an `edge` leave (`core/zoneeval.py`: per track and zone a small bit history, only touched while a member has an
+  outside detection; the history is dropped when the track joins, vanishes or the zone clears).
+- **Measured, why 3 of 3** (`replay/p6_rules.py --experiment`: the real learner, a zone made with 'Mark spot here', the still-person
+  model below, 20 seeds of 120 s seated; latency = leave time minus the first noise free sample of the true walk-out path outside the
+  area, mean over the speeds 0.5, 0.7 and 1.0 m/s and the 20 seeds, noise 0.05 m; the table replays the recorded detections through
+  each candidate and was checked against the evaluator: the old rule gives the same number of leaves):
+
+  | rule | leaves while seated (20 seeds) | seeds with a leave | walk-out latency, mean (increase over the old rule) |
+  |---|---|---|---|
+  | old: 1 outside | 156 | 20 | -0.05 s (0) |
+  | 2 of the last 3 | 11 | 8 | 0.07 s (+0.12) |
+  | 2 in a row | 4 | 2 | 0.08 s (+0.13) |
+  | filtered position, 1 outside | 2 | 2 | 0.01 s (+0.06) |
+  | filtered position, 2 of 3 | 1 | 1 | 0.11 s (+0.16) |
+  | outlier gate 0.4 m / 0.5 m (a jump of more than D from the last inside position is ignored once) | 4 / 5 | 2 / 2 | -0.05 s (0) |
+  | 3 of the last 5 | 0 | 0 | 0.17 s (+0.22) |
+  | **3 of the last 3 (chosen)** | **0** | **0** | **0.19 s (+0.24)**, max 0.39 s |
+  | outside detections spanning 300 ms | 0 | 0 | 0.29 s (+0.34) |
+  | 4 of the last 5 / 4 in a row | 0 / 0 | 0 / 0 | 0.27 s / 0.29 s (+0.32 / +0.34) |
+  | 5 in a row | 0 | 0 | 0.39 s (+0.44) |
+  | outside detections spanning 500 ms | 0 | 0 | 0.49 s (+0.54, over the limit) |
+
+  The simplest rule with no leave in the 20 seeds and a latency increase of at most 0.5 s is 3 of 3 (three detections in a row).
+  More seeds (200) and a harsher model: 3 of 3 gives 0 leaves in 200 seeds, 1 with a detection rate of 100 %, 6 (3 % of the seeds)
+  with twice the outlier rate; 3 of 5 gives 2, 2 and 25; 4 in a row 0, 0 and 0 (1 with both changes at once). If a real radar has
+  more or longer outliers than the one hand test, raise `leave_k` and `leave_n` (4 and 4 costs another 0.1 s).
+- **Still-person detection model** (`replay/p6_people.py`, `StillProfile`, `StillPerson`; no job uses it by default): a person is
+  detected for 10 to 20 s, then not at all for 2 to 10 s; while visible a frame lists it with probability 0.5; position jitter
+  0.12 m; 5 % of the detections are outliers 0.6 to 1.2 m from the true position in a random direction. **All numbers come from
+  ONE hand test** (the report above) and are to be recalibrated from a real capture ('Export debug data'; `replay/analyze_capture.py`
+  reads captures). `detect_p` 0.5 is the calibration: with the old rule the model flips the zone 3.6 times on average in the first 25 s
+  of a stay (the report: 4) and has 7.8 leaves per 120 s seated.
+- **Rule scenarios** (`replay/p6_rules.py`, `tests/test_p6_rules.py`; a real `Learner`, no world and no nights, about 0.1 to 1 s per
+  seed and scenario; `--seeds N`, `--only`, `--leave-k 1 --leave-n 1` for the old rule, `--json FILE`; the profile `p6smoke` and the
+  jobs are unchanged):
+  - P6-F1 `still_jitter`: walk in, sit 120 s, walk out. New rule: 1 enter, 0 leaves while seated, no time unoccupied, one leave
+    (`edge`, or `hold_expired` when the person was in a dropout at the walk-out), 20 of 20 seeds. Old rule: 156 leaves in 20 seeds,
+    8.8 s unoccupied per run.
+  - P6-F2 `walk_out`: leave latency 0.18 / 0.21 / 0.18 s mean (0.29 s p95, 0.39 s max) at 0.5 / 0.7 / 1.0 m/s, increase over the old
+    rule +0.27 / +0.24 / +0.20 s on average (one slow run +0.6 s: the walker's noise at the edge).
+  - P6-F3 `walk_past` (reported): a pass at 0.8 m/s straight through the zone turned it ON in 19 of 20 seeds (also with 0.12 m of
+    noise); at 1.0 m/s in 0 of 20 (1 of 20 with 0.12 m); at 1.2 m/s never; passes 0.3 and 0.6 m beside the area edge never. That is
+    the field defect Z7: the 0.8 m/s limit of the dwell pass rule is also the speed of a slow walker, whose filtered speed is just
+    below it. Nothing changed (see open points).
+  - P6-F4 `mark_nobody`: a person who sat 60 s and walked out leaves no stay (`no_stay` at +30, +65 and +90 s). A still person that
+    the radar lost (the track just ends) is accepted at +30 s (20 of 20 seeds; 17 of 20 with the dropout model: its last fragment is
+    sometimes shorter than 20 s) and refused at +65 s and +90 s (`no_stay`, `mark_grace_s` 60). A static ghost (a fixed detection with
+    1 cm jitter, nobody else) is accepted at +40 s whatever its age from 30 to 280 s (20 of 20), so is one with 3 and 12 cm of jitter,
+    and still 50 s after it ended. So V2 is not caused by the 60 s grace after a person; it needs a ghost (or another still target)
+    of 20 s or more. **The acceptance rule is unchanged**: the scenarios separate a ghost from a person only through the jitter (1 cm
+    against 3 or 12 cm), which is the model's own assumption and not a measurement; a rule on the jitter would be a guess.
+  - P6-F5 `outage`: the ingest counters are exact: an idle stream with a batch every 5 s for 10 min: `frames_lost` 0, `seq_gaps` 0;
+    3 lost batches of 5 frames: `seq_gaps` +1, `frames_lost` +15; a reboot (new boot id, sequence from 0): `boots` +1, no gap, no
+    `bad_seq`; a node that is back within 15 s has its first 2 batches counted as `foreign_boot` (neither lost frames nor a gap). The
+    553 frames and 5 gaps of the field report are therefore real losses during the outage; nothing in the code makes them rise.
+- Replay evaluator: the P6-2 leave frame lag is gated at 0.5 s + `(leave_k - 1)` x 0.1 s = 0.7 s (the leave comes with the third
+  detection outside); the lag now reads p50 0.25 s, p95 0.33 s, max 0.5 s (before: 0.05, 0.11, 0.2). `p6_rules` is listed with the
+  other commands in the P6 report.
+- No regression (seed 1, otherwise the same tree): `p6hold` identical in every recorded value; `p6door`, `p6count` and `p6pow` give
+  the same events and the same enters (counts, tracks, times of the enters and of every non-edge leave), the edge leaves come 0.2 to
+  0.3 s later (`p6pow` has no edge leave: identical). `p6edge` (the edge sweep that flickers on purpose) has fewer enter and leave
+  pairs (638 to 441 enters): the flicker the rule removes. Cost (`replay/resource_probe.py --p6`, 4 alternating runs on a quiet PC
+  before the final tidy-up of the history code, then 3 on a loaded one): walking 6.9 to 7.3 us per detection before (median 7.0),
+  7.2 to 8.0 after (median 7.5; the loaded runs give +10 to +15 %, about 7.8 on the quiet scale; limit 8.3), sitting 4.9 before and
+  5.9 after. The extra walking cost is the two extra frames a track stays a member of a zone it is leaving; the sitting rise is an
+  artefact of the probe (its tracks jump from the walking positions to the sitting ones, so about 100 zones are left by a track that
+  is lost while outside and are held, where the old rule left them with the first detection).
+- Platform-independent digests: `tests/digest_util.py` (rounds floats to 6 places) is used by `test_world_port` and
+  `test_replay_p7` (the two digest tests that failed on Linux in the 0.7.2 report) and by the still-person fixture of `test_p6_rules`.
+- Version 0.7.3 (`config.yaml`, `APP_VERSION`, `__version__`, the version pins of the tests).
+- Open points: (1) the still-person model and the leave rule need numbers from a real capture; (2) Z7: whether to lower the dwell
+  pass limit (0.8 m/s) is a decision for real walking data: a limit that ignores a slow walker also ignores someone who sits down
+  quickly; (3) V2 needs a debug capture of the ghost (`last_mark.detail.source` and `age_s`); (4) a walker who leaves the area and
+  is lost by the radar within 0.2 s is held like a vanished person (the delay applies, 300 s by default) instead of clearing at once:
+  rare, and `leave_k` 1 and `leave_n` 1 brings the old behaviour back.
+
 ## 0.7.2 - Mark diagnostics and the debug data export
 
 The first hands-on test of 0.7.1 left three things the outputs could not answer: why 'Mark spot here' said `ok` about 70 s

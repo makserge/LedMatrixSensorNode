@@ -32,6 +32,9 @@ def busy_learner():
          "conf": 0.45, "gates": dict({k: True for k in GATE_KEYS}, conf=False), "outcome": "failed"}]
     L.zone6.delay["z0001"] = {"sp": [5, 30, 70, 400], "cd": 45}
     L.bh.door_events.append({"t": 1767571200 + 30 * 86400 + 5, "x": 100, "y": 200, "k": "b"})
+    L.zone7.qy = {"d": D0 + 31, "z": {"z0001": {"periods": 9, "short_periods": 3, "flips": 1, "edge_leaves": 5, "hold_leaves": 2,
+                                                  "door_leaves": 1, "early_leaves": 0, "gaps": 4, "gap_max_s": 31, "occ_s": 3600,
+                                                  "enters": 10}}}      # 0.7.3: yesterday's counters of the nightly run of day 32
     return L
 
 

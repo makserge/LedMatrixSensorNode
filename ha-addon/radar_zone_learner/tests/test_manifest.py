@@ -8,7 +8,7 @@ ADDON = Path(__file__).resolve().parents[1]
 
 CONFIG_LINES = [
     'name: "Radar Zone Learner"',
-    'version: "0.7.2"',
+    'version: "0.7.3"',
     'slug: "radar_zone_learner"',
     "description: \"Learns places from the LED matrix node's LD2454 radar frames, reports occupancy of the "
     "zones you confirmed and notices moved furniture and a moved radar (P7).\"",
@@ -152,6 +152,7 @@ class ManifestTest(unittest.TestCase):
         self.assertIn("0.4.0 - P4 night window", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.5.0 - P5 setup review", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.6.0 - P6 confirmed-zone evaluation", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
+        self.assertIn("0.7.3 - The leave rule", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.7.2 - Mark diagnostics and the debug data export",
                       (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.7.1 - 'Mark spot here' after the radar lost you",

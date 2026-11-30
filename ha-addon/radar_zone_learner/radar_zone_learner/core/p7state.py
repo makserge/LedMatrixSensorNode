@@ -27,6 +27,13 @@ PLACE_VARS = ("cf", "cd", "n", "gs", "cv", "ld")
 RH_KEYS = ("mod_y", "mod_r", "ret_rm", "ret_kp")
 OP_LEN = {"place": 4, "merge": 4, "modify": 4, "retire": 3, "radar": 3}      # approve, reject, [rename,] later
 
+# the everyday quality counters (0.7.3, ``core/quality.py``): per local day and per zone, counts only; ``qt`` is today's snapshot
+# and ``qy`` yesterday's, each ``{"d": <date ordinal>, "z": {zid: {counter: int}}}``
+Q_KEYS = ("periods", "short_periods", "flips", "edge_leaves", "hold_leaves", "door_leaves", "early_leaves", "gaps",
+          "gap_max_s", "occ_s", "enters")
+Q_ZONES_MAX = 64
+Q_COUNT_MAX = 10 ** 9
+
 _ZID = re.compile(r"^[zl][0-9]{4,}$")
 _SNZ = re.compile(r"^(ret-z[0-9]{4,}|radar_moved)$")
 _MS = re.compile(r"^s[0-9]{4,}-[0-9]+#[0-9]+$")
@@ -205,6 +212,36 @@ def _parse_ac(d) -> dict:
     return out
 
 
+def default_q() -> dict:
+    return {k: 0 for k in Q_KEYS}
+
+
+def parse_q(v):
+    """A quality snapshot in RAM form, or ``None`` for anything that is not one. The snapshots are derived, droppable counts: a
+    damaged one is dropped alone (never a reason to reset ``zone7`` or to refuse the state), as for every key of this container."""
+    if not isinstance(v, dict):
+        return None
+    d, z = v.get("d"), v.get("z")
+    if not _isint(d) or d < 1 or not isinstance(z, dict) or len(z) > Q_ZONES_MAX:
+        return None
+    out = {}
+    for zid, e in z.items():
+        if not isinstance(zid, str) or not _ZID.match(zid) or not isinstance(e, dict):
+            return None
+        row = default_q()
+        for k, x in e.items():
+            if k in row:
+                if not _isint(x) or not 0 <= x <= Q_COUNT_MAX:
+                    return None
+                row[k] = x
+        out[zid] = row
+    return {"d": d, "z": out}
+
+
+def _q_out(q) -> dict:
+    return {"d": q["d"], "z": {zid: dict(row) for zid, row in sorted(q["z"].items())}}
+
+
 def _parse(d, nc: int) -> dict:
     """Validates a ``zone7`` value and returns its parts in RAM form. A wrong container type raises StateError, a value
     problem raises ``_Value`` (a StateError too)."""
@@ -222,9 +259,9 @@ def _parse(d, nc: int) -> dict:
     v = d.get("v", FORMAT_VERSION)
     if not _isint(v) or v < 1:
         _val("bad zone7.v")
-    out = {"z": {}, "mf": [], "rm": default_rm(), "snz": {}, "ac": default_ac(), "extra": {}}
+    out = {"z": {}, "mf": [], "rm": default_rm(), "snz": {}, "ac": default_ac(), "extra": {}, "qt": None, "qy": None}
     for k, x in d.items():
-        if k not in ("v", "z", "mf", "rm", "snz", "ac"):
+        if k not in ("v", "z", "mf", "rm", "snz", "ac", "qt", "qy"):
             out["extra"][k] = copy.deepcopy(x)
     for zid, e in z.items():
         if not isinstance(zid, str) or not _ZID.match(zid):
@@ -238,6 +275,8 @@ def _parse(d, nc: int) -> dict:
             _val("bad zone7.snz")
         out["snz"][k] = x
     out["ac"] = _parse_ac(ac)
+    out["qt"] = parse_q(d.get("qt"))
+    out["qy"] = parse_q(d.get("qy"))
     return out
 
 
@@ -256,12 +295,14 @@ class Zone7:
         self.rm: dict = default_rm()
         self.snz: dict = {}               # "ret-z0002" | "radar_moved" -> date ordinal of the run at the press
         self.ac: dict = default_ac()
+        self.qt = None                    # quality counters of the local day in progress (0.7.3), None until the first one
+        self.qy = None                    # the same of the day before, frozen at local midnight
         self.extra: dict = {}             # unknown keys of a newer writer: kept and written back
 
     # ------------------------------------------------------------ defaults and the export rule
     def is_default(self) -> bool:
         return (not self.z and not self.mf and self.rm == default_rm() and not self.snz and _ac_is_zero(self.ac)
-                and not self.extra)
+                and self.qt is None and self.qy is None and not self.extra)
 
     def export(self) -> dict:
         """JSON-ready; ``{}`` when everything is at its defaults (the key is then absent from ``p5``)."""
@@ -274,6 +315,10 @@ class Zone7:
                "rm": {k: (list(v) if k == "tx" else v) for k, v in self.rm.items()},
                "snz": {k: v for k, v in sorted(self.snz.items())},
                "ac": copy.deepcopy(self.ac)}
+        if self.qt is not None:
+            out["qt"] = _q_out(self.qt)
+        if self.qy is not None:
+            out["qy"] = _q_out(self.qy)
         for k, v in self.extra.items():
             out[k] = copy.deepcopy(v)
         return out
@@ -309,6 +354,8 @@ class Zone7:
         self.rm = parts["rm"]
         self.snz = parts["snz"]
         self.ac = parts["ac"]
+        self.qt = parts["qt"]
+        self.qy = parts["qy"]
         self.extra = parts["extra"]
 
     def sync_into(self, p5) -> None:

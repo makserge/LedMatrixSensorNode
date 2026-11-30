@@ -221,7 +221,7 @@ class StatusAttributesTest(unittest.TestCase):
         a = L.status().attributes
         self.assertEqual((a["pending_places"], a["zones_total"], a["learning_paused"], a["pet_spots"]), (3, 0, False, 0))
         self.assertEqual(a["settings"], {"approve_sched": False, "guests_pause": False, "pets": False,
-                                         "detail_text": False})
+                                         "detail_text": False, "daily_export": True})
         self.assertEqual((a["review"]["tier2"], a["review"]["more"], a["review"]["advanced"],
                           a["review"]["command_pending"]), (3, 0, 0, False))
         answer(L, "s0005-1", "approve")

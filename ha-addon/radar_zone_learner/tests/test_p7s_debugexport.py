@@ -339,7 +339,7 @@ class LayerTest(unittest.TestCase):
         return [json.loads(p[1]) for p in self.rig.client.published_to(EVENT)]
 
     def test_nothing_is_exported_without_a_press(self):
-        (self.data / "capture").mkdir()
+        (self.data / "capture").mkdir(exist_ok=True)        # 0.7.3: the rolling capture made it
         (self.data / "capture" / "capture-20270115-08.jsonl").write_text("{}\n")
         (self.data / "state.json").write_text("{}")
         self.rig.run(30)

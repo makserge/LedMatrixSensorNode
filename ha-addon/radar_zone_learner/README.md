@@ -64,7 +64,7 @@ P7 two on the learner device (section 12.6: a button and a diagnostic sensor for
 4. Open it and press Install. The host builds the image, which takes a few minutes and downloads the
    Home Assistant Python base image and paho-mqtt. Then press Start and turn on **Watchdog** on the Info
    tab.
-5. The log shows `connected to core-mosquitto:1883`, `subscribed (36 topics)` (35 in 0.7.0 and 0.7.1, 34 before P7, 30 before P6, 18 before P5, 9 before P4) and, once
+5. The log shows `connected to core-mosquitto:1883`, `subscribed (37 topics)` (36 in 0.7.2, 35 in 0.7.0 and 0.7.1, 34 before P7, 30 before P6, 18 before P5, 9 before P4) and, once
    frames arrive, `status learning`. Every later change of the learner status is logged the same way.
 
 ### Updating
@@ -79,6 +79,22 @@ offers an update only when `version` in `config.yaml` is higher than the install
    **Rebuild** on the Info page instead, or run `ha apps rebuild local_radar_zone_learner` (older CLI
    versions: `ha addons rebuild local_radar_zone_learner`).
 3. `/data` and the learned state are kept in both cases.
+
+### Privacy changes (read before you update)
+
+- **0.7.3: raw radar positions and a copy of the learned state are now written to Home Assistant's `share` folder every day, BY
+  DEFAULT.** The new switch `switch.radar_zones_learner_daily_export` ('Daily export', configuration) is **ON** after the update, also
+  on an installation that had never heard of it, and it stays ON until you switch it off (the choice is kept in the state). While it
+  is ON the app keeps a rolling capture of the radar frames (the positions of everyone in the room) in its private `/data/capture`
+  (at most 72 hours and 100 MiB) and, once a day from 04:00, copies yesterday into `/share/radar_zone_learner/daily/<YYYY-MM-DD>/`:
+  the capture files of that day, a copy of `state.json` (zones, stays, usual hours, labels) and `quality.json` (counts). The newest 7
+  days are kept, older folders are deleted. Anyone who can read `share` can read these files: the `share` share of Samba, every app that
+  maps `share`, and a Home Assistant backup that includes `share`. The app's `backup_exclude` covers only its own `/data/capture` and
+  `/data/tuning`, not these copies. Nothing is sent over MQTT or to the internet by the app. **To stop it: switch
+  `switch.radar_zones_learner_daily_export` OFF** (the rolling capture stops at once, nothing more is exported, and 'Debug capture' goes back to the manual switch it was);
+  to remove what was written, delete `share/radar_zone_learner/daily` yourself ('Forget all learned data' does not delete exported
+  folders, it deletes the rolling capture in `/data/capture`). Section 12.11 has the details.
+- 0.7.2: the button 'Export debug data' copies the capture and the state into `share` when you press it (section 10.6).
 
 ### Configuration
 
@@ -118,6 +134,9 @@ contain, among others:
 - `labels`, `label_recall`, `label_precision`, `last_mark` (section 5);
 - `ingest`: frame and message counters since the app started (lost frames, sequence gaps, parse errors);
 - `schedule`: the node's night window as last reported (P2);
+- since 0.7.3 `zone_quality_today` and `zone_quality_yesterday`: `{"date": "YYYY-MM-DD", "zones": {"<zone id>": {counters}}}`, the everyday quality counters of the
+  confirmed zones (section 12.10; at most 20 zones, a zone with nothing counted is left out), and `daily_exports`,
+  `daily_export_refused`, `daily_export_reason`, `daily_export_last` (section 12.11);
 - the app's own health: `rss_mb`, `cpu_pct_1h`, `queue_dropped`, `payload_oversize` (messages dropped
   for their size), `mqtt_reconnects`, `state_saved`, `state_bytes`, `core_errors`, `nightly_errors`
   (nightly runs that raised an error; the log names where).
@@ -210,7 +229,7 @@ What is stored where:
   restart forgets them.
 - Nothing is logged with positions at the `info` level.
 - The status attributes contain place centres, kinds and counts, never stay times (P5 adds only counts: `zones_total`,
-  `pending_places`, `learning_paused` and the on/off state of the four settings; P6 adds only counts too: `zone_entities`,
+  `pending_places`, `learning_paused` and the on/off state of the five settings (0.7.3: `daily_export`); P6 adds only counts too: `zone_entities`,
   `zone_cmds_ignored` and the zone event counters, never a name, an id or a coordinate). The debug map is a place map
   without times.
 - **Since P6 per-zone topics exist** (section 11.5): occupancy, count, events and six attributes of every confirmed zone.
@@ -228,6 +247,11 @@ What is stored where:
   publishes it, and 'Forget all learned data' deletes the folder. Only when you press 'Export tuning data' does the app
   publish **one pooled record** (sums over the kept nights, no per-night list) once, on a topic that is not retained.
 
+- **Privacy changes in 0.7.3: the daily export, ON by default.** Raw positions (the rolling capture of the frames) and a copy of
+  `state.json` are written to `/share/radar_zone_learner/daily/<date>/` once a day, 7 days kept, reachable over Samba and by any app
+  that maps `share`, and included in a backup that includes `share`. Switch `switch.radar_zones_learner_daily_export` OFF to stop it,
+  delete the folders yourself to remove them (sections 3 and 12.11). The new status attributes `zone_quality_today` and
+  `zone_quality_yesterday` carry per-zone counts and the zone ids (section 12.10); they hold no position, no name and no time of day.
 - **Privacy changes in 0.7.2: the debug-data export.** Only when you press `button.radar_zones_learner_export_debug` ('Export
   debug data', diagnostic) the app **copies raw positions and the learned map into Home Assistant's `share` folder**
   (`/share/radar_zone_learner/export-<UTC date-time>/`: the current capture files and `state.json`, section 10.6). The `share`
@@ -643,15 +667,16 @@ bed); red and orange squares = the live positions. It follows the option `debug_
 
 | Control | What it does |
 |---|---|
-| `button.radar_zones_learner_forget_all` ('Forget all learned data') and `text.radar_zones_learner_forget_confirm` | Deletes the state, its snapshots and quarantined copies, the zone records and marks, the rejections, **the sleep log (onsets and wakes)** and the raw-frame capture, and starts a fresh learner. It does nothing unless 'Forget all confirmation' was set to `FORGET` (any case) **within the last 60 s**; every press and the 60 s clear the text. Refused (the event `forget_refused`) without the text, while Night learning runs **or is still putting the node's night schedule back ON** (a reset would drop that bookkeeping and leave the schedule OFF), and while an approved night window waits for the node's echo. Kept: the node's window, the four settings below, the push counters, `rf_stats.json` (what the node's own 'Radar state' history shows) and `options.json`. |
+| `button.radar_zones_learner_forget_all` ('Forget all learned data') and `text.radar_zones_learner_forget_confirm` | Deletes the state, its snapshots and quarantined copies, the zone records and marks, the rejections, **the sleep log (onsets and wakes)** and the raw-frame capture, and starts a fresh learner. It does nothing unless 'Forget all confirmation' was set to `FORGET` (any case) **within the last 60 s**; every press and the 60 s clear the text. Refused (the event `forget_refused`) without the text, while Night learning runs **or is still putting the node's night schedule back ON** (a reset would drop that bookkeeping and leave the schedule OFF), and while an approved night window waits for the node's echo. Kept: the node's window, the settings below (`daily_export` included), the push counters, `rf_stats.json` (what the node's own 'Radar state' history shows) and `options.json`. |
 | `switch.radar_zones_learner_guests_pause` ('Guests present - pause learning') | While ON, **or** while the guests context (section 9.6) is on, nothing from the paused time feeds the model: no coverage, no stays, no walking, no doors. Tracking, the status, 'Radar data valid' and 'Mark spot here' go on. It is judged at the time of the evidence, so a stay that is committed later is still dropped. The status attribute `learning_paused` shows it. |
 | `switch.radar_zones_learner_pets` ('Pets in home') | OFF by default. With it ON a silent ignore-zone suggestion that was used mostly while the home was empty gets the kind `pet` (counted in `pet_spots`); nothing else changes. |
 | `switch.radar_zones_learner_detail_text` ('Detailed review text') | OFF by default. ON adds 'Used mostly 09-12 h and 13-17 h.' to a place text; it is the app's half of the push opt-in. |
-| `switch.radar_zones_learner_debug_capture` ('Debug capture') | OFF at every start, never resumed after a restart. ON writes the frames topic (raw positions) to `/data/capture/capture-<UTC date-hour>.jsonl`, one line per message, for `replay/capture_replay.py`; no other topic is recorded. It switches itself off after 48 h or 100 MiB, the files are deleted after 72 h, 'Forget all learned data' deletes them, and `config.yaml` excludes `capture/*` (relative to the app's data folder) from backups. The status attribute `capture` counts files and bytes. |
-| `button.radar_zones_learner_export_debug` ('Export debug data', diagnostic) | 0.7.2. The capture lives in the app's private `/data/capture`, which you cannot reach from the Samba share or the Terminal & SSH app. A press **copies** every current `capture-*.jsonl` file (raw frames only) and a copy of `state.json` (the learned map) into `/share/radar_zone_learner/export-<UTC YYYYMMDD-HHMMSS>/` (`/share` is Home Assistant's `share` folder, the `share` share of Samba) with a `README.txt`. Nothing is exported unless you press it. At most 100 MiB are copied (the state first, then the newest capture files that fit), only the newest 3 `export-*` folders are kept (older ones are deleted, only inside `/share/radar_zone_learner`), a symbolic link is never followed, and the folder appears by one rename, so it is complete or absent. With no capture file and no state, or when `share` is not available, nothing is exported: the press is counted (`debug_export_refused`) and the event `export_refused` (with `reason` `empty`, `too_large`, `exists` or `error`) says why. A good export is counted in the status attribute `debug_exports` (since the start) and logged as `debug export: <n> files, <n> bytes`, never with a path or a position. **The copy holds raw positions and the learned map: it is for you and the developer; delete the folder when you are done.** To capture a failing run: switch 'Debug capture' ON, do the walk or the mark, press 'Export debug data', send the folder. |
+| `switch.radar_zones_learner_debug_capture` ('Debug capture') | **With 'Daily export' OFF** (the manual mode): OFF at every start, never resumed after a restart. ON writes the frames topic (raw positions) to `/data/capture/capture-<UTC date-hour>.jsonl`, one line per message, for `replay/capture_replay.py`; no other topic is recorded. It switches itself off after 48 h or 100 MiB, the files are deleted after 72 h, 'Forget all learned data' deletes them, and `config.yaml` excludes `capture/*` (relative to the app's data folder) from backups. The status attribute `capture` counts files and bytes. **With 'Daily export' ON (the default since 0.7.3) this switch shows ON and follows it**: the capture is the rolling one (ON at every start, no 48 h limit, the oldest hourly file is deleted instead of switching off at 100 MiB; the 72 h age limit stays), an OFF command is refused and the state goes back to ON (switch 'Daily export' off to stop it), and the status attribute `capture` has `rolling` true. |
+| `switch.radar_zones_learner_daily_export` ('Daily export', config) | 0.7.3, **ON by default**, persistent. ON: the rolling capture above and, once per local day from 04:00 (after the nightly run at 03:30; a missed 04:00 is done at the first tick after, the last day exported is kept in `/data/daily_export_last`), a copy of the day before in `/share/radar_zone_learner/daily/<YYYY-MM-DD>/` (section 12.11). OFF: no rolling capture, no daily export, 'Debug capture' is the manual switch. |
+| `button.radar_zones_learner_export_debug` ('Export debug data', diagnostic) | 0.7.2. The capture lives in the app's private `/data/capture`, which you cannot reach from the Samba share or the Terminal & SSH app. A press **copies** every current `capture-*.jsonl` file (raw frames only) and a copy of `state.json` (the learned map) into `/share/radar_zone_learner/export-<UTC YYYYMMDD-HHMMSS>/` (`/share` is Home Assistant's `share` folder, the `share` share of Samba) with a `README.txt`. Nothing is exported by this button unless you press it (the daily export, section 12.11, is separate and writes into `daily/`). At most 100 MiB are copied (the state first, then the newest capture files that fit), only the newest 3 `export-*` folders are kept (older ones are deleted, only inside `/share/radar_zone_learner`), a symbolic link is never followed, and the folder appears by one rename, so it is complete or absent. With no capture file and no state, or when `share` is not available, nothing is exported: the press is counted (`debug_export_refused`) and the event `export_refused` (with `reason` `empty`, `too_large`, `exists` or `error`) says why. A good export is counted in the status attribute `debug_exports` (since the start) and logged as `debug export: <n> files, <n> bytes`, never with a path or a position. **The copy holds raw positions and the learned map: it is for you and the developer; delete the folder when you are done.** To capture a failing run: with the daily export ON (the default) the capture is already running: do the walk or the mark, press 'Export debug data', send the folder; with it OFF switch 'Debug capture' ON first. |
 | `button.radar_zones_learner_forget_rejections`, `button.radar_zones_learner_resuggest_night_window` | section 10.3 |
 
-All switches here persist in the state (the capture does not) and are published retained. 'Forget all learned data' cannot
+All switches here persist in the state (the manual capture does not: it is OFF at every start; the rolling capture is ON at every start while 'Daily export' is ON) and are published retained. 'Forget all learned data' cannot
 reach Home Assistant's recorder history, the entity registry, backups that contain an earlier `state.json`, and the
 broker's own persistence file (Mosquitto rewrites it on its own schedule). The household consent text of section 6 applies
 as before.
@@ -739,7 +764,11 @@ entity in Home Assistant, the entity id is fixed.
   stored cells grown by the margin. In a dwell, bed or manual zone a detection of a track that moves at 0.8 m/s or more is
   not counted (somebody walking past a desk does not occupy it; sitting down does). In a short_task zone every inside
   detection counts.
-- **Leaving**: one detection outside the zone area is a leave at once. If the last person *vanishes inside* (the radar
+- **Leaving**: a person leaves when 3 of the person's last 3 detections are outside the zone area (since 0.7.3; the
+  parameters `leave_k` and `leave_n` of `P6Params`, 3 and 3; 0.7.2 and before: one detection outside, which is `1` and `1`).
+  A single or double outlier detection of a person who sits still (the radar sometimes reports a seated person 0.6 to 1.2 m
+  away for one frame) does not clear the zone any more; a person who really walks out of the area is noticed two frames
+  (0.2 s) later than before. If the last person *vanishes inside* (the radar
   loses a person who sits very still), the zone is **held** until `last detection + clear delay`, then it clears (`via`
   `hold_expired`). A leaving person never clears a hold that someone else caused. A hold is judged on the radar's own
   batches, never on a clock guess (a lost batch must not clear a zone), so in an idle room the zone clears with the first
@@ -756,9 +785,10 @@ entity in Home Assistant, the entity id is fixed.
   ever shortens a hold; the second radar saying 'present' never extends one.
 - **Latency.** Entering needs the third inside detection, about 0.3 s after you cross the zone edge on the radar's own
   clock; the node then sends detections in batches of up to 0.5 s and adds one 40 ms pass, so Home Assistant hears it up to
-  about 0.84 s after the crossing (the UART read and the network come on top, not measured). A leave is one detection
-  outside, about 0.1 s after the crossing on the radar's clock, and up to about 0.64 s on arrival, because the 500 ms batch
-  alone uses the 0.5 s: a faster leave needs a firmware change. Step across a zone edge 50 times to see your real figures
+  about 0.84 s after the crossing (the UART read and the network come on top, not measured). A leave needs the third detection
+  outside (0.7.3; before: the first), about 0.3 s after the crossing on the radar's clock, and up to about 0.84 s on arrival
+  (measured in the replay: about 0.2 s after the crossing, up to 0.4 s, 0.2 s later than the single-detection rule; the 500 ms
+  batch alone uses 0.5 s): a faster leave needs a firmware change. Step across a zone edge 50 times to see your real figures
   (section 11.8).
 - **Not evaluated**: a pet or a reflection in a zone is counted like a person (the radar cannot tell); only the early clear
   uses the second radar. The pause 'Guests present - pause learning' stops learning, not the zones.
@@ -976,7 +1006,7 @@ Every nightly run the app adds **one line of counts and fixed-length histograms*
 nights): the observed hours, stays and histograms of their duration, LD2412 share, fragments and spread, the hidden spells and
 the learned clear delays per zone kind, how many candidates failed each gate and the histograms of the candidates' own
 numbers, the drift ratios and the zone-nights per state, the door events, how the 'Mark spot here' marks matched suggestions (a
-count, no position) and your cumulative answer counters. It has **no date, no night number, no hour of day, no position, no
+count, no position) your cumulative answer counters and, since 0.7.3, `q`: yesterday's quality counters (section 12.10) pooled over the zones, counts only (absent when no zone had anything to count). It has **no date, no night number, no hour of day, no position, no
 name and no id**; a test enforces the list of keys. The hidden spells and the learned clear delays (`hs`, `hn`, `dl`) come from
 the P6 zone evaluator, which keeps running while 'Guests present - pause learning' is on (the pause stops learning, not the
 zones), so they include spells of paused time. The file is local, excluded from backups (`tuning/*`) and deleted by
@@ -1019,8 +1049,8 @@ use and is not built, designed or reserved.
 
 One new input (QoS 1, a command: a retained message on it is ignored and deleted): `radar_zones/learner/export_tuning`
 (`PRESS`), which made 35 subscriptions; 0.7.2 adds the command `radar_zones/learner/export_debug` (`PRESS`, QoS 1, same
-rule for a retained message): 36 in all. Outputs: retained `radar_zones/learner/tuning`; not retained
-`radar_zones/learner/tuning/export`. Three discovery messages (the two buttons and the sensor) come on top of the 35 of section 10.7
+rule for a retained message) and 0.7.3 adds `radar_zones/learner/daily_export/set` (`ON`/`OFF`, QoS 1, a command: a retained message is ignored and deleted): 37 in all. Outputs: retained `radar_zones/learner/tuning` and `radar_zones/learner/daily_export` (`ON`/`OFF`, the switch's state); not retained
+`radar_zones/learner/tuning/export`. Four discovery messages (the two buttons, the sensor and, since 0.7.3, the switch) come on top of the 35 of section 10.7
 and the 6 for each zone. The push request sensor can now have the kind `attention` (section 10.4). P7 adds no per-zone entity.
 
 ### 12.9 What to check once on the real installation
@@ -1037,6 +1067,73 @@ the changed push blueprint and trigger the three cases (A6, assumption HA[U9]: t
 others); 2 to 4 weeks and the export button (A7); the counts of `Moved`, `Retire` and `Radar moved` items against what really
 happened (A8); the share of a day zone's usual hours that is observed, and what a manual 'Radars' switch-off automation does to
 a zone (A9); 24 hours on the CM4 with many zones (A10: the nightly work, `rss_mb` under 40, `cpu_pct_1h` under 1).
+
+### 12.10 Everyday quality counters (0.7.3)
+
+A hand test of the radar was too hard (a person who sits still is dropped by the radar, and hand tasks could not be scored), so the
+quality of the zones is read from **everyday behaviour**, automatically, with no participation. The core counts, **per local calendar
+day and per confirmed zone**, from the zone evaluator's own events (it is not changed by this and does not read it). Counts only: no
+position, no name, no time of day. The status attributes `zone_quality_today` and `zone_quality_yesterday` are
+`{"date": "YYYY-MM-DD", "zones": {"<zone id>": {...}}}` (at most 20 zones, the ones with most periods; a zone with nothing counted is left
+out; the day is frozen at local midnight, and a day on which the app was not running is empty):
+
+| Counter | Meaning |
+|---|---|
+| `enters` | on transitions of the zone |
+| `periods` | occupancy periods: on-to-off cycles (counted on the day of the off) |
+| `short_periods` | periods shorter than 10 s (the zone was on for an instant: a pass, or a flicker) |
+| `flips` | ons that came within 30 s after an off of the same zone: that off was a flip, the zone came back at once (a still person who was dropped for a moment, or a flicker) |
+| `edge_leaves` | offs by a detection outside the area (the person walked out, or was seen elsewhere) |
+| `hold_leaves` | offs by an expired hold (the person vanished inside and the clear delay ran out: the usual end of a still stay) |
+| `door_leaves` | offs by a moving death at a door |
+| `early_leaves` | offs by the early clear of a zone whose LD2412 is reliable |
+| `gaps` | times a member vanished (no detection for 2 s while inside) |
+| `gap_max_s` | the longest vanish that ended with the person coming back, seconds (a person who sits still and is dropped for 40 s shows 40) |
+| `occ_s` | occupied seconds (the length of every period, counted on the day of the off) |
+
+How to read them: many `short_periods` and `flips` with few `hold_leaves` mean a zone that flickers (the leave rule of 0.7.3 should have
+cut them); many `hold_leaves` and a large `gap_max_s` mean people who are lost by the radar while they sit still, which the clear delay
+covers; `edge_leaves` should be about the number of times the zone was really left. A zone with no `periods` all week is
+a candidate for the retire item. The counters are kept in the state (`zone7.qt` today, `zone7.qy` yesterday; an older state without
+them loads clean and they start at zero), and the **nightly tuning line** gets the same names pooled over all zones as one dict `q`
+(sums, `gap_max_s` the maximum; no id, no name, no date, no position; a test enforces it), which `Export tuning data` pools over the kept
+nights. They are written to `quality.json` in every daily export (section 12.11) with the zone ids.
+
+### 12.11 Rolling capture and daily export (0.7.3)
+
+Two switches, one rule: **'Daily export' decides, 'Debug capture' follows it.**
+
+| `switch.radar_zones_learner_daily_export` | `switch.radar_zones_learner_debug_capture` |
+|---|---|
+| **ON (default, persistent)** | shows ON. The capture is rolling: ON at every start, no 48 h limit; at the size cap (100 MiB) the **oldest** hourly files are deleted instead of switching off (the hourly file being written is never deleted; should that one file alone exceed the cap, the rest of that hour is dropped and counted, never a switch-off); files older than 72 h are deleted as before. A command OFF is refused (the switch shows ON again). |
+| OFF | the manual switch of 0.7.2: OFF at every start, 48 h limit, switches itself off at 100 MiB, deleted after 72 h. Turning 'Daily export' OFF stops a rolling capture; turning it ON again starts the rolling one (a running manual capture becomes the rolling one). |
+
+A write error (a full disk) stops the capture as before; while 'Daily export' is ON the app tries again every 10 minutes.
+
+**The daily export** runs once per local day from 04:00 (the nightly run is at 03:30). If the app was down at 04:00 it is done at the
+first tick after, once per day; the last day exported is kept in `/data/daily_export_last`, so a restart does not repeat it. It writes
+the day before:
+
+```
+/share/radar_zone_learner/daily/<YYYY-MM-DD>/        the date of the day exported (yesterday, local time)
+    capture-*.jsonl   the hourly capture files that overlap that local day (UTC hours; frames only, each cut after its last complete line)
+    state.json        a copy of the state (as saved at the nightly run or later)
+    quality.json      version, date, the day's counters per zone, pooled over zones, and the pooled record of the kept nights
+    README.txt        what the folder holds
+```
+
+It reuses the bounds of the manual export: at most 100 MiB (the state, `quality.json`, then the newest capture files that fit), a symbolic link is
+never followed, a folder is written under a temporary name and renamed (complete or absent), nothing is written outside
+`/share/radar_zone_learner`, and `/share` itself is never created (without it the export is refused). **The newest 7 daily
+folders are kept**; the 3 manual `export-*` folders are a separate set. A refusal (no `share`, a full disk, nothing to export) is counted in
+`daily_export_refused` once a day, its reason is in `daily_export_reason` (`empty`, `too_large`, `error`), the review event
+`export_refused` fires with `source` `daily`, and the app tries again every 30 minutes; a good export is counted in `daily_exports` and
+`daily_export_last` is the day. A day on which the app ran no capture still gets the state and `quality.json`.
+
+'Forget all learned data' deletes the rolling capture in `/data/capture` (it starts again at once, empty, while 'Daily export' is ON), but
+**not** the daily folders in `share`: the owner deletes those. Disk: the frames are about 3 KB a minute with the room empty and up
+to 30 KB a minute with people moving (a simulated day gives 4 to 11 MB, 20 MB at the most), so the rolling capture holds about 12 to 35 MB
+(72 h) and the daily folders about 5 to 12 MB each, 35 to 85 MB for the 7 days.
 
 ## Development
 
@@ -1060,7 +1157,14 @@ choose the folder for temporary files. To find out why 'Mark spot here' fails on
 (`mosquitto_sub -t <node>/radar/ld2454/frames > frames.jsonl` while you sit still at the spot) and run
 `python -I -B replay/analyze_capture.py frames.jsonl`: it lists every confirmed track's lifetime, its longest run within
 0.5 m and the detection gaps longer than `ttl_ms` that end a track (read-only). The replay harness in `replay/` runs the learner on simulated days
-(see `replay/run_replay.py --help`). The P3 gate (G1-G6) runs with `--profile p3` (about 1,333 simulated days, about
+(see `replay/run_replay.py --help`). 0.7.3: `python -I -B replay/p6_rules.py` runs the rule scenarios of the zone evaluator on a real
+learner in about 30 s (no world, no nights): `still_jitter` (a person sits 120 s in a zone with the detection model of a real still
+person: dropouts of 2 to 10 s every 10 to 20 s, 0.12 m jitter, 5 % outliers 0.6 to 1.2 m off; that model comes from ONE hand test and
+is to be recalibrated from a real capture, `replay/p6_people.py` `StillProfile`), `walk_out` (the leave latency), `walk_past` (passes at
+0.8, 1.0 and 1.2 m/s through and beside a dwell zone: does it turn on), `mark_nobody` ('Mark spot here' after a person was lost, and with
+a static ghost) and `outage` (the ingest counters over a reboot, dropped batches and an idle stream). `--leave-k 1 --leave-n 1` shows
+the 0.7.2 rule, `--experiment` the offline table of the candidate leave rules; `tests/test_p6_rules.py` runs the same scenarios with
+3 seeds. The P3 gate (G1-G6) runs with `--profile p3` (about 1,333 simulated days, about
 22 minutes on 3 workers). The P4 checks (P4-1 to P4-7) run with `--profile p4smoke` (one 9-night run) or
 `--profile p4` (47 runs, 707 simulated days, about 12 minutes on 3 workers; the bedroom only, and no run of the
 G1-G6 jobs: the report of a p4 invocation says that G1-G6 were not run, so its PASS is about P4-1 to P4-7 only; its job

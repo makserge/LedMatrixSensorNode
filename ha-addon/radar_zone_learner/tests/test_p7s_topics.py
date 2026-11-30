@@ -1,4 +1,4 @@
-"""P7 topics and the mapper (P7 spec 7.1, check P7-11 shell part): 35 subscriptions, the one new command, a retained command
+"""P7 topics and the mapper (P7 spec 7.1, check P7-11 shell part): 37 subscriptions, the new commands, a retained command
 ignored and cleared, the export press and its payload rules, the three topic names, and the P5 and P6 classes unchanged."""
 import dataclasses
 import unittest
@@ -16,6 +16,7 @@ from tests.fakes import FakeClientFactory, quiet_logs
 
 CMD = "radar_zones/learner/export_tuning"
 DEBUG_CMD = "radar_zones/learner/export_debug"
+DAILY_CMD = "radar_zones/learner/daily_export/set"
 STATE = "radar_zones/learner/tuning"
 EXPORT = "radar_zones/learner/tuning/export"
 
@@ -38,13 +39,13 @@ class TopicsP7Test(unittest.TestCase):
         self.assertEqual((self.t.learner_export_tuning, self.t.learner_tuning, self.t.learner_tuning_export),
                          (CMD, STATE, EXPORT))
 
-    def test_36_subscriptions_the_p6_34_then_the_two_export_commands_at_qos_one(self):
+    def test_37_subscriptions_the_p6_34_then_the_two_export_commands_and_the_daily_export_switch_at_qos_one(self):
         base = build_topics_p6(self.s).subscriptions()
         subs = self.t.subscriptions()
-        self.assertEqual(len(subs), 36)
+        self.assertEqual(len(subs), 37)
         self.assertEqual(subs[:34], base)
-        self.assertEqual(subs[34:], [(CMD, 1), (DEBUG_CMD, 1)])
-        self.assertEqual(len({topic for topic, _ in subs}), 36)
+        self.assertEqual(subs[34:], [(CMD, 1), (DEBUG_CMD, 1), (DAILY_CMD, 1)])
+        self.assertEqual(len({topic for topic, _ in subs}), 37)
         self.assertEqual(dict(subs)[self.t.frames], 0)
 
     def test_only_the_command_is_an_input_the_sensor_and_the_export_are_not_subscribed(self):
@@ -53,10 +54,10 @@ class TopicsP7Test(unittest.TestCase):
         self.assertNotIn(STATE, subs)
         self.assertNotIn(EXPORT, subs)                                      # the app must never receive its own output
 
-    def test_command_topics_are_the_p6_twenty_one_and_the_two_export_commands(self):
+    def test_command_topics_are_the_p6_twenty_one_the_two_export_commands_and_the_daily_export_switch(self):
         cmds = self.t.command_topics()
-        self.assertEqual(len(cmds), 23)
-        self.assertEqual(set(cmds), set(build_topics_p6(self.s).command_topics()) | {CMD, DEBUG_CMD})
+        self.assertEqual(len(cmds), 24)
+        self.assertEqual(set(cmds), set(build_topics_p6(self.s).command_topics()) | {CMD, DEBUG_CMD, DAILY_CMD})
 
     def test_the_p5_and_p6_classes_are_unchanged(self):
         t6 = build_topics_p6(self.s)
@@ -131,7 +132,7 @@ class MapperTest(unittest.TestCase):
 class MqttIoTest(unittest.TestCase):
     """The MQTT thread subscribes to the 35 and clears a retained press."""
 
-    def test_the_client_subscribes_to_36_topics_and_a_retained_press_is_cleared(self):
+    def test_the_client_subscribes_to_37_topics_and_a_retained_press_is_cleared(self):
         import queue
         quiet_logs(self)
         t = build_topics_p7(settings())
@@ -141,8 +142,8 @@ class MqttIoTest(unittest.TestCase):
         io.start()
         client = factory.last
         client.fire_connect(0)
-        self.assertEqual(len(client.subscriptions), 36)
-        self.assertEqual(client.subscriptions[-2:], [(CMD, 1), (DEBUG_CMD, 1)])
+        self.assertEqual(len(client.subscriptions), 37)
+        self.assertEqual(client.subscriptions[-3:], [(CMD, 1), (DEBUG_CMD, 1), (DAILY_CMD, 1)])
         self.assertIs(type(io.mapper), TopicMapperP7)
         client.fire_message(CMD, b"PRESS", retain=True)
         self.assertEqual(client.published_to(CMD), [(CMD, b"", 1, True)])

@@ -1,17 +1,18 @@
 """The world port equals the simulator's world (P3 spec 11.2, 13.4)."""
-import hashlib
 import importlib.util
-import json
 import os
 import random
 import unittest
 
 from replay import world as W
+from tests.digest_util import digest
 
-# sha256 of json.dumps([{tracks, occ, motion} for days 0-2], sort_keys=True) for seed 1, bedroom world
-# (nw 00:00-06:00), computed once from the original simulator zone_sim_optA_dw.py
-# (sha256 f4cc12eb195312bab47a60c48f672a3c091f0e893226af3c8f4735df3bc350b6).
-FINGERPRINT_SEED1_BED_D0_2 = "47e66df5c1216c5482ce6da564b802d1b30269fcf0a1a1eabfc68140eeba6b1b"
+# sha256 of the json of [{tracks, occ, motion} for days 0-2] for seed 1, bedroom world (nw 00:00-06:00) with every float rounded to 6
+# places (tests/digest_util.py: the raw floats differ in the last bit between platforms, 0.7.3). The first pin of this test was the
+# raw digest 47e66df5c1216c5482ce6da564b802d1b30269fcf0a1a1eabfc68140eeba6b1b, computed once from the original simulator
+# zone_sim_optA_dw.py (sha256 f4cc12eb195312bab47a60c48f672a3c091f0e893226af3c8f4735df3bc350b6); ``test_equivalence_with_original``
+# (RZL_SIM_PATH) still compares the port with the original day by day.
+FINGERPRINT_SEED1_BED_D0_2 = "aab81e6324abe87b5d9a3ffee26ec948193dd7b4b1c6d948d1d651e7885504b6"
 
 
 def _load_sim(path):
@@ -31,8 +32,7 @@ class WorldPortTest(unittest.TestCase):
             S, he = W.plan_day(rng, d, cfg)
             tracks, occ, motion, sessions = world.day_tracks(d, S)
             acc.append({"tracks": tracks, "occ": occ, "motion": motion})
-        digest = hashlib.sha256(json.dumps(acc, sort_keys=True).encode()).hexdigest()
-        self.assertEqual(digest, FINGERPRINT_SEED1_BED_D0_2)
+        self.assertEqual(digest(acc), FINGERPRINT_SEED1_BED_D0_2)
 
     def test_equivalence_with_original(self):
         path = os.environ.get("RZL_SIM_PATH")

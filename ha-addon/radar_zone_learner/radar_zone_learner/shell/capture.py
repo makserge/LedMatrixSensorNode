@@ -17,6 +17,13 @@ schedule, context, answer or name. A capture holds raw positions, so it is bound
 - ``config.yaml`` excludes ``capture/*`` from Home Assistant backups (a pattern relative to the data folder: the
   Supervisor matches the entry against the file's full path, so an absolute ``/data/...`` pattern matches nothing).
 
+0.7.3 - the **rolling** mode: while the persistent switch 'Daily export' (``daily_export``, ON by default) is ON the layer runs the
+capture continuously: it is ON at every start, it has no 48 h limit, and when the folder holds more than 100 MiB it deletes the
+OLDEST hourly files until it fits instead of switching itself off (the file being written is never deleted; when that one file
+alone is over the cap, further frames of that hour are dropped and counted in ``dropped_full``, never a switch-off). The 72 h age
+limit, the privacy rules, the backup exclusion and the write-error rule (the layer retries a rolling capture every 10 minutes) are
+unchanged. With 'Daily export' OFF the capture is the manual one described above.
+
 Positions are never logged. The monotonic clock drives the limits, the wall clock names the hourly files.
 """
 from __future__ import annotations
@@ -55,6 +62,10 @@ class DebugCapture:
         self.lines = 0                    # messages written since the last start
         self.skipped = 0                  # payloads that were not valid UTF-8
         self.write_errors = 0
+        self.rolling = False              # 0.7.3: continuous mode (no 48 h limit, the oldest files go at the size cap)
+        self.dropped_full = 0             # frames dropped because the file of the hour alone is over the size cap (rolling)
+        self.trimmed = 0                  # files deleted at the size cap (rolling)
+        self._hold = False
         self.stop_reason: Optional[str] = None     # "limit_time", "limit_size", "error", "manual", "purge"
         self._file = None
         self._file_name: Optional[str] = None
@@ -66,9 +77,11 @@ class DebugCapture:
         self._unflushed = False
 
     # ------------------------------------------------------------ switch
-    def start(self) -> bool:
-        """Switches the capture ON (a no-op while it is). False when the folder cannot be made."""
+    def start(self, rolling: bool = False) -> bool:
+        """Switches the capture ON (a no-op while it is, except that it may change to or from the rolling mode). False when the
+        folder cannot be made."""
         if self.active:
+            self.set_rolling(rolling)
             return True
         try:
             self.dir.mkdir(parents=True, exist_ok=True)
@@ -79,16 +92,32 @@ class DebugCapture:
         self._clean(self.monotonic())
         now = self.monotonic()
         self.active = True
+        self.rolling = bool(rolling)
+        self._hold = False
         self.stop_reason = None
         self.lines = 0
         self._on_at = self._flushed_at = now
-        log.info("debug capture ON (frames only; it switches itself off after 48 h)")
+        if self.rolling:
+            log.info("debug capture ON, rolling (frames only; the oldest files go at the size cap)")
+        else:
+            log.info("debug capture ON (frames only; it switches itself off after 48 h)")
         return True
+
+    def set_rolling(self, rolling: bool) -> None:
+        """Changes the mode of a running capture: to manual it gets a fresh 48 h, to rolling its limits are lifted."""
+        rolling = bool(rolling)
+        if rolling != self.rolling:
+            self.rolling = rolling
+            self._hold = False
+            if not rolling:
+                self._on_at = self.monotonic()
 
     def stop(self, reason: str = "manual") -> None:
         """Switches the capture OFF and closes the file (flushed)."""
         was = self.active
         self.active = False
+        self.rolling = False
+        self._hold = False
         self._close()
         if was:
             self.stop_reason = reason
@@ -112,6 +141,11 @@ class DebugCapture:
         """Appends one line for a frames message while the capture is ON; anything else is ignored."""
         if not self.active:
             return
+        if self._hold:
+            if self._file_name == "capture-%s.jsonl" % time.strftime("%Y%m%d-%H", time.gmtime(self.clock_ms() // 1000)):
+                self.dropped_full += 1
+                return
+            self._hold = False                # a new hour: a new file
         try:
             text = bytes(payload).decode("utf-8")
         except (UnicodeDecodeError, TypeError, ValueError):
@@ -159,10 +193,12 @@ class DebugCapture:
     def tick(self) -> None:
         now = self.monotonic()
         if self.active:
-            if self._on_at is not None and now - self._on_at >= self.max_on_s:
+            if not self.rolling and self._on_at is not None and now - self._on_at >= self.max_on_s:
                 self.stop("limit_time")
-            elif self._bytes > self.max_bytes:
+            elif self._bytes > self.max_bytes and not self.rolling:
                 self.stop("limit_size")
+            elif self._bytes > self.max_bytes and self.rolling and not self._hold:
+                self._trim()
             elif self._unflushed and self._file is not None and now - (self._flushed_at or 0.0) >= FLUSH_PERIOD_S:
                 try:
                     self._file.flush()
@@ -175,6 +211,32 @@ class DebugCapture:
                     self._flushed_at = now
         if self._cleaned_at is None or now - self._cleaned_at >= CLEAN_PERIOD_S:
             self._clean(now)
+
+    def _trim(self) -> None:
+        """Rolling mode at the size cap: deletes the oldest hourly files (the names sort by UTC hour) until the folder fits; the
+        file being written stays, and when it alone is over the cap the rest of its hour is dropped."""
+        for path in self._capture_files():
+            if self._bytes <= self.max_bytes:
+                break
+            if self._file_name == path.name:
+                continue
+            try:
+                size = path.stat().st_size
+                path.unlink()
+            except OSError as exc:
+                log.warning("cannot delete %s: %s", path.name, exc.__class__.__name__)
+                continue
+            self.trimmed += 1
+            self._bytes -= size
+            self._files -= 1
+        if self._file is not None:
+            try:
+                self._file.flush()                # the size of the file being written must be on disk to be counted
+            except OSError:
+                pass
+        self._rescan()
+        if self._bytes > self.max_bytes:
+            self._hold = True
 
     def _clean(self, now: float) -> None:
         """Deletes the files whose last write is older than ``keep_s`` (also while OFF)."""

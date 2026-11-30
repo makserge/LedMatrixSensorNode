@@ -7,11 +7,14 @@ import unittest
 
 from radar_zone_learner.core.grids import GridGeom
 from radar_zone_learner.core.p6state import Zone6
+import dataclasses
+
 from radar_zone_learner.core.params import DEFAULT_P6, DEFAULT_PARAMS, P6Params
 from radar_zone_learner.core.types import FixedOffsetTime, ZoneEvent, ZoneState, ZoneStates
 from radar_zone_learner.core.zoneeval import ZoneEval
 
 GEOM = GridGeom(DEFAULT_PARAMS)
+OLD_LEAVE = dataclasses.replace(DEFAULT_P6, leave_k=1, leave_n=1)     # 0.7.2 and before: one detection outside leaves at once
 NX = DEFAULT_PARAMS.nx
 
 
@@ -159,7 +162,7 @@ class EnterTest(unittest.TestCase):
         self.assertEqual([e.kind for e in events(ze)], ["enter"])
 
     def test_member_moving_fast_still_leaves_at_the_edge(self):
-        ze = make("dwell")
+        ze = make("dwell", p6=OLD_LEAVE)                          # 0.7.3: pins the one-detection leave (leave_k = leave_n = 1)
         resume(ze, 0)
         tr = Tr(1, *IN)
         t = run(ze, tr, 10_000, 3, IN)
@@ -177,7 +180,7 @@ class EnterTest(unittest.TestCase):
 
 class LeaveTest(unittest.TestCase):
     def test_leave_at_the_edge_is_immediate(self):
-        ze = make()
+        ze = make(p6=OLD_LEAVE)                                   # 0.7.3: pins the one-detection leave (leave_k = leave_n = 1)
         resume(ze, 0)
         tr = Tr(1, *IN)
         t = run(ze, tr, 10_000, 3, IN)
@@ -192,7 +195,7 @@ class LeaveTest(unittest.TestCase):
         self.assertFalse(ze.states().zones[0].occ)
 
     def test_a_track_re_enters_through_the_same_rule(self):
-        ze = make()
+        ze = make(p6=OLD_LEAVE)                                   # 0.7.3: pins the one-detection leave (leave_k = leave_n = 1)
         resume(ze, 0)
         tr = Tr(1, *IN)
         t = run(ze, tr, 10_000, 3, IN)
@@ -202,6 +205,89 @@ class LeaveTest(unittest.TestCase):
         self.assertEqual(events(ze), [])
         run(ze, tr, t, 1, IN)
         self.assertEqual([e.kind for e in events(ze)], ["enter"])
+
+
+class LeaveRuleTest(unittest.TestCase):
+    """0.7.3: a member leaves when ``leave_k`` of its last ``leave_n`` detections are outside the area (default 3 of 3)."""
+
+    def seated(self, p6=DEFAULT_P6, kind="dwell"):
+        ze = make(kind, p6=p6)
+        resume(ze, 0)
+        tr = Tr(1, *IN)
+        t = run(ze, tr, 10_000, 5, IN)
+        events(ze)
+        return ze, tr, t
+
+    def test_defaults(self):
+        self.assertEqual((DEFAULT_P6.leave_k, DEFAULT_P6.leave_n), (3, 3))
+
+    def test_a_single_outlier_does_not_clear_the_zone(self):
+        ze, tr, t = self.seated()
+        t = run(ze, tr, t, 1, EDGE_OUT)
+        t = run(ze, tr, t, 5, IN)
+        self.assertEqual(events(ze), [])
+        self.assertTrue(ze.states().zones[0].occ)
+
+    def test_two_outside_detections_do_not_clear_it_either(self):
+        ze, tr, t = self.seated()
+        t = run(ze, tr, t, 2, EDGE_OUT)
+        t = run(ze, tr, t, 2, IN)
+        t = run(ze, tr, t, 2, EDGE_OUT)                        # the inside detection between them reset the history
+        self.assertEqual(events(ze), [])
+        self.assertTrue(ze.states().zones[0].occ)
+
+    def test_three_outside_detections_in_a_row_leave_at_the_third(self):
+        ze, tr, t = self.seated()
+        t = run(ze, tr, t, 2, EDGE_OUT)
+        self.assertEqual(events(ze), [])
+        run(ze, tr, t, 1, EDGE_OUT)
+        ev = events(ze)
+        self.assertEqual([(e.kind, e.via, e.t_dev_ms, e.track) for e in ev], [("leave", "edge", t, 1)])
+        self.assertFalse(ze.states().zones[0].occ)
+
+    def test_the_real_walk_out_latency_is_two_frames(self):
+        """A walker at 1.0 m/s: the first detection beyond the area edge at 10 Hz and the leave two frames (0.2 s) later."""
+        ze, tr, t = self.seated()
+        first = t
+        for k in range(3):
+            tr.rx, tr.ry = 0.7 + 0.1 * k, 3.1                   # beyond x = 0.65
+            tr.vx = 1.0
+            det(ze, t, [tr])
+            t += 100
+        ev = events(ze)
+        self.assertEqual([(e.kind, e.t_dev_ms - first) for e in ev], [("leave", 200)])
+
+    def test_one_and_one_is_the_old_rule(self):
+        ze, tr, t = self.seated(OLD_LEAVE)
+        run(ze, tr, t, 1, EDGE_OUT)
+        self.assertEqual([(e.kind, e.via, e.t_dev_ms) for e in events(ze)], [("leave", "edge", t)])
+
+    def test_k_of_n_with_a_wider_window(self):
+        p6 = dataclasses.replace(DEFAULT_P6, leave_k=2, leave_n=3)
+        ze, tr, t = self.seated(p6)
+        t = run(ze, tr, t, 1, EDGE_OUT)
+        t = run(ze, tr, t, 1, IN)
+        self.assertEqual(events(ze), [])
+        run(ze, tr, t, 1, EDGE_OUT)                              # 2 of the last 3 (out, in, out)
+        self.assertEqual([e.kind for e in events(ze)], ["leave"])
+
+    def test_the_history_is_dropped_when_the_track_vanishes_and_comes_back(self):
+        ze, tr, t = self.seated()
+        t = run(ze, tr, t, 2, EDGE_OUT)
+        t += 5000                                                # silent: a hold
+        det_t = run(ze, tr, t, 5, IN)
+        events(ze)
+        run(ze, tr, det_t, 2, EDGE_OUT)                          # two outside: not enough, the old two are forgotten
+        self.assertEqual(events(ze), [])
+        self.assertTrue(ze.states().zones[0].occ)
+
+    def test_outside_detections_do_not_keep_a_silent_member_alive(self):
+        """The vanish rule reads the last INSIDE detection: a member with 2 outside detections and then silence is a hold."""
+        ze, tr, t = self.seated()
+        run(ze, tr, t, 2, EDGE_OUT)
+        ze.on_time(t + 5000, 0)
+        st = ze.states().zones[0]
+        self.assertEqual((st.occ, st.held), (True, True))
 
 
 class HoldTest(unittest.TestCase):
@@ -320,7 +406,7 @@ class HoldTest(unittest.TestCase):
         self.assertEqual([(e.via, e.t_dev_ms) for e in events(ze)], [("hold_expired", last + 60_000 + 11_000)])
 
     def test_a_leaving_track_does_not_clear_another_ones_hold(self):
-        ze = make("short_task")
+        ze = make("short_task", p6=OLD_LEAVE)                     # 0.7.3: pins the one-detection leave (leave_k = leave_n = 1)
         resume(ze, 0)
         a = Tr(1, *IN)
         b = Tr(2, 0.3, 3.2)
@@ -728,8 +814,8 @@ class SignatureTest(unittest.TestCase):
 
 class TwoZonesTest(unittest.TestCase):
     """A track that is a member of two overlapping zones (the cheap check of 'did it leave a zone' in ``_detect``)."""
-    def two(self, z6=None):
-        ze = ZoneEval(DEFAULT_P6, GEOM, FixedOffsetTime(0), z6 or Zone6())
+    def two(self, z6=None, p6=OLD_LEAVE):                          # 0.7.3: the test pins the one-detection leave (leave_k = leave_n = 1)
+        ze = ZoneEval(p6, GEOM, FixedOffsetTime(0), z6 or Zone6())
         ze.sync([("z0001", "dwell", ZONE), ("z0002", "dwell", block(0.5, 2.9))], [])    # areas overlap between x 0.25 and 0.65
         return ze
 

@@ -1,5 +1,7 @@
 # Radar Zone Learner: test instruction for a Home Assistant test instance
 
+**Update 2026-11-30: the hand tests on this page are now OPTIONAL.** Testing is done from everyday behaviour, automatically, with almost no participation: see `TEST_EVERYDAY.md` (daily export, quality counters, one verdict line). Use this page only when you want to try a specific situation by hand.
+
 Version of this page: 2026-11-16 (after the first hands-on test of 0.7.1, report `Radar_Zone_Learner_0.7.1_Test_Report.md`). It applies to 0.7.1 and
 to 0.7.2. The app is installed from GitHub (`https://github.com/makserge/LedMatrixSensorNode#ld2454-zone-learning-p1`, Settings > Apps > App store >
 menu > Repositories) or from a zip in the `addons` share. Use the address of your own test Home Assistant (the first tests ran on 192.168.8.233, the

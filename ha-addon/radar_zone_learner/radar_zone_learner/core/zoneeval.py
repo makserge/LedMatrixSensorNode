@@ -8,8 +8,10 @@ tracker; learning does not read the evaluator.
 Rules (each cites the design key `CD` of the spec, or says PROPOSAL):
 - enter: a confirmed track has >= 3 of its last 10 detections inside the zone area (the cell mask grown by the margin,
   25 cm); in a dwell, bed or manual zone a detection of a track moving at >= 0.8 m/s is not counted;
-- leave: one detection outside the area removes the track at once; the zone clears when nobody is inside and no
-  vanished-inside hold is pending;
+- leave: a member leaves when ``leave_k`` of its last ``leave_n`` detections (counted while it is a member) are outside the
+  area (0.7.3: 3 of 3; 0.7.2 and before: one detection outside, ``leave_k = leave_n = 1``); an inside detection is the
+  history's 0, so isolated outliers of a still person (multipath, 0.6 to 1.2 m off) do not clear the zone. The zone clears
+  when nobody is inside and no vanished-inside hold is pending;
 - vanish: no detection for 2 s while inside holds the zone until ``last detection + clear delay``;
 - door fast clear: a moving death (> 0.35 m/s over its last 3 s) inside a door neighbourhood clears after 3 s;
 - early clear: only for ld2412_reliable zones, only shortens a hold (LD2412 absent and no track anywhere for 60 s);
@@ -117,12 +119,14 @@ class _Ring:
 
 
 class _Trk:
-    __slots__ = ("tid", "rings", "member", "last_det", "hist", "powerup")
+    __slots__ = ("tid", "rings", "member", "last_det", "hist", "powerup", "out", "cnt")
 
     def __init__(self, tid: int, powerup: bool) -> None:
         self.tid = tid
         self.rings: dict = {}            # zid -> _Ring, only for zones the track is not a member of
         self.member: set = set()         # zids whose S contains the track
+        self.out: dict = {}              # zid -> (bit history, ``cnt`` at its last outside detection): the 0.7.3 leave rule (1 = outside)
+        self.cnt = 0                     # detections of this track seen so far (every detection between two outside ones was inside)
         self.last_det = 0
         self.hist: deque = deque(maxlen=HIST_MAX)    # (device ms, x_m, y_m), raw detections
         self.powerup = powerup
@@ -216,6 +220,7 @@ class ZoneEval:
         self.absent_since: Optional[int] = None    # device ms of the first LD2412-absent batch of the current run
         self._prev_ld_t: Optional[int] = None
         self._events: list = []
+        self._notes: list = []                     # passive notes for the quality counters (0.7.3): nothing here reads them
         self._dirty = True
         self._rows: list = []                      # the ZoneState of every zone, in zone order (only dirty rows are rebuilt)
         self._ridx: dict = {}                      # zid -> index in _rows
@@ -663,6 +668,7 @@ class ZoneEval:
         x = tr.rx
         y = tr.ry
         T.last_det = t
+        T.cnt += 1
         self._last_any_t = t
         if self._door_cells:
             T.hist.append((t, x, y))
@@ -706,6 +712,9 @@ class ZoneEval:
                 if len(gone) > 1:
                     gone.sort()
                 for zid in gone:
+                    if p.leave_k > 1 and self._out_outside(T, zid):
+                        continue                          # leave_k of the last leave_n outside: not yet (0.7.3)
+                    T.out.pop(zid, None)
                     member.discard(zid)
                     z = self.zones.get(zid)
                     if z is not None and tid in z.S:
@@ -722,13 +731,30 @@ class ZoneEval:
                     if not ring.ni:
                         del rings[zid]
 
+    def _out_outside(self, T: _Trk, zid: str) -> bool:
+        """An outside detection of a member (leave rule, 0.7.3): True when fewer than ``leave_k`` of its last ``leave_n`` detections are
+        outside, i.e. the track stays a member. The history is a bit string (1 = outside) with the detection count of its last outside
+        detection; the detections since then were all inside the zone (a member's detection is inside or outside), so they enter as 0s
+        when the next outside one comes: an inside detection costs nothing. Only called for ``leave_k`` > 1."""
+        p = self.p6
+        n = min(16, p.leave_n)
+        bits, last = T.out.get(zid, (0, 0))
+        gap = T.cnt - last
+        bits = ((bits << gap) | 1) & ((1 << n) - 1) if gap < 16 else 1
+        if bin(bits).count("1") < min(p.leave_k, n):
+            T.out[zid] = (bits, T.cnt)
+            return True
+        return False
+
     def _join(self, z: _Z, T: _Trk, t: int, ring: _Ring) -> None:
         p = self.p6
         T.rings.pop(z.zid, None)
+        T.out.pop(z.zid, None)
         if z.V:
             real = [v.last_det for v in z.V if not v.gap]
             if real:                                  # a return after a GAP is not a hidden spell (spec 5.4)
                 self._spell(z.zid, (t - max(real)) / 1000.0)
+                self._note("gap_end", z.zid, (t - max(real)) / 1000.0)
             z.V = []
         T.member.add(z.zid)
         z.S[T.tid] = t
@@ -774,8 +800,10 @@ class ZoneEval:
         door = False
         if T is not None:
             T.member.discard(z.zid)
+            T.out.pop(z.zid, None)
             door = self._door_exit(T)
         z.V.append(_V(tid, last_det, door, 0))
+        self._note("gap", z.zid, 0.0)
         self._mark(z)
 
     def _deadline(self, v: _V, d_ms: int) -> int:
@@ -887,6 +915,8 @@ class ZoneEval:
         self._mark(z)
         for T in self.trk.values():
             T.member.discard(z.zid)
+            if T.out:
+                T.out.pop(z.zid, None)
         self._emit(z, "leave", via, t, tid, max(0, (t - since) // 1000))
         if not z.late:
             self._act.discard(z)
@@ -1010,6 +1040,18 @@ class ZoneEval:
         ev = self._events
         self._events = []
         return ev
+
+    def _note(self, what: str, zid: str, secs: float) -> None:
+        """A passive note for ``core/quality.py``: ``gap`` (a member vanished inside a zone), ``gap_end`` (a vanished member came
+        back after ``secs``). Bounded; the learner drains it at every step."""
+        if len(self._notes) < 500:
+            self._notes.append((what, zid, secs))
+
+    def drain_notes(self) -> list:
+        """The notes since the last call: tuples ``(what, zone id, seconds)``."""
+        n = self._notes
+        self._notes = []
+        return n
 
     def forget(self, zid: str) -> None:
         """``ZoneForget``: evidence and tuning of one zone are gone (the caller cleared ``zone6``); the evaluator drops

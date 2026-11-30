@@ -1,3 +1,5 @@
+**Superseded by `TEST_EVERYDAY.md` (2026-11-30): testing now comes from everyday data with no hand tasks. This file is kept for the record.**
+
 # Radar Zone Learner 0.7.2: short test round (about 35 minutes)
 
 Prepared 2026-11-16 from the first hands-on report (0.7.1: 10 pass, 2 partial, 2 fail, 1 not run). One session, everything combined, with a capture

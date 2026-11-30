@@ -13,7 +13,7 @@ from radar_zone_learner.core.types import (FixedOffsetTime, FramesMessage, ZoneE
 from tests.p6_harness import LayerRig, zone_view
 from tests.test_learner import BASE_MS, Feeder, start
 from tests.test_p6_learner import CELLS, OUT, POS, events, sit, states, zone_learner
-from tests.test_zoneeval import (EDGE_OUT, FAR, IN, WALL0, DoorTest, Tr, det, make, resume, run)
+from tests.test_zoneeval import (EDGE_OUT, FAR, IN, OLD_LEAVE, WALL0, DoorTest, Tr, det, make, resume, run)
 from tests.test_zoneeval import events as ze_events
 
 
@@ -72,7 +72,7 @@ class HoldCatch(unittest.TestCase):
         self.assertTrue(ze.states().zones[0].occ)
 
     def test_first_of_two_leaves_at_the_edge_zone_stays(self):  # Z44, P6-14 (2)
-        ze = make("short_task")
+        ze = make("short_task", p6=OLD_LEAVE)                   # 0.7.3: pins the one-detection leave (leave_k = leave_n = 1)
         resume(ze, 0)
         a = Tr(1, *IN)
         b = Tr(2, 0.3, 3.2)
@@ -89,6 +89,29 @@ class HoldCatch(unittest.TestCase):
         t += 100
         b.rx, b.ry = EDGE_OUT
         det(ze, t, [b])
+        self.assertEqual([(e.kind, e.via) for e in ze_events(ze)], [("leave", "edge")])
+
+    def test_first_of_two_leaves_at_the_edge_with_the_default_rule(self):  # 0.7.3: the same case with 3 of 3
+        ze = make("short_task")
+        resume(ze, 0)
+        a = Tr(1, *IN)
+        b = Tr(2, 0.3, 3.2)
+        t = 10_000
+        for _ in range(4):
+            det(ze, t, [a, b])
+            t += 100
+        ze_events(ze)
+        for _ in range(3):
+            a.rx, a.ry = EDGE_OUT
+            det(ze, t, [a, b])
+            t += 100
+        self.assertEqual(ze_events(ze), [])
+        st = ze.states().zones[0]
+        self.assertEqual((st.occ, st.count, st.held), (True, 1, False))
+        for _ in range(3):
+            b.rx, b.ry = EDGE_OUT
+            det(ze, t, [b])
+            t += 100
         self.assertEqual([(e.kind, e.via) for e in ze_events(ze)], [("leave", "edge")])
 
 

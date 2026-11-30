@@ -2,7 +2,6 @@
 radar's rotation, the empty-room switch-off, the factory, the night record, the actors, the compare/compat/probe additions. Everything
 is small; the one real-core run is two simulated days."""
 import contextlib
-import hashlib
 import io
 import json
 import pickle
@@ -22,6 +21,7 @@ from replay import jobs as J
 from replay import p4_scenarios as P4
 from replay import p7_scenarios as P7S
 from replay import resource_probe as RP
+from tests.digest_util import digest
 from replay import world as W
 from replay.framegen import BASE_MS
 from replay.truth import rle
@@ -33,9 +33,9 @@ ADDON = Path(__file__).resolve().parents[1]
 # sha256 of the sessions, home-empty intervals and tracks of the first days of three worlds, computed with the world of the 0.5.0 tree
 # (git 91c05e9); the P7 additions to replay/world.py must leave them as they are
 FINGERPRINTS = {
-    "bed22": ("9dd18c2b6332073d77ec8e1cf77bb1ace051e29a98285900ab2e8b1dac610728", 1, 22, dict(bed=1, nw="00:00-06:00")),
-    "pet9": ("000681ad5338bde300a7e7bf3a5781ef563399a9aebf949a55a8550562c89eb8", 2, 9, dict(bed=0, pet=1)),
-    "move12": ("b76e9f92ac3c1c109c3eb8b91d96a07b4f571b3a4ca9e48b71da765a55aa5568", 3, 12, dict(bed=1, move=1.1, move_day=5)),
+    "bed22": ("441bf738ac69f73928be958a43bf938e6bf2961f7288f492e0b50f2355824f66", 1, 22, dict(bed=1, nw="00:00-06:00")),
+    "pet9": ("2eb97b2e54710e17acb038384a30580032190e236707de38821d7ca0a89127e7", 2, 9, dict(bed=0, pet=1)),
+    "move12": ("54333c3432ecb90e6e83b522c63421ae5e601d954d39760a15f8446ec928bb49", 3, 12, dict(bed=1, move=1.1, move_day=5)),
 }
 
 
@@ -58,7 +58,7 @@ def world_digest(seed, days, **cfgkw):
         S, he = W.plan_day(rng, d, cfg)
         tracks, occ, motion, sessions = world.day_tracks(d, S)
         acc.append({"S": S, "he": he, "tracks": tracks, "occ": occ, "motion": motion, "sessions": sessions})
-    return hashlib.sha256(json.dumps(acc, sort_keys=True).encode()).hexdigest()
+    return digest(acc)          # floats rounded to 6 places: the raw bits differ between platforms (tests/digest_util.py)
 
 
 # ---------------------------------------------------------------- jobs and profiles
