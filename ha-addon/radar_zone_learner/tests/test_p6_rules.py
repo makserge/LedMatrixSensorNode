@@ -80,12 +80,13 @@ class StillJitterTest(unittest.TestCase):
     def test_the_chosen_rule_has_no_flicker_in_the_offline_table_either(self):
         tr = []
         r = R.still_jitter(4, trace=tr)
-        three = [x for x in R.RULES if x.name == "3 of 3"][0]
-        self.assertEqual([t for t in R.replay_rule(tr, three) if t < r["t_sit1_ms"]], [])
+        for name in ("3 of 3", "10 of 10"):
+            rule = [x for x in R.RULES if x.name == name][0]
+            self.assertEqual([t for t in R.replay_rule(tr, rule) if t < r["t_sit1_ms"]], [], name)
 
 
 class WalkOutTest(unittest.TestCase):
-    def test_the_latency_increase_is_at_most_half_a_second(self):
+    def test_the_latency_increase_is_about_a_second_for_10_of_10(self):         # 0.7.4 (0.7.3: 3 of 3, at most half a second)
         for v in R.SPEEDS_OUT:
             inc = []
             for s in (1, 2, 3, 4, 5):
@@ -93,8 +94,8 @@ class WalkOutTest(unittest.TestCase):
                 self.assertEqual(new["via"], "edge")
                 inc.append(new["latency_s"] - old["latency_s"])
                 self.assertGreaterEqual(inc[-1], 0.0)                                    # (two frames later, never earlier)
-                self.assertLessEqual(inc[-1], 0.8)                                       # (a slow walker's noise can delay one run: 0.6 s seen)
-            self.assertLessEqual(sum(inc) / len(inc), 0.5)
+                self.assertLessEqual(inc[-1], 1.5)                                        # (a slow walker's noise can delay one run: 1.3 s seen)
+            self.assertLessEqual(sum(inc) / len(inc), R.LATENCY_INCREASE_MAX_S)
 
     def test_the_old_rule_leaves_with_the_first_detection_outside(self):
         for s in (1, 2, 3):

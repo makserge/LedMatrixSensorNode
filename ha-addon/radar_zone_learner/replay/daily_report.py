@@ -99,6 +99,10 @@ def _read_json(path: Path):
 
 
 # ------------------------------------------------------------------ the replay of one day
+class _NoStats(Exception):
+    """Internal: the batch is not parsed when the capture statistics are switched off."""
+
+
 def _new_counters() -> dict:
     return {k: 0 for k in th.COUNTERS} | {"gap_max_s": 0.0, "occ_s": 0.0, "early_leaves": 0}
 
@@ -154,20 +158,31 @@ def add_gaps(zones: dict, intervals: dict, det_gaps: list, ttl_ms: int) -> None:
                     break
 
 
-def replay_day(files: list, state: Optional[dict], utc_offset_min: int = 0, node_prefix: str = "led_matrix_node") -> dict:
-    """Replay the capture files through the real learner. Returns ``{"quality": {zones}, "capture": {...}, "notes": [...]}``."""
+def replay_day(files: list, state: Optional[dict], utc_offset_min: int = 0, node_prefix: str = "led_matrix_node", *,
+               p6params=None, learner=None, carry: Optional[dict] = None, record: Optional[dict] = None, with_capture: bool = True) -> dict:
+    """Replay the capture files through the real learner. Returns ``{"quality": {zones}, "capture": {...}, "notes": [...]}``.
+
+    The keyword arguments are for ``replay/real_day_sweep.py`` and change nothing for the report: ``p6params`` (a ``P6Params``) builds the
+    learner with other P6 parameters; ``learner`` replays through an existing learner (a chain of days; ``state`` is then ignored) and
+    ``carry`` (a dict kept by the caller) remembers that its first inputs were sent; ``record`` (a dict) receives ``events`` (the
+    ZoneEvents as ``(zone id, kind, via, t_dev_ms)``) and ``delays`` (``(zone id, seconds)``: the clear delay in force at every vanish of a
+    member); ``with_capture=False`` skips the capture statistics (and so the gap counters), which is most of the cost."""
     p = DEFAULT_PARAMS
     notes = []
     tm = FixedOffsetTime(utc_offset_min * 60)
-    learner = None
-    if state is not None:
+    extra = {} if p6params is None else {"p6params": p6params}
+    if carry is None:
+        carry = {}
+    if learner is not None:
+        carry.setdefault("started", False)
+    if learner is None and state is not None:
         try:
-            learner = Learner(p, tm, state=state)
+            learner = Learner(p, tm, state=state, **extra)
         except Exception as exc:                          # a state of another version: replay from the capture only
             notes.append("state.json could not be loaded (%s): replayed from the capture only, so the learner has no zones" %
                          type(exc).__name__)
     if learner is None:
-        learner = Learner(p, tm)
+        learner = Learner(p, tm, **extra)
         if state is None:
             notes.append("no state.json: replayed from the capture only, so the learner has no zones")
     mapper = TopicMapper(build_topics(SimpleNamespace(node_prefix=node_prefix, discovery_prefix="homeassistant")))
@@ -176,8 +191,16 @@ def replay_day(files: list, state: Optional[dict], utc_offset_min: int = 0, node
     n_msgs = n_frames_msgs = 0
     batches = []                                          # (boot, t_ms, s, n, recv_ms, [(dev_ms, [(x_m, y_m)])])
     next_tick = None
-    started = False
+    started = bool(carry.get("started"))
     bad_batches = 0
+    if record is not None:
+        ze = learner.zone_eval
+        vanish = ze._vanish
+
+        def _logged_vanish(z, tid, last_det, _v=vanish, _ze=ze):
+            record.setdefault("delays", []).append((z.zid, _ze.delay_in_force(z.zid, z.kind)[0]))
+            return _v(z, tid, last_det)
+        ze._vanish = _logged_vanish
 
     def process(outs):
         for o in outs or ():
@@ -190,7 +213,7 @@ def replay_day(files: list, state: Optional[dict], utc_offset_min: int = 0, node
         for recv_ms, topic, payload in read_messages(f):
             n_msgs += 1
             if not started:                               # the capture holds frames only: the add-on's inputs are made up for it
-                started = True
+                started = carry["started"] = True
                 for ev in (NodeStatus(True, recv_ms), ScheduleState(None, None, None, recv_ms),
                            ContextState("home_empty", False, recv_ms)):
                     process(learner.handle(ev))
@@ -203,7 +226,11 @@ def replay_day(files: list, state: Optional[dict], utc_offset_min: int = 0, node
                 if isinstance(ev, FramesMessage):
                     n_frames_msgs += 1
                     try:
+                        if not with_capture:
+                            raise _NoStats
                         b = parse_frames(ev.payload)
+                    except _NoStats:
+                        pass
                     except Exception:
                         bad_batches += 1
                     else:
@@ -214,13 +241,17 @@ def replay_day(files: list, state: Optional[dict], utc_offset_min: int = 0, node
             last_recv = recv_ms
     if last_recv is not None:
         process(learner.tick(last_recv + 1))
-    cap = capture_stats(batches, p, utc_offset_min)
+    cap = capture_stats(batches, p, utc_offset_min) if with_capture else {"_det_gaps": []}
     cap["messages"] = n_msgs
     cap["frames_messages"] = n_frames_msgs
     cap["bad_lines"] = read_messages.bad
     cap["bad_batches"] = bad_batches
     zc = zone_counters(events, last_t[0])
     add_gaps(zc["zones"], zc["intervals"], cap.pop("_det_gaps"), p.ttl_ms)
+    if record is not None:
+        record["events"] = events
+        if "_vanish" in vars(learner.zone_eval):                  # the logging hook goes away with the call
+            del learner.zone_eval._vanish
     return {"quality": zc["zones"], "capture": cap, "notes": notes}
 
 
@@ -341,6 +372,27 @@ def make_baseline(day_metric_list: list) -> dict:
         metrics[name] = {"median": round(med, 4), "mad": round(statistics.median([abs(v - med) for v in vals]), 4)}
     return {"days": len(day_metric_list), "complete": len(day_metric_list) >= th.BASELINE_MIN_DAYS, "k": th.BASELINE_MAD_K,
             "metrics": metrics}
+
+
+def week_mix(dates: list) -> dict:
+    """How many of the dates (``YYYY-MM-DD``) are weekend days (Saturday, Sunday) and how many weekdays; unreadable dates are not counted."""
+    from datetime import date
+    we = wd = 0
+    for d in dates:
+        try:
+            if date.fromisoformat(d).weekday() >= 5:
+                we += 1
+            else:
+                wd += 1
+        except (TypeError, ValueError):
+            pass
+    return {"weekday_days": wd, "weekend_days": we}
+
+
+MIX_WARNING = ("this baseline mixes %d weekday(s) and %d weekend day(s): the volume metrics (occ_h, periods, enters, tracks, frames_per_h) of a "
+               "weekend day and of a weekday are judged against the same week, so one such flag on a Saturday or a Sunday means little; judge "
+               "a baseline flag only when it comes on several days, or make the baseline from two full weeks (copy the daily folders before "
+               "the app removes them)")
 
 
 def baseline_flags(metrics: dict, baseline: dict) -> list:
@@ -531,12 +583,18 @@ def main(argv=None) -> int:
         first = days[: th.BASELINE_MIN_DAYS]
         bl = make_baseline([d["metrics"] for d in first])
         bl["from"], bl["to"] = first[0]["date"], first[-1]["date"]
+        bl.update(week_mix([d["date"] for d in first]))
+        bl["mixed_week"] = bool(bl["weekday_days"] and bl["weekend_days"])
         target = Path(args.baseline) if args.baseline else out / "baseline.json"
         target.write_text(json.dumps(bl, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
         print("baseline of %d day(s)%s written to %s" % (bl["days"], "" if bl["complete"] else " (fewer than %d: not complete)" % th.BASELINE_MIN_DAYS,
                                                            target))
+        if bl["mixed_week"]:
+            print("WARNING: " + MIX_WARNING % (bl["weekday_days"], bl["weekend_days"]))
     verdict = days[-1]["verdict"]
     note = "Baseline: %s." % (args.baseline if baseline else "none")
+    if baseline and baseline.get("mixed_week"):
+        note += " Warning: " + MIX_WARNING % (baseline.get("weekday_days", 0), baseline.get("weekend_days", 0)) + "."
     stamp = days[-1]["date"]
     md = render_md(days, verdict, note)
     (out / ("daily_report_%s.md" % stamp)).write_text(md, encoding="utf-8", newline="\n")

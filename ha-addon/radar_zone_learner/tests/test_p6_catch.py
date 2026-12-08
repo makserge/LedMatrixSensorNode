@@ -13,7 +13,7 @@ from radar_zone_learner.core.types import (FixedOffsetTime, FramesMessage, ZoneE
 from tests.p6_harness import LayerRig, zone_view
 from tests.test_learner import BASE_MS, Feeder, start
 from tests.test_p6_learner import CELLS, OUT, POS, events, sit, states, zone_learner
-from tests.test_zoneeval import (EDGE_OUT, FAR, IN, OLD_LEAVE, WALL0, DoorTest, Tr, det, make, resume, run)
+from tests.test_zoneeval import (EDGE_OUT, FAR, IN, OLD_LEAVE, THREE, WALL0, DoorTest, Tr, det, make, resume, run)
 from tests.test_zoneeval import events as ze_events
 
 
@@ -91,8 +91,8 @@ class HoldCatch(unittest.TestCase):
         det(ze, t, [b])
         self.assertEqual([(e.kind, e.via) for e in ze_events(ze)], [("leave", "edge")])
 
-    def test_first_of_two_leaves_at_the_edge_with_the_default_rule(self):  # 0.7.3: the same case with 3 of 3
-        ze = make("short_task")
+    def test_first_of_two_leaves_at_the_edge_with_the_default_rule(self):  # 0.7.3: the same case with 3 of 3 (0.7.4: the default is 10 of 10)
+        ze = make("short_task", p6=THREE)
         resume(ze, 0)
         a = Tr(1, *IN)
         b = Tr(2, 0.3, 3.2)
@@ -160,7 +160,7 @@ class DelayCatch(unittest.TestCase):
         L.zone_states()
         L.zone6.delay["l0001"] = {"sp": [40] * 12}
         zoneinfo.nightly(L, 1)
-        self.assertEqual(L.zone_states().zones[0].delay_s, 40)
+        self.assertEqual(L.zone_states().zones[0].delay_s, 100)             # 0.7.4: 40 s x 2.5 (0.7.3: 40)
         L.handle(ZoneTune("l0001", "cd", 77, BASE_MS))
         s = L.zone_states().zones[0]
         self.assertEqual((s.delay_s, s.delay_src), (77, "manual"))

@@ -444,10 +444,14 @@ RULES = (
     Rule("4 of 5", k=4, n=5),
     Rule("4 of 4", k=4, n=4),
     Rule("5 of 5", k=5, n=5),
+    Rule("8 of 8", k=8, n=8),
+    Rule("10 of 10", k=10, n=10),
+    Rule("12 of 12", k=12, n=12),
     Rule("filtered 1/1", "flt"),
     Rule("filtered 2 of 3", "flt", 2, 3),
     Rule("span >= 300 ms", "span", span_ms=300),
     Rule("span >= 500 ms", "span", span_ms=500),
+    Rule("span >= 1000 ms", "span", span_ms=1000),
     Rule("gate 0.4 m", "gate", gate_m=0.4),
     Rule("gate 0.5 m", "gate", gate_m=0.5),
 )
@@ -543,7 +547,7 @@ def experiment(seeds=20, rules=RULES):
 
 # ------------------------------------------------------------------ the scenarios as checks
 PASS, FAIL, REPORTED = "PASS", "FAIL", "REPORTED"
-LATENCY_INCREASE_MAX_S = 0.5
+LATENCY_INCREASE_MAX_S = 1.1     # 0.7.4: the added leave latency we accept (10 of 10: 0.9 to 1.0 s at 10 Hz, 12 of 12: 1.1 to 1.2 s); 0.7.3 gated 0.5 s for 3 of 3
 OLD_LEAVE = dataclasses.replace(DEFAULT_P6, leave_k=1, leave_n=1)
 MARK_PRESSES_S = (30, 65, 90)
 GHOST_SECONDS = (30, 60, 120, 280)

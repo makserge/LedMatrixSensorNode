@@ -764,19 +764,29 @@ entity in Home Assistant, the entity id is fixed.
   stored cells grown by the margin. In a dwell, bed or manual zone a detection of a track that moves at 0.8 m/s or more is
   not counted (somebody walking past a desk does not occupy it; sitting down does). In a short_task zone every inside
   detection counts.
-- **Leaving**: a person leaves when 3 of the person's last 3 detections are outside the zone area (since 0.7.3; the
-  parameters `leave_k` and `leave_n` of `P6Params`, 3 and 3; 0.7.2 and before: one detection outside, which is `1` and `1`).
-  A single or double outlier detection of a person who sits still (the radar sometimes reports a seated person 0.6 to 1.2 m
-  away for one frame) does not clear the zone any more; a person who really walks out of the area is noticed two frames
-  (0.2 s) later than before. If the last person *vanishes inside* (the radar
+- **Leaving**: a person leaves when 10 of the person's last 10 detections are outside the zone area, that is 10 outside
+  detections in a row (0.7.4; the parameters `leave_k` and `leave_n` of `P6Params`, 10 and 10; 0.7.3: 3 and 3; 0.7.2 and
+  before: one detection outside, which is `1` and `1`). The radar sometimes reports a seated person 0.6 to 1.2 m away for a few
+  frames; that does not clear the zone, and a person who really walks out of the area is noticed about 0.5 s after the crossing on
+  the real radar (about 20 detections a second; 0.9 to 1.0 s later than the 0.7.2 rule in the replay world, which runs at 10 Hz). The
+  optional `leave_span_ms` (0 = off) would also demand that the run of outside detections lasts that long; it must stay below 2000 ms
+  (the vanish rule takes over after 2 s without an inside detection). Chosen from 7 real days with `replay/real_day_sweep.py`
+  (CHANGELOG 0.7.4): bounces (an edge leave followed by an enter into the same zone within 5 s) fell by 34 % against 3 of 3. If the
+  last person *vanishes inside* (the radar
   loses a person who sits very still), the zone is **held** until `last detection + clear delay`, then it clears (`via`
   `hold_expired`). A leaving person never clears a hold that someone else caused. A hold is judged on the radar's own
   batches, never on a clock guess (a lost batch must not clear a zone), so in an idle room the zone clears with the first
   batch after the deadline, at most about 5 s late (the node's heartbeat); the event's own time is the computed deadline.
 - **Clear delay**: your override (3-900 s), else the learned one, else the default by kind: bed 600 s, dwell and manual
-  300 s, short_task 60 s. The learned delay is the 95th percentile of the zone's own hidden spells (a person who vanished
-  and came back), from 10 spells, 5 to 600 s, refreshed at the nightly run (03:30), so a zone behaves the same all day.
-  A spell longer than twice the delay is not counted, so the learned value can grow by at most about 2 times a night.
+  300 s, short_task 60 s. The learned delay is **2.5 times the 90th percentile** of the zone's own hidden spells (a person who
+  vanished and came back; the last 50 spells are kept), from 10 spells, 5 to 600 s, refreshed at the nightly run (03:30), so a zone
+  behaves the same all day (0.7.4; 0.7.3 and before: the 95th percentile times 1). Why: on 7 real days the radar lost a still
+  person for up to 99 s, and the 95th percentile (23 to 61 s) let 1 spell in 20 outlast the delay, which cleared the zone with the
+  person still in it (a flip); the 90th percentile of 10 to 20 spells ignores the single longest one, and the factor 2.5 puts the delay
+  above the long spells. P6 parameters `learn_quantile` 0.90, `delay_mult` 2.5, `delay_extra_s` 0 and `delay_cap_s` 0 (no cap); the
+  old rule is `0.95`, `1.0`, `0`, `0`. A spell longer than twice the delay is not counted, so the learned value can grow by at most
+  about 5 times a night; it never exceeds 600 s. The price is lights that stay on longer when you leave by a way the radar does not see
+  (the real zone: about 6 minutes of extra on-time a day).
 - **Door fast-clear**: a person who walks out through a door the learner has seen (a silent `entry_zone` suggestion) and
   vanishes inside the zone area next to it clears the zone after 3 s instead of the delay (`via` `door_death`). Without a
   door suggestion there is no fast clear.
@@ -785,11 +795,12 @@ entity in Home Assistant, the entity id is fixed.
   ever shortens a hold; the second radar saying 'present' never extends one.
 - **Latency.** Entering needs the third inside detection, about 0.3 s after you cross the zone edge on the radar's own
   clock; the node then sends detections in batches of up to 0.5 s and adds one 40 ms pass, so Home Assistant hears it up to
-  about 0.84 s after the crossing (the UART read and the network come on top, not measured). A leave needs the third detection
-  outside (0.7.3; before: the first), about 0.3 s after the crossing on the radar's clock, and up to about 0.84 s on arrival
+  about 0.84 s after the crossing (the UART read and the network come on top, not measured). A leave needed the third detection
+  outside in 0.7.3 (before: the first), about 0.3 s after the crossing on the radar's clock, and up to about 0.84 s on arrival
   (measured in the replay: about 0.2 s after the crossing, up to 0.4 s, 0.2 s later than the single-detection rule; the 500 ms
-  batch alone uses 0.5 s): a faster leave needs a firmware change. Step across a zone edge 50 times to see your real figures
-  (section 11.8).
+  batch alone uses 0.5 s). 0.7.4: a leave needs the tenth detection outside, about 0.5 s after the crossing on the real radar's
+  clock (0.9 s in the 10 Hz replay world), so up to about 1.0 s on arrival: a faster leave needs a firmware change. Step across a
+  zone edge 50 times to see your real figures (section 11.8).
 - **Not evaluated**: a pet or a reflection in a zone is counted like a person (the radar cannot tell); only the early clear
   uses the second radar. The pause 'Guests present - pause learning' stops learning, not the zones.
 
@@ -1088,11 +1099,12 @@ out; the day is frozen at local midnight, and a day on which the app was not run
 | `door_leaves` | offs by a moving death at a door |
 | `early_leaves` | offs by the early clear of a zone whose LD2412 is reliable |
 | `gaps` | times a member vanished (no detection for 2 s while inside) |
-| `gap_max_s` | the longest vanish that ended with the person coming back, seconds (a person who sits still and is dropped for 40 s shows 40) |
+| `gap_max_s` | the longest vanish that ended with the person coming back, seconds (a person who sits still and is dropped for 40 s shows 40; with the clear delay of 0.7.4 it can reach the zone's delay, 40 to 100 s on the real zone) |
 | `occ_s` | occupied seconds (the length of every period, counted on the day of the off) |
 
-How to read them: many `short_periods` and `flips` with few `hold_leaves` mean a zone that flickers (the leave rule of 0.7.3 should have
-cut them); many `hold_leaves` and a large `gap_max_s` mean people who are lost by the radar while they sit still, which the clear delay
+How to read them: many `short_periods` and `flips` with few `hold_leaves` mean a zone that flickers (the leave rule should have
+cut them); 60 or more periods a day, 70 % or more of them under 10 s and under 1 h occupied is a **ghost zone** (a reflection, or a spot
+marked on one; the daily report says so, 0.7.4: remove it in the review device, Advanced list > Remove zone); many `hold_leaves` and a large `gap_max_s` mean people who are lost by the radar while they sit still, which the clear delay
 covers; `edge_leaves` should be about the number of times the zone was really left. A zone with no `periods` all week is
 a candidate for the retire item. The counters are kept in the state (`zone7.qt` today, `zone7.qy` yesterday; an older state without
 them loads clean and they start at zero), and the **nightly tuning line** gets the same names pooled over all zones as one dict `q`
@@ -1164,7 +1176,12 @@ is to be recalibrated from a real capture, `replay/p6_people.py` `StillProfile`)
 0.8, 1.0 and 1.2 m/s through and beside a dwell zone: does it turn on), `mark_nobody` ('Mark spot here' after a person was lost, and with
 a static ghost) and `outage` (the ingest counters over a reboot, dropped batches and an idle stream). `--leave-k 1 --leave-n 1` shows
 the 0.7.2 rule, `--experiment` the offline table of the candidate leave rules; `tests/test_p6_rules.py` runs the same scenarios with
-3 seeds. The P3 gate (G1-G6) runs with `--profile p3` (about 1,333 simulated days, about
+3 seeds. 0.7.4: `python -I -B replay/real_day_sweep.py <the daily folders> --utc-offset-min 60 --variants base old-delay leave:3of3 fixed:90 --chain`
+replays real exported days (section 12.11) through the real learner for named variants of the learned delay, the leave rule and fixed
+delays, and prints per variant and zone the periods, short periods, flips, bounces, hold and edge leaves, occupied seconds, the extra
+on-time against the first variant and the mean and the 95th percentile of the delay in force; `--chain` carries ONE learner over all
+days (the nightly runs at 03:30 included), so a delay rule is learned by its own rule day after day; `--gaps` adds the radar gaps, `--out`
+writes `sweep.md` and `sweep.json` (counts only). Read-only on the exported folders; see `TEST_EVERYDAY.md` section 9. The P3 gate (G1-G6) runs with `--profile p3` (about 1,333 simulated days, about
 22 minutes on 3 workers). The P4 checks (P4-1 to P4-7) run with `--profile p4smoke` (one 9-night run) or
 `--profile p4` (47 runs, 707 simulated days, about 12 minutes on 3 workers; the bedroom only, and no run of the
 G1-G6 jobs: the report of a p4 invocation says that G1-G6 were not run, so its PASS is about P4-1 to P4-7 only; its job

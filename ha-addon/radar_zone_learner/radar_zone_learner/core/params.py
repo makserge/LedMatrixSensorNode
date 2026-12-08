@@ -227,8 +227,11 @@ class P6Params:
     enter_k: int = 3                  # CD: a track enters after >= 3 of its last 10 detections inside the zone area
     enter_n: int = 10
     exit_frames: int = 1              # CD (the design's value, kept for the record; since 0.7.3 ``leave_k`` / ``leave_n`` decide the leave)
-    leave_k: int = 3                  # 0.7.3: a member leaves when >= leave_k of its last leave_n detections are outside the area (1 and 1: the old
-    leave_n: int = 3                  #   rule, one detection outside leaves at once). 3 of 3: one or two outliers of a still person do not clear the zone
+    leave_k: int = 10                 # 0.7.4: a member leaves when >= leave_k of its last leave_n detections are outside the area. 0.7.3: 3 of 3 (0.7.2: 1 of 1,
+    leave_n: int = 10                 #   one detection outside leaves at once). 10 of 10 = 10 outside detections in a row: about 0.5 s on the real radar (about
+    #                                    20 detections a second), 0.9 s more than the old rule at the replay world's 10 Hz; 7 real days: bounces -34 % against 3 of 3
+    leave_span_ms: int = 0            # 0.7.4 (OPTION, off): the run of outside detections must also span this many ms; 1000 ms is about as good as 10 of 10 on the
+    #                                    real days, 2000 ms is too much (people leave the radar's view first: the zone then clears by its hold, not by the edge)
     margin_cm: int = 25               # CD:data_model/zones
     margin_min_cm: int = -50          # CD:entities/Zone tuning
     margin_max_cm: int = 100
@@ -243,7 +246,10 @@ class P6Params:
     tune_delay_max_s: int = 900
     spell_keep: int = 50              # PROPOSAL
     spell_min_for_learn: int = 10     # PROPOSAL
-    learn_quantile: float = 0.95      # CD (p95); the nearest-rank method is a PROPOSAL
+    learn_quantile: float = 0.90      # 0.7.4: learned delay = nearest-rank p90 of the kept spells x delay_mult + delay_extra_s, at most delay_cap_s (0 = no cap),
+    delay_mult: float = 2.5           #   then clamped to delay_learn_min_s..delay_learn_max_s. 0.7.3 and before: 0.95, 1.0, 0, 0 (the old p95 is reachable by
+    delay_extra_s: int = 0            #   these four values). Measured on 7 real days (replay/real_day_sweep.py): the p95 let 1 spell in 20 outlast the delay
+    delay_cap_s: int = 0              #   and clear a zone with the person still in it
     late_return_factor: float = 2.0   # PROPOSAL
     door_radius_m: float = 0.4        # PROPOSAL
     door_speed_ms: float = 0.35       # CD: moving exit, mean speed above 0.35 m/s over its last 3 s

@@ -126,7 +126,7 @@ class StateTest(unittest.TestCase):
         L = zone_learner()
         st = L.export_state()
         self.assertNotIn("p5", st)
-        self.assertEqual(st["writer"], "radar_zone_learner 0.7.3")
+        self.assertEqual(st["writer"], "radar_zone_learner 0.7.4")
 
     def test_tuning_round_trips(self):
         L = zone_learner()
@@ -238,12 +238,12 @@ class NightlyTest(unittest.TestCase):
         from radar_zone_learner.core import zoneinfo
         L = zone_learner()
         L.zone_states()
-        L.zone6.delay["l0001"] = {"sp": [30, 60, 90, 120, 150, 180, 210, 240, 270, 300]}
+        L.zone6.delay["l0001"] = {"sp": [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]}       # 0.7.4: the 9th of 10 (90) x 2.5; was p95 = 300 of 30..300
         L.zone_eval.refresh()
         self.assertEqual(L.zone_states().zones[0].delay_src, "default")          # the delay changes only nightly
         zoneinfo.nightly(L, 3)
         s = L.zone_states().zones[0]
-        self.assertEqual((s.delay_s, s.delay_src), (300, "learned"))
+        self.assertEqual((s.delay_s, s.delay_src), (225, "learned"))
         self.assertEqual(L.zone6.delay["l0001"]["upd"], 3)
 
     def test_the_whole_nightly_run_survives_a_zoneinfo_failure(self):

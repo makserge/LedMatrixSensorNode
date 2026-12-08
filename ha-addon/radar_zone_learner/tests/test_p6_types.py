@@ -11,8 +11,8 @@ from radar_zone_learner.core.params import DEFAULT_P6, DEFAULT_PARAMS, P6Params,
 
 class TypesTest(unittest.TestCase):
     def test_versions(self):
-        self.assertEqual((T.SCHEMA_VERSION, T.MIN_SCHEMA_VERSION, T.APP_VERSION), (4, 3, "0.7.3"))
-        self.assertEqual(__version__, "0.7.3")
+        self.assertEqual((T.SCHEMA_VERSION, T.MIN_SCHEMA_VERSION, T.APP_VERSION), (4, 3, "0.7.4"))
+        self.assertEqual(__version__, "0.7.4")
 
     def test_constants(self):
         self.assertEqual(T.ZONE_EVENT_KINDS, ("enter", "leave"))
@@ -75,7 +75,8 @@ class ParamsTest(unittest.TestCase):
         self.assertEqual((p.margin_min_cm, p.margin_max_cm, p.pass_speed_ms, p.vanish_ms, p.count_max), (-50, 100, 0.8, 2000, 3))
         self.assertEqual(dict(p.delay_default_s), {"bed": 600, "dwell": 300, "short_task": 60, "manual": 300})
         self.assertEqual((p.delay_learn_min_s, p.delay_learn_max_s, p.tune_delay_min_s, p.tune_delay_max_s), (5, 600, 3, 900))
-        self.assertEqual((p.spell_keep, p.spell_min_for_learn, p.learn_quantile, p.late_return_factor), (50, 10, 0.95, 2.0))
+        self.assertEqual((p.spell_keep, p.spell_min_for_learn, p.learn_quantile, p.late_return_factor), (50, 10, 0.90, 2.0))        # 0.7.4: 0.95 before
+        self.assertEqual((p.delay_mult, p.delay_extra_s, p.delay_cap_s, p.leave_span_ms), (2.5, 0, 0, 0))
         self.assertEqual((p.door_radius_m, p.door_speed_ms, p.fast_clear_s), (0.4, 0.35, 3))
         self.assertEqual((p.ldr_min_known_s, p.ldr_min_share, p.early_absent_s), (3600, 0.8, 60))
         self.assertEqual((p.episode_budget_day, p.valve_after_episodes, p.zone_entities_max, p.variants_max), (74, 0, 24, 6))

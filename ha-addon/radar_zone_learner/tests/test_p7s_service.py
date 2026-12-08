@@ -299,7 +299,7 @@ class ManifestTest(unittest.TestCase):
 
     def test_version_description_and_no_new_option(self):
         lines = self.lines()
-        self.assertIn('version: "0.7.3"', lines)
+        self.assertIn('version: "0.7.4"', lines)
         self.assertTrue(any(ln.startswith("description: ") and "(P7)" in ln for ln in lines))
         i = lines.index("options:")
         j = lines.index("schema:")

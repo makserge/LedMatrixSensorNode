@@ -33,6 +33,7 @@ from typing import Optional
 from . import evaluate_p4 as E4
 from . import jobs as J
 from . import world as W
+from radar_zone_learner.core import zoneinfo
 from radar_zone_learner.core.params import DEFAULT_P6
 from .evaluate import FAIL, INCOMPLETE, PASS, REPORTED, _need
 from .framegen import BASE_MS, OBSERVE_MS
@@ -109,7 +110,7 @@ INTERPRETATION = [
     "the sum is reported against the design-level 0.84 s. An enter earlier than the crossing minus max(0.2 s, 4 x noise / speed) is a fail. "
     "For a dwell, bed or manual zone only 0.7 m/s is an enter probe (1.0 and 1.2 m/s are passes: P6-15); a short_task zone takes 0.7, 1.0 "
     "and 1.2 m/s; 0.5 m/s and noise 0.08 m are reported only.",
-    "P6-2 (0.7.3): the leave needs ``leave_k`` of the last ``leave_n`` detections outside (3 of 3), so the frame lag is gated at 0.5 s + (leave_k - 1) x 0.1 s = 0.7 s; the arrival lag is reported. P6-2: a leave probe is a counted crossing from inside to outside of a walker that was entered (an enter event of the zone within the "
+    "P6-2 (0.7.3, 0.7.4): the leave needs ``leave_k`` of the last ``leave_n`` detections outside (0.7.3: 3 of 3, 0.7.4: 10 of 10), so the frame lag is gated at 0.5 s + (leave_k - 1) x 0.1 s = 1.4 s for 10 of 10 (0.7 s for 3 of 3); the arrival lag is reported. P6-2: a leave probe is a counted crossing from inside to outside of a walker that was entered (an enter event of the zone within the "
     "crossing) while it was alone in the zone; the frame lag is gated at 0.5 s and via 'edge'; the arrival lag is reported (0.1 s + the "
     "firmware batch gate 0.5 s + 0.04 s). The leave that matches the crossing is the first one in [crossing - tolerance, crossing + 3 s]; "
     "an earlier leave that is followed by an enter before the crossing is the flicker of the entry edge (noise puts one detection outside "
@@ -134,7 +135,7 @@ INTERPRETATION = [
     "radar-off cycle + 8 attribute rows; all recorded = occupancy changes + events + count changes + 18 rows per cycle + 20 attribute rows "
     "+ 14 slack (the arithmetic of spec 7.5 applied to what the run recorded). INCOMPLETE when no zone-day has more than 20 episodes; "
     "the verdict is conditional on the episode rate.",
-    "P6-7: the learned delay must equal the nearest-rank p95 of the state's own captured spells exactly (clamped to 5..600 s); before 10 "
+    "P6-7: the learned delay must equal the rule in force (0.7.4: nearest-rank p90 x 2.5; 0.7.3: p95; ``zoneinfo.learned_delay``) of the state's own captured spells exactly (clamped to 5..600 s); before 10 "
     "spells the delay in force is the default by kind; the delay in force changes only at the nightly run (03:29-04:30 local). The "
     "comparison with the scripted spells that satisfy the recording rule is gated only when the two sets have the same size (3 s: the "
     "spell is measured from the last detection, not from the last waypoint). A tune override and ZoneForget are unit tests.",
@@ -984,9 +985,9 @@ def crit_p67(results: list) -> dict:
                 st_row = rows_now.get(zid)
                 series[zid].append([night, len(sp), cd, st_row[6] if st_row else None, st_row[7] if st_row else None])
                 if len(sp) >= 10:
-                    want = max(5, min(600, _nearest_rank(sp)))
+                    want = zoneinfo.learned_delay(sp, DEFAULT_P6)             # 0.7.4: the rule in force (p90 x 2.5), not a fixed p95
                     if cd != want:
-                        problems.append("night %s %s: learned %s != nearest-rank q95 %s of %d spells" % (night, zid, cd, want, len(sp)))
+                        problems.append("night %s %s: learned %s != the nearest-rank rule %s of %d spells" % (night, zid, cd, want, len(sp)))
                     elif st_row and st_row[7] == "learned" and st_row[6] != want:
                         problems.append("night %s %s: delay_s %s != learned %s" % (night, zid, st_row[6], want))
                     if cd is not None and not 5 <= cd <= 600:
@@ -1017,10 +1018,10 @@ def crit_p67(results: list) -> dict:
             js = [j for j in spell_js.get(zid, []) if j["class"] in ("hold_return", "late") and j.get("g") is not None]
             scripted = [j["g"] for j in js]
             if len(sp) >= 10 and dd.get("cd") is not None:
-                q = _nearest_rank(scripted) if scripted else None
+                q = zoneinfo.learned_delay(scripted, DEFAULT_P6) if scripted else None
                 cmp[zid] = {"captured": len(sp), "scripted_recorded": len(scripted), "learned": dd.get("cd"), "q95_scripted": q}
-                if q is not None and len(sp) == len(scripted) and abs(max(5, min(600, _nearest_rank(sp))) - max(5, min(600, q))) > 3:
-                    problems.append("%s: learned %s differs from the scripted q95 %s by more than 3 s" % (zid, dd.get("cd"), q))
+                if q is not None and len(sp) == len(scripted) and abs(zoneinfo.learned_delay(sp, DEFAULT_P6) - q) > 3 * max(1.0, DEFAULT_P6.delay_mult):
+                    problems.append("%s: learned %s differs from the scripted spells' rule value %s by more than 3 s (times the factor)" % (zid, dd.get("cd"), q))
             if sp:
                 dmax = max([x[3] for x in series.get(zid, []) if x[3]] or [300])
                 if max(sp) > 2 * dmax + 2:
@@ -1034,7 +1035,7 @@ def crit_p67(results: list) -> dict:
         rows.append(_row(r, st, note=note, learned_zone_nights=learned_zones, series={z: s[-6:] for z, s in series.items()},
                          compare=cmp, late_changes=late_changes[:3], problems=problems[:8]))
     st, k, n = _kofn(rows)
-    return {"id": "P6-7", "gated": True, "status": st, "title": "Learned clear delays: the mechanism (nearest-rank p95, bounds, only at the "
+    return {"id": "P6-7", "gated": True, "status": st, "title": "Learned clear delays: the mechanism (nearest-rank quantile rule, bounds, only at the "
             "nightly run)", "details": {"seeds": rows, "reported": _p67_reported(results)},
             "counts": {"seeds": "%d of %d seeds PASS (need %d)" % (k, n, _need(n))}}
 

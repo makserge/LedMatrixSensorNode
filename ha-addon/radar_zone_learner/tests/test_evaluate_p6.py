@@ -5,6 +5,7 @@ import json
 import random
 import unittest
 
+from radar_zone_learner.core.params import DEFAULT_P6
 from replay import evaluate_p6 as E
 from replay import jobs as J
 from replay import p6_people as PP
@@ -195,9 +196,11 @@ class EdgeChecksTest(unittest.TestCase):
         self.assertIn("no enter", miss["details"]["by_noise"]["0.02"]["seeds"][0]["note"])
 
     def test_a_leave_that_is_late_or_not_at_the_edge_fails_p6_2(self):
-        # 0.7.3: the gate is 0.5 s + (leave_k - 1) x 0.1 s = 0.7 s (the leave comes with the third detection outside); the lag was 700 ms here
-        self.assertEqual(self.crits(perfect_edge(0.02, leave_lag=800), perfect_edge(0.05))["P6-2"]["status"], E.FAIL)
-        self.assertEqual(self.crits(perfect_edge(0.02, leave_lag=700), perfect_edge(0.05))["P6-2"]["status"], E.PASS)
+        # 0.7.4: the gate is 0.5 s + (leave_k - 1) x 0.1 s = 1.4 s for 10 of 10 (the leave comes with the tenth detection outside; 0.7.3: 0.7 s)
+        gate_ms = int(round(1000 * (0.5 + (DEFAULT_P6.leave_k - 1) * 0.1)))
+        self.assertEqual(gate_ms, 1400)
+        self.assertEqual(self.crits(perfect_edge(0.02, leave_lag=gate_ms + 100), perfect_edge(0.05))["P6-2"]["status"], E.FAIL)
+        self.assertEqual(self.crits(perfect_edge(0.02, leave_lag=gate_ms), perfect_edge(0.05))["P6-2"]["status"], E.PASS)
 
     def test_a_flicker_of_the_entry_edge_is_not_an_early_leave_but_a_leave_without_a_re_enter_is(self):
         def with_extra(add):
@@ -405,15 +408,15 @@ class RowsAndLearningTest(unittest.TestCase):
         return result("p6hold", zones, [], [], [[0, "b", -120000, True, 0, [["z0001", False, 0, False, "", False, 300, "default", 25]]]],
                       nights=nights, t_end=10 * DAY_MS)
 
-    def test_the_learned_delay_is_the_nearest_rank_p95_of_the_captured_spells(self):
-        sp = list(range(10, 210, 10))                                                             # 20 spells: the 19th is 190
-        self.assertEqual(E.crit_p67([self.learned_run(190, sp)])["status"], E.PASS)
-        bad = E.crit_p67([self.learned_run(200, sp)])
+    def test_the_learned_delay_is_the_nearest_rank_rule_of_the_captured_spells(self):
+        sp = list(range(10, 210, 10))                                                             # 20 spells: the 18th is 180, x 2.5 = 450 (0.7.4: p90 x 2.5)
+        self.assertEqual(E.crit_p67([self.learned_run(450, sp)])["status"], E.PASS)
+        bad = E.crit_p67([self.learned_run(190, sp)])                                             # the 0.7.3 value (p95)
         self.assertEqual(bad["status"], E.FAIL)
         self.assertIn("nearest-rank", bad["details"]["seeds"][0]["note"])
         self.assertEqual(E.crit_p67([self.learned_run(None, sp[:5])])["status"], E.INCOMPLETE)   # fewer than 10: the default stays
-        self.assertEqual(E.crit_p67([self.learned_run(700, [100] * 9 + [700])])["status"], E.FAIL)  # clamped to 600
-        self.assertEqual(E.crit_p67([self.learned_run(600, [100] * 9 + [700])])["status"], E.PASS)
+        self.assertEqual(E.crit_p67([self.learned_run(700, [100] * 5 + [700] * 5)])["status"], E.FAIL)  # clamped to 600
+        self.assertEqual(E.crit_p67([self.learned_run(600, [100] * 5 + [700] * 5)])["status"], E.PASS)
 
     def test_a_learned_delay_below_ten_spells_is_a_fail(self):
         self.assertEqual(E.crit_p67([self.learned_run(120, [100] * 5)])["status"], E.FAIL)

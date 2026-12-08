@@ -1,7 +1,8 @@
 """Nightly zone evidence (P6 spec 5.4, 5.6, 5.8). Owner: CORE.
 
 Run once per night after the extraction (``Learner._maybe_nightly``):
-- the learned clear delay of a zone is the nearest-rank p95 of its own kept hidden spells, clamped to 5..600 s;
+- the learned clear delay of a zone is the nearest-rank p90 (``learn_quantile``) of its own kept hidden spells x ``delay_mult`` (2.5)
+  + ``delay_extra_s`` (0), at most ``delay_cap_s`` (0 = no cap), clamped to 5..600 s (0.7.4; 0.7.3 and before: p95 x 1.0);
 - ``ld2412_reliable`` is the zone's own LD2412-on share while a track was inside (>= 0.8 over >= 3,600 s known);
 - the typical hours, the variants and the confidence of the source suggestion are copied into ``zone6.info``, so they
   survive the suggestion going stale (a zone record keeps only ``ref``);
@@ -19,8 +20,9 @@ from .params import P6Params
 
 
 def learned_delay(spells, p6: P6Params) -> Optional[int]:
-    """The nearest-rank quantile (``learn_quantile``) of the spells in whole seconds, clamped to the learned range;
-    None below ``spell_min_for_learn`` spells. n = 20 spells give the 19th sorted, n = 10 the 10th, n = 50 the 48th."""
+    """The nearest-rank quantile (``learn_quantile``) of the spells in whole seconds, times ``delay_mult`` plus ``delay_extra_s`` (rounded up),
+    at most ``delay_cap_s`` when that is above 0, clamped to the learned range; None below ``spell_min_for_learn`` spells. With the quantile
+    0.9: n = 10 spells give the 9th sorted (the second largest: one outlier does not count), n = 20 the 18th, n = 50 the 45th."""
     n = len(spells)
     if n < p6.spell_min_for_learn:
         return None
@@ -28,6 +30,10 @@ def learned_delay(spells, p6: P6Params) -> Optional[int]:
     rank = int(math.ceil(round(p6.learn_quantile * n, 9)))
     rank = min(max(rank, 1), n)
     v = s[rank - 1]
+    if p6.delay_mult != 1.0 or p6.delay_extra_s:
+        v = int(math.ceil(round(v * p6.delay_mult + p6.delay_extra_s, 6)))
+    if p6.delay_cap_s > 0:
+        v = min(v, p6.delay_cap_s)
     return min(max(v, p6.delay_learn_min_s), p6.delay_learn_max_s)
 
 

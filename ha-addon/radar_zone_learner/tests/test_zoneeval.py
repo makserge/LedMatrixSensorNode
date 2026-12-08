@@ -15,6 +15,7 @@ from radar_zone_learner.core.zoneeval import ZoneEval
 
 GEOM = GridGeom(DEFAULT_PARAMS)
 OLD_LEAVE = dataclasses.replace(DEFAULT_P6, leave_k=1, leave_n=1)     # 0.7.2 and before: one detection outside leaves at once
+THREE = dataclasses.replace(DEFAULT_P6, leave_k=3, leave_n=3)         # 0.7.3: 3 of 3 (the default of 0.7.4 is 10 of 10)
 NX = DEFAULT_PARAMS.nx
 
 
@@ -208,9 +209,10 @@ class LeaveTest(unittest.TestCase):
 
 
 class LeaveRuleTest(unittest.TestCase):
-    """0.7.3: a member leaves when ``leave_k`` of its last ``leave_n`` detections are outside the area (default 3 of 3)."""
+    """0.7.3: a member leaves when ``leave_k`` of its last ``leave_n`` detections are outside the area (0.7.4: default 10 of 10; the tests of
+    the 3 of 3 mechanics pass ``THREE``)."""
 
-    def seated(self, p6=DEFAULT_P6, kind="dwell"):
+    def seated(self, p6=THREE, kind="dwell"):
         ze = make(kind, p6=p6)
         resume(ze, 0)
         tr = Tr(1, *IN)
@@ -219,7 +221,60 @@ class LeaveRuleTest(unittest.TestCase):
         return ze, tr, t
 
     def test_defaults(self):
-        self.assertEqual((DEFAULT_P6.leave_k, DEFAULT_P6.leave_n), (3, 3))
+        self.assertEqual((DEFAULT_P6.leave_k, DEFAULT_P6.leave_n, DEFAULT_P6.leave_span_ms), (10, 10, 0))
+
+    def test_the_default_needs_ten_outside_detections_in_a_row(self):
+        ze, tr, t = self.seated(DEFAULT_P6)
+        t = run(ze, tr, t, 9, EDGE_OUT)
+        self.assertEqual(events(ze), [])
+        t = run(ze, tr, t, 1, IN)                              # an inside detection in between: the run starts again
+        t = run(ze, tr, t, 9, EDGE_OUT)
+        self.assertEqual(events(ze), [])
+        self.assertTrue(ze.states().zones[0].occ)
+        run(ze, tr, t, 1, EDGE_OUT)
+        self.assertEqual([(e.kind, e.via, e.t_dev_ms) for e in events(ze)], [("leave", "edge", t)])
+
+    def test_k_of_k_counter_equals_the_definition_on_random_sequences(self):
+        """The fast path of k of k (a run counter) against the plain definition: a leave at the detection that completes k outside
+        detections in a row, none while an inside detection keeps interrupting the run."""
+        import random
+        for k in (2, 3, 5, 10):
+            for seed in range(8):
+                rng = random.Random(1000 * k + seed)
+                p6 = dataclasses.replace(DEFAULT_P6, leave_k=k, leave_n=k)
+                ze, tr, t = self.seated(p6)
+                run_len, want, got = 0, None, None
+                for _ in range(80):
+                    out = rng.random() < 0.8
+                    run_len = run_len + 1 if out else 0
+                    if want is None and run_len >= k:
+                        want = t
+                    t = run(ze, tr, t, 1, EDGE_OUT if out else IN)
+                    ev = [e for e in events(ze) if e.kind == "leave"]
+                    if ev and got is None:
+                        got = ev[0].t_dev_ms
+                    if want is not None:
+                        break
+                self.assertEqual(got, want, (k, seed))
+
+    def test_the_span_option_needs_the_run_to_last(self):
+        p6 = dataclasses.replace(THREE, leave_span_ms=1000)
+        ze, tr, t = self.seated(p6)
+        t0 = t
+        t = run(ze, tr, t, 10, EDGE_OUT)                       # 3 of 3 holds from the third detection, but the run is 0.9 s old at the 10th
+        self.assertEqual(events(ze), [])
+        run(ze, tr, t, 1, EDGE_OUT)                            # the 11th, 1.0 s after the first
+        self.assertEqual([(e.kind, e.via, e.t_dev_ms - t0) for e in events(ze)], [("leave", "edge", 1000)])
+        ze, tr, t = self.seated(p6)                            # an inside detection restarts the run
+        t = run(ze, tr, t, 8, EDGE_OUT)
+        t = run(ze, tr, t, 1, IN)
+        t = run(ze, tr, t, 8, EDGE_OUT)
+        self.assertEqual(events(ze), [])
+        ze, tr, t = self.seated(dataclasses.replace(DEFAULT_P6, leave_k=1, leave_n=1, leave_span_ms=300))     # a span alone, any count
+        t = run(ze, tr, t, 3, EDGE_OUT)
+        self.assertEqual(events(ze), [])
+        run(ze, tr, t, 1, EDGE_OUT)
+        self.assertEqual([e.kind for e in events(ze)], ["leave"])
 
     def test_a_single_outlier_does_not_clear_the_zone(self):
         ze, tr, t = self.seated()

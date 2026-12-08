@@ -1,5 +1,6 @@
 """Nightly zone evidence: learned delay, ld2412_reliable, the copy of variants and hours (P6 spec 5.4, 5.6, 5.8; P6-7,
 P6-10 at unit level). Owner: CORE."""
+import dataclasses
 import unittest
 
 from radar_zone_learner.core import Learner, zoneinfo
@@ -9,19 +10,52 @@ from tests.test_learner import BASE_MS
 from tests.test_p6_learner import CELLS, zone_learner
 
 
+OLD = dataclasses.replace(DEFAULT_P6, learn_quantile=0.95, delay_mult=1.0, delay_extra_s=0, delay_cap_s=0)     # the 0.7.3 rule: p95, no factor
+
+
 class LearnedDelayTest(unittest.TestCase):
-    def test_nearest_rank_values(self):
-        self.assertEqual(zoneinfo.learned_delay(list(range(1, 21)) and [i * 10 for i in range(1, 21)], DEFAULT_P6), 190)   # 19th of 20
-        self.assertEqual(zoneinfo.learned_delay([i * 10 for i in range(1, 11)], DEFAULT_P6), 100)                          # the 10th of 10
-        self.assertEqual(zoneinfo.learned_delay([i * 5 for i in range(1, 51)], DEFAULT_P6), 240)                           # 48th of 50
+    def test_nearest_rank_values_of_the_old_rule_by_parameters(self):
+        self.assertEqual(zoneinfo.learned_delay([i * 10 for i in range(1, 21)], OLD), 190)   # 19th of 20
+        self.assertEqual(zoneinfo.learned_delay([i * 10 for i in range(1, 11)], OLD), 100)   # the 10th of 10
+        self.assertEqual(zoneinfo.learned_delay([i * 5 for i in range(1, 51)], OLD), 240)    # 48th of 50
+
+    def test_the_new_rule_is_the_p90_times_2_5(self):
+        p = DEFAULT_P6
+        self.assertEqual((p.learn_quantile, p.delay_mult, p.delay_extra_s, p.delay_cap_s), (0.90, 2.5, 0, 0))
+        self.assertEqual(zoneinfo.learned_delay([i * 10 for i in range(1, 11)], p), 225)     # the 9th of 10 = 90
+        self.assertEqual(zoneinfo.learned_delay([i * 10 for i in range(1, 21)], p), 450)     # the 18th of 20 = 180
+        self.assertEqual(zoneinfo.learned_delay([i for i in range(1, 51)], p), 113)          # the 45th of 50 = 45; 112.5 rounds up
+
+    def test_extra_and_cap_and_clamp(self):
+        sp = [i * 10 for i in range(1, 21)]                                                      # the 18th is 180
+        self.assertEqual(zoneinfo.learned_delay(sp, dataclasses.replace(OLD, delay_extra_s=20)), 210)       # 19th = 190 + 20
+        self.assertEqual(zoneinfo.learned_delay(sp, dataclasses.replace(DEFAULT_P6, delay_cap_s=300)), 300)  # 450 capped
+        self.assertEqual(zoneinfo.learned_delay(sp, dataclasses.replace(DEFAULT_P6, delay_cap_s=1000)), 450)
+        self.assertEqual(zoneinfo.learned_delay(sp, dataclasses.replace(DEFAULT_P6, delay_mult=5.0)), 600)   # clamp 600 wins over a cap above it
+        self.assertEqual(zoneinfo.learned_delay([1] * 12, dataclasses.replace(DEFAULT_P6, delay_mult=0.5)), 5)
+
+    def test_one_outlier_does_not_change_the_learned_delay(self):
+        normal = [20, 22, 25, 25, 28, 30, 31, 33, 36, 40, 41, 44]            # a real-looking list of hidden spells (s)
+        self.assertEqual(zoneinfo.learned_delay(normal, DEFAULT_P6), 103)    # the 11th of 12 = 41 x 2.5 = 102.5
+        for n in range(10, 51):                                              # 10 to 50 spells: the p90 rank is at most n - 1
+            rest = (normal * 5)[:n - 1]
+            ref = zoneinfo.learned_delay(rest + [max(rest)], DEFAULT_P6)       # the largest spell, whatever its size, is never the p90
+            for out in (300, 900, 86400):
+                self.assertEqual(zoneinfo.learned_delay(rest + [out], DEFAULT_P6), ref, (n, out))
+        # the 0.7.3 rule took a single outlier at once while there were up to 20 spells (the p95 of 10 to 20 spells is the largest one)
+        self.assertEqual(zoneinfo.learned_delay(normal[:11] + [900], OLD), 600)
+        # two outliers do count: the worst case of the new rule is the 600 s clamp
+        self.assertEqual(zoneinfo.learned_delay(normal[:10] + [900, 900], DEFAULT_P6), 600)
 
     def test_below_the_minimum_there_is_no_learned_delay(self):
         self.assertIsNone(zoneinfo.learned_delay([100] * 9, DEFAULT_P6))
+        self.assertIsNone(zoneinfo.learned_delay([100] * 9, OLD))
         self.assertIsNone(zoneinfo.learned_delay([], DEFAULT_P6))
 
     def test_clamped_to_5_600(self):
         self.assertEqual(zoneinfo.learned_delay([1] * 12, DEFAULT_P6), 5)
         self.assertEqual(zoneinfo.learned_delay([5000] * 12, DEFAULT_P6), 600)
+        self.assertEqual(zoneinfo.learned_delay([5000] * 12, OLD), 600)
 
     def test_order_does_not_matter(self):
         a = [30, 5, 90, 12, 200, 40, 41, 42, 7, 8, 9]
@@ -56,7 +90,7 @@ class NightlyStepTest(unittest.TestCase):
         L.zone_states()
         L.zone6.delay["l0001"] = {"sp": [40] * 12}
         zoneinfo.nightly(L, 1)
-        self.assertEqual(L.zone6.delay["l0001"]["cd"], 40)
+        self.assertEqual(L.zone6.delay["l0001"]["cd"], 100)                # 40 s x 2.5 (0.7.4)
         self.assertEqual(len(L.zone6.delay["l0001"]["sp"]), 12)
 
     def test_info_is_copied_from_the_source_suggestion_and_survives_it(self):

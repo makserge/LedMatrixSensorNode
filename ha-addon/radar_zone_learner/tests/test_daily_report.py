@@ -147,7 +147,7 @@ class ReplayNumbersTest(unittest.TestCase):
         self.assertIn("crosscheck", {f["code"] for f in d2["flags"]})
 
     def test_app_counters_are_judged_with_the_shared_thresholds(self):
-        app = {"l0001": zone_row(periods=20, short_periods=8, flips=30, enters=20, occ_s=3600, edge_leaves=20, gap_max_s=40)}
+        app = {"l0001": zone_row(periods=20, short_periods=15, flips=30, enters=20, occ_s=3600, edge_leaves=20, gap_max_s=130)}      # 0.7.4 limits: 24 /h, 70 %, 120 s
         d = dr.process_day(build_day(self.root / "app_bad", "2026-01-05", CLEAN, quality=app), None, None, 0, "led_matrix_node")
         self.assertEqual({f["code"] for f in d["flags"]} & {"flips", "short", "gap"}, {"flips", "short", "gap"})
         self.assertEqual(d["verdict"], "CHECK")
@@ -233,6 +233,9 @@ class CliTest(unittest.TestCase):
         base = json.loads(bl.read_text(encoding="utf-8"))
         self.assertEqual((base["days"], base["complete"], base["from"], base["to"]), (7, True, "2026-02-01", "2026-02-07"))
         self.assertEqual(base["metrics"]["periods"]["median"], 1.0)
+        # 0.7.4: 2026-02-01 is a Sunday and the 7th a Saturday: the week mixes weekdays and the weekend, and the owner is told
+        self.assertEqual((base["weekday_days"], base["weekend_days"], base["mixed_week"]), (5, 2, True))
+        self.assertIn("WARNING: this baseline mixes 5 weekday(s) and 2 weekend day(s)", text)
         # a flickering day 9 against that baseline
         build_day(self.daily, "2026-02-09", FLICKER, quality={"l0001": zone_row(
             periods=14, short_periods=9, flips=11, enters=14, edge_leaves=14, occ_s=200)})
@@ -249,6 +252,17 @@ class CliTest(unittest.TestCase):
         finally:
             import shutil
             shutil.rmtree(self.daily / "2026-02-09")
+
+    def test_the_week_mix_and_the_warning_in_the_report(self):
+        self.assertEqual(dr.week_mix(["2026-02-02", "2026-02-03", "2026-02-07", "2026-02-08", "nonsense"]), {"weekday_days": 2, "weekend_days": 2})
+        self.assertEqual(dr.week_mix(["2026-02-02", "2026-02-03"]), {"weekday_days": 2, "weekend_days": 0})
+        out = self.root / "out_mix"
+        bl = self.root / "baseline_mix.json"
+        run_cli(self.share, "--out", out, "--make-baseline", "--baseline", bl)
+        run_cli(self.share, "--out", out, "--baseline", bl)
+        md = (out / "daily_report_2026-02-08.md").read_text(encoding="utf-8")
+        self.assertIn("Warning: this baseline mixes 5 weekday(s) and 2 weekend day(s)", md)
+        self.assertIn("two full weeks", md)
 
     def test_baseline_math(self):
         base = dr.make_baseline([{"periods": v, "occ_h": 1.0} for v in (4, 5, 5, 6, 40)])
@@ -285,13 +299,13 @@ class ThresholdsTest(unittest.TestCase):
     def test_every_rule_at_its_boundary(self):
         def codes(**kw):
             return {f["code"] for f in th.evaluate_zones({"z": zone_row(**kw)})}
-        self.assertEqual(codes(periods=10, enters=10, occ_s=7200, flips=12, edge_leaves=10), set())            # exactly 6 per hour
-        self.assertEqual(codes(periods=10, enters=10, occ_s=7200, flips=13, edge_leaves=10), {"flips"})
-        self.assertEqual(codes(periods=10, short_periods=2, occ_s=3600, edge_leaves=10), set())                # exactly 20 %
-        self.assertEqual(codes(periods=10, short_periods=3, occ_s=3600, edge_leaves=10), {"short"})
+        self.assertEqual(codes(periods=10, enters=10, occ_s=7200, flips=48, edge_leaves=10), set())            # exactly 24 per hour (0.7.4; 0.7.3: 6)
+        self.assertEqual(codes(periods=10, enters=10, occ_s=7200, flips=49, edge_leaves=10), {"flips"})
+        self.assertEqual(codes(periods=10, short_periods=7, occ_s=3600, edge_leaves=10), set())                # exactly 70 % (0.7.3: 20 %)
+        self.assertEqual(codes(periods=10, short_periods=8, occ_s=3600, edge_leaves=10), {"short"})
         self.assertEqual(codes(periods=4, short_periods=4, occ_s=100, edge_leaves=4), set())                   # too few periods to judge
-        self.assertEqual(codes(periods=1, gap_max_s=15, occ_s=100, edge_leaves=1), set())
-        self.assertEqual(codes(periods=1, gap_max_s=15.1, occ_s=100, edge_leaves=1), {"gap"})
+        self.assertEqual(codes(periods=1, gap_max_s=120, occ_s=100, edge_leaves=1), set())                     # 0.7.3: 15 s
+        self.assertEqual(codes(periods=1, gap_max_s=120.1, occ_s=100, edge_leaves=1), {"gap"})
         self.assertEqual(codes(periods=4, hold_leaves=2, edge_leaves=2, occ_s=100), set())                     # exactly 50 %
         self.assertEqual(codes(periods=4, hold_leaves=3, edge_leaves=1, occ_s=100), {"hold"})
         self.assertEqual(codes(periods=1, occ_s=20 * 3600, edge_leaves=1), set())
@@ -301,8 +315,45 @@ class ThresholdsTest(unittest.TestCase):
         self.assertEqual(th.lost_flag(5, steady=False), [])
 
     def test_short_day_cannot_make_a_huge_flip_rate(self):
-        # 3 flips in 60 occupied seconds: over the 0.5 h floor that is 6 per hour, not 180
+        # 3 flips in 60 occupied seconds: over the 0.5 h floor that is 6 per hour, not 180; 13 flips: 26 per hour, flagged
         self.assertEqual(th.evaluate_zones({"z": zone_row(periods=4, flips=3, occ_s=60, edge_leaves=4)}), [])
+        self.assertEqual([f["code"] for f in th.evaluate_zones({"z": zone_row(periods=14, flips=13, occ_s=60, edge_leaves=14)})], ["flips"])
+
+    def test_the_real_week_numbers_stay_inside_the_limits(self):
+        """The counts of the owner's real zone 'l0001' (7 days, replayed with the 0.7.4 rules): none of them may flag. Counts only."""
+        week = [  # periods, short, flips, occ_s, gap_max_s
+            (15, 9, 9, 720, 40.0), (16, 3, 9, 2520, 40.0), (26, 9, 11, 3456, 62.6), (15, 6, 6, 3024, 50.5), (21, 8, 6, 2664, 70.5),
+            (27, 11, 10, 6552, 73.0), (178, 77, 117, 25308, 73.0)]
+        for per, short, flips, occ, gap in week:
+            row = zone_row(periods=per, short_periods=short, flips=flips, occ_s=occ, gap_max_s=gap, enters=per, edge_leaves=per - 5, hold_leaves=5)
+            self.assertEqual(th.evaluate_zones({"l0001": row}), [], (per, flips))
+
+    def test_the_ghost_zone_on_the_numbers_of_the_owners_false_zone(self):
+        """Counts of the zone made by a 'Mark spot here' press with nobody present: 60 to 252 periods a day, 72 to 91 % shorter than 10 s,
+        occupied 0.25 to 1.6 h. Four of the five real days are ghosts; the day with 1.59 h occupied is not (the 'occ under 1 h' rule)."""
+        days = [(135, 121, 73, 1455, 86), (60, 43, 28, 1188, 83), (105, 96, 61, 900, 37), (95, 81, 47, 1044, 77), (252, 188, 129, 5724, 117)]
+        out = []
+        for per, short, flips, occ, gap in days:
+            fl = th.evaluate_zones({"l0002": zone_row(periods=per, short_periods=short, flips=flips, occ_s=occ, gap_max_s=gap, enters=per,
+                                                      edge_leaves=per - 8, hold_leaves=8)})
+            out.append(sorted(f["code"] for f in fl))
+        self.assertEqual(out, [["ghost"]] * 4 + [["flips", "short"]])          # the ghost explains the flips and the short share: not repeated
+        f = th.evaluate_zones({"l0002": zone_row(periods=135, short_periods=121, flips=73, occ_s=1455, enters=135, edge_leaves=127, hold_leaves=8)})[0]
+        self.assertEqual((f["code"], f["zone"], f["value"]), ("ghost", "l0002", 135))
+        self.assertIn("ghost zone", f["text"])
+        self.assertIn("Advanced list > Remove zone", th.ADVICE["ghost"])
+        self.assertIn("ghost", th.CHECK_CODES)
+
+    def test_the_ghost_boundaries(self):
+        def codes(**kw):
+            return sorted({f["code"] for f in th.evaluate_zones({"z": zone_row(edge_leaves=60, **kw)})})
+        self.assertEqual(codes(periods=60, short_periods=42, occ_s=3599), ["ghost"])                  # exactly 60 periods, 70 %, under 1 h
+        self.assertEqual(codes(periods=59, short_periods=42, occ_s=3599), ["short"])                  # one period fewer: not a ghost (still 71 % short)
+        self.assertEqual(codes(periods=60, short_periods=41, occ_s=3599), [])                         # 68 %: under both limits
+        self.assertEqual(codes(periods=60, short_periods=43, occ_s=3600), ["short"])                  # 1 h occupied: a real zone that flickers, not a ghost
+        self.assertEqual(codes(periods=60, short_periods=30, occ_s=3000), [])
+        # the ghost flag is in the table of the report
+        self.assertIn("ghost", [c for c, _ in th.TABLE])
 
     def test_unused_rule_and_contract_shape(self):
         prev = {"z": zone_row(periods=2, occ_s=50)}

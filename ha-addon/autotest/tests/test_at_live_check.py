@@ -197,7 +197,7 @@ class QualityChecksTest(unittest.TestCase):
         self.assertEqual((r2.counts()["SKIP"], r2.counts()["WARN"], r2.counts()["FAIL"]), (4, 0, 0))
 
     def test_thresholds_warn_and_never_fail(self):
-        bad = self.row(periods=10, flips=30, short_periods=3, gap_max_s=20.0, hold_leaves=3, edge_leaves=1, occ_s=3600)
+        bad = self.row(periods=10, flips=30, short_periods=8, gap_max_s=130.0, hold_leaves=3, edge_leaves=1, occ_s=3600)   # 0.7.4 limits: 24 /h, 70 %, 120 s
         r, it = self.run_q(self.good(zone_quality_yesterday={"date": "2026-12-02", "zones": {"l0001": bad}}))
         warns = {n for n, i in it.items() if i["status"] == common.WARN}
         for code in ("flips", "short", "gap", "hold"):

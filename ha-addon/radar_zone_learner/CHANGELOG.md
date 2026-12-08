@@ -1,5 +1,134 @@
 # Changelog
 
+## 0.7.4 - Learned clear delay and 10-of-10 leave, from 7 real days
+
+The first real week of the daily export (7 days of the owner's radar, 2026-11-29 to 12-05) showed two things the simulations could not:
+the learned clear delay is too short for a radar that loses a still person for up to 99 s, and the 3-of-3 leave rule of 0.7.3 still lets
+the zone bounce at the edge. This release changes both, and adds the tool that found it (`replay/real_day_sweep.py`), a ghost-zone flag
+and limits for the daily report that fit a real zone. **No privacy change; no new entity, topic or setting; the state format is unchanged
+(`FORMAT_VERSION`, `zone6.delay[zid].sp` and `.cd` as before; an old state keeps working).**
+
+- **Learned clear delay** (`core/zoneinfo.py`, `core/params.py`): the learned delay of a zone is now `nearest-rank p90 of the last 50
+  hidden spells x 2.5` (+ 0, no cap), clamped to 5 to 600 s, from 10 spells on, refreshed at the nightly run as before. 0.7.3: p95 x 1.
+  New `P6Params`: `learn_quantile` 0.90 (was 0.95), `delay_mult` 2.5, `delay_extra_s` 0, `delay_cap_s` 0 (0 = no cap). **Why**: on the real
+  zone the spells (a person who vanished inside and came back) run from 2 s to 60 to 99 s; the p95 of the last 50 was 23 to 61 s, so about
+  1 spell in 20 outlasted the delay and cleared the zone with the person still in it (a flip, 'hold leave'). The delay also cannot learn
+  its way out of that: a spell longer than twice the delay is never recorded (the late-return window), so the old rule stayed too short
+  (synthetic world of the tests: 8 s learned, 30 s holes, 8 flips a day forever; the new rule goes 8, 20, 75 s in two nights and stops
+  flipping). **How to go back**: `learn_quantile` 0.95, `delay_mult` 1.0, `delay_extra_s` 0, `delay_cap_s` 0 reproduce 0.7.3 exactly (the
+  stored `sp` lists are reused; a stored `cd` is replaced at the next nightly run, 03:30; nothing changes in the state file).
+- **Leave rule** (`core/params.py`, `core/zoneeval.py`): a member leaves when 10 of its last 10 detections are outside the area (10 outside
+  detections in a row; `leave_k` and `leave_n` 10 and 10; 0.7.3: 3 and 3; 0.7.2: 1 and 1). About 0.5 s after the crossing on the real
+  radar, which reports about 20 detections a second (measured in the capture: the median interval between detection frames is 50 ms);
+  0.9 s (0.90 to 0.97 s) more than the old rule in the replay world (10 Hz), within the limit of about 1.0 s that was set for this change.
+  New option `leave_span_ms` (default 0 = off): the unbroken run of outside detections must also last that long; 1000 ms is about as good as
+  10 of 10 but 2000 ms breaks the edge leave completely (the vanish rule of 2 s since the last inside detection takes over first), so it
+  stays off. **How to go back**: `leave_k` 3, `leave_n` 3 (0.7.3) or 1 and 1 (0.7.2).
+- **Why 10 and not more** (7 real days, `real_day_sweep.py --chain`, the real zone l0001; 3 of 3 is the baseline of the percentages):
+
+  | leave rule | periods | short | flips | bounces | edge leaves | extra on-time | added latency at 10 Hz (replay) |
+  |---|---|---|---|---|---|---|---|
+  | 1 of 1 (0.7.2) | 360 | 185 | 228 | 120 | 317 | -50 s | 0 |
+  | 3 of 3 (0.7.3) | 331 | 159 | 199 | 92 | 288 | 0 | +0.2 s |
+  | 5 of 5 | 317 | 147 | 186 | 79 (-14 %) | 274 | +45 s | about +0.4 s |
+  | 8 of 8 | 305 | 133 | 175 | 67 (-27 %) | 262 | +96 s | +0.7 s |
+  | **10 of 10 (0.7.4)** | **298** | **123** | **168** | **61 (-34 %)** | **255** | **+131 s** | **+0.9 to 1.0 s** |
+  | 12 of 12 | 291 | 116 | 161 | 55 (-40 %) | 248 | +174 s | +1.1 to 1.2 s (over the limit) |
+  | 3 of 3 and span 500 ms | 302 | 128 | 172 | 65 | 259 | +118 s | |
+  | 3 of 3 and span 1000 ms | 280 | 108 | 154 | 48 | 236 | +397 s | about +1.0 s (not measured) |
+  | 3 of 3 and span 2000 ms | 110 | 2 | 32 | 0 | 0 (hold leaves 108) | +8,146 s | breaks |
+
+  (`bounces` = an edge leave followed by an enter into the same zone within 5 s; the new delay rule is in force in every row; hold leaves
+  are 42 in every row but span 2000.) The strictest rule whose added latency is at most about 1.0 s is 10 of 10; the gain over 3 of 3 is
+  34 % of the bounces (the rule: keep 3 of 3 below 15 %). The real zone's on-time barely moves (+131 s in 7 days). The false zone `l0002`
+  (a ghost) gets MORE on-time with a stricter leave (its targets hover at the edge): 16,388 s in 7 days with 3 of 3, 24,824 s with 10 of 10.
+- **Real-week result, the real zone, 7 days chained** (`real_day_sweep.py ... --chain --gaps`; one learner over the 7 days with the nightly
+  runs; days 2026-11-29 to 12-05; day 1 starts from its own state, the other days from the learner's own carried state):
+
+  | variant | periods | short | flips | bounces | hold leaves | edge leaves | occupied s | extra on-time | delay mean / p95 s |
+  |---|---|---|---|---|---|---|---|---|---|
+  | 0.7.3 (p95, 3 of 3) | 426 | 165 | 264 | 92 | 137 | 288 | 41,476 | 0 | 38.9 / 61 |
+  | new delay only (p90 x 2.5, 3 of 3) | 331 (-22 %) | 159 | 199 (-25 %) | 92 | 42 (-69 %) | 288 | 44,113 | +2,637 s | 70.3 / 78 |
+  | new leave only (p95, 10 of 10) | 393 | 129 | 233 | 61 | 137 | 255 | 41,607 | +131 s | 38.9 / 61 |
+  | **0.7.4 (both)** | **298 (-30 %)** | **123 (-25 %)** | **168 (-36 %)** | **61 (-34 %)** | **42 (-69 %)** | **255** | **44,244** | **+2,768 s = +6.6 min a day** | **70.3 / 78** |
+  | a fixed delay of 90 s (3 of 3) | 314 | 156 | 186 | 92 | 26 | 287 | 44,738 | +3,262 s | 90 / 90 |
+
+  The new rules do better than a fixed 90 s delay on flips (168 against 186) with 15 % less extra on-time (the heavy Saturday 12-05, 6.4 h
+  occupied, is in the numbers). The learned delay of the real zone at the end of each day: 40, 40, 65, 73, 78, 73, 73 s (0.7.3 rule: 23, 23,
+  37, 36, 51, 61, 35 s).
+- **How the delay rule was chosen** (same 7 days, chained, 3 of 3, real zone; 'within about 10 % of the flips of a fixed 90 s delay' =
+  at most about 205 flips):
+
+  | learned-delay rule | periods | flips | hold leaves | extra on-time | delay mean / p95 s | one outlier among 10 to 20 spells |
+  |---|---|---|---|---|---|---|
+  | p95 (0.7.3) | 426 | 264 | 137 | 0 | 38.9 / 61 | takes it (the p95 of 10 to 20 spells is the largest) |
+  | p95 + 20 s | 357 | 216 | 68 | +1,919 s | 59.1 / 81 | takes it |
+  | p95 x 1.5 | 363 | 223 | 74 | +1,818 s | 59.1 / 92 | takes it |
+  | p95 x 2 | 330 | 198 | 41 | +2,820 s | 78.3 / 122 | takes it, doubled |
+  | max (p99 of up to 50 is the max) | 343 | 210 | 54 | +2,421 s | 68.1 / 99 | takes it |
+  | max x 1.25 / + 20 s / x 1.5 | 322 / 317 / 311 | 192 / 188 / 185 | 34 / 29 / 23 | +3,102 / 3,209 / 3,543 s | 85 / 88 / 103 | takes it |
+  | max, capped at 150 s | 343 | 210 | 54 | +2,421 s | 68.1 / 99 | the cap never bit |
+  | p90 x 2 | 356 | 219 | 67 | +1,864 s | 55.9 / 62 | no |
+  | **p90 x 2.5 (chosen)** | **331** | **199 (+7 % over the fixed 90 s)** | **42** | **+2,637 s** | **70.3 / 78** | **no** |
+  | p90 x 3 | 318 | 189 | 30 | +3,111 s | 83.8 / 93 | no |
+  | p95 x 2.5 / x 3 | 314 / 308 | 185 / 184 | 26 / 21 | +3,456 / 3,894 s | 98 / 117 | takes it, 2.5 times |
+  | a fixed 90 s delay | 314 | 186 | 26 | +3,262 s | 90 / 90 | |
+
+  p90 x 2.5 is the simplest rule that gets within 10 % of the fixed 90 s delay on flips (199 against 186) without learning from a single
+  outlier: the nearest-rank p90 of 10 to 50 spells is never the largest spell (rank at most n - 1), so ONE outlier of any size changes the
+  learned delay by nothing (tested for 10 to 50 spells and outliers of 300, 900 and 86,400 s). **Worst cases**: a single 900 s spell: no
+  change. Two such spells among 10 to 20: 2.5 x 900, clamped to **600 s** (the old rule reached 600 s with ONE such spell among up to 19).
+  A ghost zone: the false zone `l0002` learns 118 to 273 s (spells up to 174 s, p90 113 s) and gets +12,674 s of on-time in the week with
+  both new rules (4,238 s from the delay, 8,436 s more from the stricter leave: 30 minutes a day) against 0.7.3; its flicker was already there. A zone whose real spells reach 240 s or more learns the 600 s limit.
+  A zone with few spells keeps the default by kind (300 s, 600 s for a bed, 60 s for a short task) until it has 10 spells: unchanged.
+  Evaluated only on this week: the synthetic world of the tests shows the mechanism, not the size.
+- **Daily report** (`replay/daily_report.py`, `autotest/thresholds.py`; every flag stays WARN-only): (a) the new flag `ghost`: a zone with at
+  least 60 periods a day, at least 70 % of them under 10 s and under 1 h occupied is a 'ghost zone: probably a reflection or a mark made on
+  a ghost; remove it in the review device (Advanced list > Remove zone)'; verdict CHECK; its `flips` and `short` flags are not repeated. The
+  brief said 75 %; the real false zone has 72, 85, 90, 91 and 75 % on its five days (counts in `tests/test_daily_report.py`), so 70 % is
+  used; four of the five days are ghosts, the fifth (1.6 h occupied) is not. (b) The limits fitted to the real week (table and reasoning in
+  `TEST_EVERYDAY.md` section 4): flips per occupied hour 6 -> 24 (a real zone does 5.5 to 18), short share 20 % -> 70 % (a real zone: 19 to
+  60 %), `gap_max_s` 15 -> 120 (a real zone: 40 to 73 s with the new delay, 99 s the longest spell seen). (c) The baseline: `--make-baseline`
+  now writes `weekday_days`, `weekend_days` and `mixed_week`, prints a warning when the 7 days mix weekdays and weekend, and a later report
+  repeats it (the heavy Saturday, 6.4 h occupied, is a real day); the simplest honest handling, no second baseline made from 2 days.
+- **`replay/real_day_sweep.py`** (new, `python -I -B replay/real_day_sweep.py <daily folders> --utc-offset-min 60 [--variants ...]
+  [--chain] [--from D --to D] [--zones ID,ID] [--jobs N] [--gaps] [--no-relearn] [--out DIR]`): replays real exported days through the real
+  `Learner` (`daily_report.replay_day`, extended additively by keyword arguments: `p6params`, `learner`, `carry`, `record`,
+  `with_capture`; the report's output is unchanged) for named variants: `base`, `old-delay`, `old-leave`, `leave:KofN`, `fixed:SECONDS[@zone]`,
+  `p6:key=value,...`, joined by `+`. One table per variant: per zone periods, short, flips, bounces, hold and edge leaves, occupied seconds,
+  extra on-time against the first variant, mean and p95 of the delay in force at every vanish; `--chain` carries one learner over the days
+  and the nightly runs (03:30 local), the learned delay stored in the starting state is first recomputed by the variant's own rule
+  (`--no-relearn` keeps it). Counts only, read-only, no positions in any output. `tests/test_real_day_sweep.py` (14 tests) uses a
+  synthetic multi-day capture made from the tests' feeder, no private data. About 70 s per variant for 7 days.
+- Replay evaluator: P6-7 now compares the learned delay with `zoneinfo.learned_delay` (the rule in force) instead of a fixed p95; the P6-2
+  leave frame lag gate reads `0.5 s + (leave_k - 1) x 0.1 s` = 1.4 s (it follows `leave_k`); `replay/p6_rules.py`: the walk-out gate
+  (mean increase over the old rule) is 1.1 s (0.5 s for 3 of 3) and the candidate table has 8, 10 and 12 of N and a span of 1000 ms.
+- Unit tests adapted to the new defaults (only these): `test_evaluate_p6` (the P6-7 criterion: the learned-delay test now pins p90 x 2.5),
+  `test_zoneinfo` (the old nearest-rank values now by parameters, new tests for the rule, extra and cap, the outlier), `test_zoneeval`
+  (`LeaveRuleTest` uses `THREE` where it pins the 3-of-3 mechanics; new tests for 10 of 10 and the span option), `test_p6_catch` (the
+  learned delay 100 s from 40 s spells; the 3-of-3 case by `THREE`), `test_p6_learner` (the nightly learned delay 225 s), `test_p6_rules`
+  (the latency gate, the offline table), `test_p6_types` (the defaults), `test_daily_report` (the limits; new tests for the ghost flag, the
+  real-week numbers and the baseline warning), the version pins (`test_types`, `test_p5_types`, `test_p6_types`, `test_p7_types`,
+  `test_manifest`, `test_p7s_service`, the four discovery tests, the writer string in `test_state`, `test_p5_state`, `test_p6_learner`).
+- Version 0.7.4 (`config.yaml`, `APP_VERSION`, `__version__`, the version pins of the tests).
+- Checks: `replay/p6_rules.py` (20 seeds): still jitter 0 leaves while seated, walk-out latency +0.97 / +0.94 / +0.90 s over the old rule at
+  0.5 / 0.7 / 1.0 m/s (all via `edge`), walk-past and mark-nobody rows unchanged (19 of 20 at 0.8 m/s through the spot, 0 at 1.0 m/s and more).
+  `replay/run_replay.py --profile p6smoke`: P6-3 and P6-7 PASS (P6-7 now judges the learned delay by the rule in force), P6-2 at noise 0.02 m
+  PASS with the frame lag p50 0.97 s, p95 1.07 s, max 1.21 s against the gate of 1.4 s (the other checks are INCOMPLETE in a smoke run, as before).
+  Cost (`replay/resource_probe.py --p6`, 200 zones): **not verified against the 8.3 us limit**: the PC was 30 to 50 % slower than at the 0.7.3
+  measurement (best 7.84 us then; the same probe with 3 of 3 gives 10.96 us best of 4 now). Interleaved A/B in the same minutes, best of 4:
+  3 of 3 10.96 us, 10 of 10 11.32 us walking (+3 %), so the leave rule itself costs about nothing: k of k is a plain run counter (a track
+  stays a member of about three times more zones while it crosses them, which the counter makes cheap; the first bit-history version
+  cost +60 %); best of 4 on the final code 10.22 us. Nothing else was changed in the evaluator's per-detection path.
+- Tests: 2,870 unit tests (the 2,846 of 0.7.3, 14 of `test_real_day_sweep`, 10 for the delay rule and the leave options, the ghost flag, the
+  baseline warning and the real-week numbers) pass on Windows and on Linux (WSL); the autotest suite (61 tests) passes.
+- Open points: (1) the extra on-time of the lights is the price (6.6 minutes a day on the real zone, 30 on a ghost): switch it back with the
+  parameters above, or lower `delay_mult`; (2) 40 % of the real zone's periods are still under 10 s: they are not flips but short visits
+  at the edge; a real-day sweep of the enter rule is the next question; (3) the delay can still be wrong for a zone whose spells are bimodal;
+  the 600 s clamp and the 5 times a night growth are the only brakes; (4) the p90 needs at least 10 spells, so a new zone runs on its
+  default (300 s) for its first days: unchanged; (5) the 10 of 10 leave was not tried on a real zone next to a door (the door fast-clear is
+  unchanged and has its own rule); (6) the ghost zone is flagged, not removed: remove it by hand.
+
 ## 0.7.3 - The leave rule: a still person no longer flickers, and everyday quality counters
 
 **PRIVACY CHANGE - read before you update.** From this version the app writes **raw radar positions and a copy of the learned state

@@ -712,7 +712,7 @@ class ZoneEval:
                 if len(gone) > 1:
                     gone.sort()
                 for zid in gone:
-                    if p.leave_k > 1 and self._out_outside(T, zid):
+                    if (p.leave_k > 1 or p.leave_span_ms > 0) and self._out_outside(T, zid, t):
                         continue                          # leave_k of the last leave_n outside: not yet (0.7.3)
                     T.out.pop(zid, None)
                     member.discard(zid)
@@ -731,18 +731,32 @@ class ZoneEval:
                     if not ring.ni:
                         del rings[zid]
 
-    def _out_outside(self, T: _Trk, zid: str) -> bool:
+    def _out_outside(self, T: _Trk, zid: str, t: int = 0) -> bool:
         """An outside detection of a member (leave rule, 0.7.3): True when fewer than ``leave_k`` of its last ``leave_n`` detections are
-        outside, i.e. the track stays a member. The history is a bit string (1 = outside) with the detection count of its last outside
+        outside, i.e. the track stays a member. The history is a bit string (1 = outside; for k of k a run length) with the detection count of its last outside
         detection; the detections since then were all inside the zone (a member's detection is inside or outside), so they enter as 0s
-        when the next outside one comes: an inside detection costs nothing. Only called for ``leave_k`` > 1."""
+        when the next outside one comes: an inside detection costs nothing. ``leave_span_ms`` (0.7.4, default 0 = off) adds: the first
+        outside detection of the unbroken run of outside detections (no inside detection in between) must also be that old. Only called for ``leave_k`` > 1 or a span."""
         p = self.p6
         n = min(16, p.leave_n)
-        bits, last = T.out.get(zid, (0, 0))
+        k = min(p.leave_k, n)
+        if k >= n:                                    # k of k: the outside detections in a row, a plain counter (the hot path of 10 of 10)
+            run, last, t0 = T.out.get(zid, (0, 0, t))
+            if T.cnt - last == 1 and run:
+                run += 1
+            else:
+                run, t0 = 1, t                        # an inside detection came in between (or the first): a new unbroken run starts here
+            if run < k or (p.leave_span_ms > 0 and t - t0 < p.leave_span_ms):
+                T.out[zid] = (run, T.cnt, t0)
+                return True
+            return False
+        bits, last, t0 = T.out.get(zid, (0, 0, t))
         gap = T.cnt - last
-        bits = ((bits << gap) | 1) & ((1 << n) - 1) if gap < 16 else 1
-        if bin(bits).count("1") < min(p.leave_k, n):
-            T.out[zid] = (bits, T.cnt)
+        bits = ((bits << gap) | 1) & ((1 << n) - 1) if gap < n else 1
+        if gap > 1:
+            t0 = t                                    # an inside detection came in between: a new unbroken run starts here
+        if bin(bits).count("1") < k or (p.leave_span_ms > 0 and t - t0 < p.leave_span_ms):
+            T.out[zid] = (bits, T.cnt, t0)
             return True
         return False
 
