@@ -6,7 +6,7 @@ from radar_zone_learner.core import Learner
 from radar_zone_learner.core import labels as LB
 from radar_zone_learner.core.extraction import _new_suggestion
 from radar_zone_learner.core.params import DEFAULT_PARAMS as P
-from radar_zone_learner.core.types import (DebugMapChanged, FixedOffsetTime, MarkPress, MarkResult, SaveRequested,
+from radar_zone_learner.core.types import (AdvancedChanged, DebugMapChanged, FixedOffsetTime, MarkPress, MarkResult, SaveRequested,
                                            SpotName, StatusChanged)
 
 from .test_learner import BASE_MS, Feeder, sit_fn, start
@@ -62,9 +62,9 @@ class MarkTest(unittest.TestCase):
         f.idle_until(55000)                                 # hidden 30 s, LD2412 present
         f.targets_until(67000, sit_fn(rng, BED))           # 12 s visible again: the run alone is < 20 s
         outs = press(L, f)
-        self.assertEqual([type(o) for o in outs], [MarkResult, StatusChanged, DebugMapChanged, SaveRequested])
+        self.assertEqual([type(o) for o in outs], [MarkResult, AdvancedChanged, StatusChanged, DebugMapChanged, SaveRequested])
         self.assertEqual(dataclasses.replace(outs[0], detail=None), MarkResult(True, None, "l0001", "bed"))
-        self.assertEqual((outs[2].reason, outs[3].reason), ("label", "label"))
+        self.assertEqual((outs[3].reason, outs[4].reason), ("label", "label"))
         lb = L.labels()[0]
         self.assertAlmostEqual(lb.x_m, BED[0], delta=0.05)
         self.assertAlmostEqual(lb.y_m, BED[1], delta=0.05)
@@ -72,9 +72,9 @@ class MarkTest(unittest.TestCase):
         self.assertEqual(lb.created_s % 300, 0)
         self.assertTrue(10 <= len(lb.cells) <= 16)
         self.assertIn(L.geom.cell_of(*BED), lb.cells)
-        lm = outs[1].attributes["last_mark"]
+        lm = outs[2].attributes["last_mark"]
         self.assertEqual((lm["result"], lm["label"], lm["kind"]), ("ok", "l0001", "bed"))
-        self.assertEqual(outs[1].attributes["labels"], 1)
+        self.assertEqual(outs[2].attributes["labels"], 1)
 
     def test_epp_reflector_is_not_a_stay(self):
         """A static reflector (3 mm jitter, OA 7.3 EPP rule) seen for >= 5 min is a ghost, not a stay in

@@ -5,7 +5,7 @@ import unittest
 from datetime import date
 
 from radar_zone_learner.core import Learner
-from radar_zone_learner.core.types import (AdvancedChanged, AdvancedEntry, DebugMapChanged, MarkResult, ReviewAnswer,
+from radar_zone_learner.core.types import (AdvancedChanged, AdvancedEntry, AnswerIgnored, DebugMapChanged, MarkResult, ReviewAnswer,
                                            SaveRequested, StatusChanged)
 
 from .test_extraction import BASE_MS, DAY
@@ -133,31 +133,37 @@ class LimitTest(unittest.TestCase):
 
 
 class ReadyTest(unittest.TestCase):
-    def test_no_entries_and_no_change_before_the_setup_review_is_ready(self):
+    def test_only_zones_and_marks_are_listed_before_the_setup_review_is_ready(self):
+        """0.8.0: a spot marked by mistake on the first day can be removed on the first day."""
         L = places(1)
+        ans(L, "s0005-1", "reject")
         L.night = 3
         L.label_list.append({"id": "l0001", "created_s": BASE_MS // 1000, "x": 0.0, "y": 7.9, "name": "P",
                              "kind": "manual", "cells": frozenset()})
         L.review.touch()
-        self.assertEqual(L.advanced(), ())
-        self.assertEqual([o for o in L.tick(T8) if isinstance(o, AdvancedChanged)], [])
+        self.assertEqual(entries(L), ["adv:rename:l0001", "adv:remove:l0001"])
+        ch = [o for o in L.tick(T8) if isinstance(o, AdvancedChanged)]
+        self.assertEqual([[e.id for e in c.entries] for c in ch], [["adv:rename:l0001", "adv:remove:l0001"]])
         L.night = 7
         L.review.touch()
-        self.assertEqual(entries(L), ["adv:rename:l0001", "adv:remove:l0001"])        # listed from night 7
-        ch = [o for o in L.tick(T8 + 1000) if isinstance(o, AdvancedChanged)]
-        self.assertEqual(len(ch), 1)
-        self.assertEqual([e.id for e in ch[0].entries], ["adv:rename:l0001", "adv:remove:l0001"])
+        self.assertEqual(entries(L), ["adv:undo:s0005-1", "adv:rename:l0001", "adv:remove:l0001"])      # the rejection from night 7
 
-    def test_a_mark_at_night_zero_emits_exactly_the_p3_outputs(self):
+    def test_a_mark_can_be_removed_at_night_zero(self):
+        L, f = setup()
+        f.targets_until(40000, sit_fn(random.Random(3), BED))
+        press(L, f)
+        self.assertEqual([z.id for z in L.zones()], ["l0001"])
+        outs = ans(L, "adv:remove:l0001", "advanced")
+        self.assertEqual([o for o in outs if isinstance(o, AnswerIgnored)], [])
+        self.assertEqual((L.zones(), L.advanced()), ((), ()))
+
+    def test_a_mark_at_night_zero_emits_the_p3_outputs_and_the_advanced_list(self):
         L, f = setup()
         rng = random.Random(3)
         f.targets_until(40000, sit_fn(rng, BED))
         outs = press(L, f)
-        self.assertEqual([type(o) for o in outs], [MarkResult, StatusChanged, DebugMapChanged, SaveRequested])
-        self.assertEqual(L.advanced(), ())
-        L.night = 7
-        L.review.touch()
-        self.assertEqual(entries(L), ["adv:rename:l0001", "adv:remove:l0001"])        # the label shows from night 7 on
+        self.assertEqual([type(o) for o in outs], [MarkResult, AdvancedChanged, StatusChanged, DebugMapChanged, SaveRequested])
+        self.assertEqual(entries(L), ["adv:rename:l0001", "adv:remove:l0001"])
 
 
 class ChangeSignalTest(unittest.TestCase):

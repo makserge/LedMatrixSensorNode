@@ -2,7 +2,8 @@
 
 'Advanced' is a list that is never counted in ``Review pending``, never pushed and never auto-selected. In P5 it holds
 what a user answered (rejections, the night-window denial, 'No bed in view', zones and marks) and the reflections that
-could be 'a real place' (D38). Like the review list it exists only once the setup review is ready.
+could be 'a real place' (D38). The answers and reflections are listed only once the setup review is ready; zones and marks
+always (0.8.0).
 """
 from __future__ import annotations
 
@@ -22,10 +23,10 @@ def _entry(verb: str, kind: str, target: str, name: str = "", tag: str = "", unt
 
 def advanced_entries(L) -> tuple:
     """The entries in the order of spec 2.10: suppressions (newest first), unanswered reflections, zone records, labels.
-    At most ``advanced_max`` (the first that fit). ``()`` before the setup review is ready."""
+    At most ``advanced_max`` (the first that fit). Before the setup review is ready only the zone records and the labels
+    are listed (0.8.0): a spot marked by mistake on the first day must be removable on the first day."""
     rv = L.review
-    if not rv.ready(L):
-        return ()
+    ready = rv.ready(L)
     p5p = L.p5params
     out = []
     seen = set()
@@ -37,7 +38,7 @@ def advanced_entries(L) -> tuple:
 
     today = rv._today(L)
     n_place = 0
-    for sp in reversed(rv.suppressions):
+    for sp in reversed(rv.suppressions if ready else []):
         t = sp["type"]
         if t == "bed_needs_data":
             add(_entry("undo", "bed", "bed"))
@@ -49,7 +50,7 @@ def advanced_entries(L) -> tuple:
                 n_place += 1
                 add(_entry("undo", "place", sp["ref"], tag=L.p5.tag_of(sp["ref"])))
     n_refl = 0
-    for s in sorted(L.ns.suggestions, key=lambda d: cid_key(d["id"])):
+    for s in sorted(L.ns.suggestions if ready else [], key=lambda d: cid_key(d["id"])):
         if n_refl >= p5p.advanced_max_reflections:
             break
         if s["type"] != "reflection" or s["state"] != "shadow":
