@@ -89,7 +89,7 @@ def unique_name(L, name: str, exclude_id: Optional[str] = None) -> str:
         k += 1
 
 
-def _is_label_name(L, text: str) -> bool:
+def is_label_name(L, text: str) -> bool:
     t = _norm(text)
     return any(_norm(lb["name"]) == t for lb in L.label_list)
 
@@ -104,7 +104,7 @@ def requested_name(L, ev, leftover_filter: bool) -> tuple:
         return given.strip()[:NAME_MAX], False
     if getattr(ev, "aid", None) is None:
         t = L.spot_name.strip()[:NAME_MAX]
-        if t and not (leftover_filter and _is_label_name(L, t)):
+        if t and not (leftover_filter and is_label_name(L, t)):
             return t, True
     return "", False
 

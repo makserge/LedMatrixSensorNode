@@ -246,9 +246,42 @@ class MarkBindingTest(unittest.TestCase):
         self.assertEqual(a["review"]["bed"], {"zones": 1, "frozen": False})   # the schedule is not known to be ON
         self.assertTrue(any(isinstance(o, SaveRequested) and o.reason == "label" for o in outs))
 
+    def test_a_name_given_for_the_press_wins_over_a_bed_item_the_user_did_not_choose(self):
+        """0.8.0: the select shows the bed item by itself when nothing else waits; a 'Desk' became a bed that way."""
+        L, f = setup()
+        L.night = 7
+        self.assertEqual(L.review.selected(L), BED_ITEM)
+        L.handle(SpotName("Desk", BASE_MS + 10000))
+        self.sit(L, f)
+        self.assertEqual(dataclasses.replace(press(L, f)[0], detail=None), MarkResult(True, None, "l0001", "manual"))
+        self.assertEqual(L.labels()[0].name, "Desk")
+        self.assertEqual(L.review.bed_state(L)[0], "open")                 # the question about the bed stays
+
+    def test_a_name_left_from_an_earlier_mark_does_not_name_the_bed(self):
+        L, f = setup()
+        L.handle(SpotName("Desk", BASE_MS + 10000))
+        self.sit(L, f, CHAIR)
+        self.assertEqual(press(L, f)[0].kind, "manual")                    # the desk, on the first evening
+        L.night = 7
+        f.idle_until(140000)
+        self.sit(L, f, CHAIR, 170000, 2)
+        self.assertEqual(press(L, f)[0].label_id, "l0001")                 # the desk again: still the desk, nothing new
+        self.assertEqual([lb.kind for lb in L.labels()], ["manual"])
+        f.idle_until(300000)
+        self.sit(L, f, BED, 340000, 3)
+        self.assertEqual(dataclasses.replace(press(L, f)[0], detail=None), MarkResult(True, None, "l0002", "bed"))
+        self.assertEqual([(lb.name, lb.kind) for lb in L.labels()], [("Desk", "manual"), ("Bed", "bed")])
+
+    def test_the_russian_words_for_a_bed_make_a_bed(self):
+        L, f = setup()
+        L.handle(SpotName("Кровать", BASE_MS + 10000))
+        self.sit(L, f)
+        self.assertEqual(press(L, f)[0].kind, "bed")
+
     def test_the_name_text_is_kept_but_the_kind_is_bed(self):
         L, f = setup()
         L.night = 7
+        L.handle(ReviewSelect(BED_ITEM, BASE_MS + 9000))                   # the user chose the bed item
         L.handle(SpotName("Master", BASE_MS + 10000))
         self.sit(L, f)
         outs = press(L, f)

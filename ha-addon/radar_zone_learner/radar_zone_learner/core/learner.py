@@ -788,6 +788,26 @@ class Learner:
             outs.append(line)
 
     # ------------------------------------------------------------ 'Mark spot here'
+    def _mark_name(self, stay: tuple) -> tuple:
+        """(name, is it the bed) of a press at ``stay``. Without the bed item on the select it is the spot name (P3).
+
+        With it (OA 7.6) the press makes the bed zone, with two limits (0.8.0), because the select shows the bed item by
+        itself whenever nothing else is waiting and a 'Desk' became a bed that way: a name typed for this press wins over an
+        item the user did not choose, and a name left over from an earlier mark never names the bed."""
+        text = self.spot_name
+        rv = self.review
+        if not rv.bound_to_bed(self):
+            return text, False
+        named = text.strip()
+        if named and not rv.select_chosen:
+            if labels_mod.find_same(self.label_list, stay[2], stay[3], text, self.p.label_radius_m) is not None:
+                return text, False                         # the same spot marked again: nothing changes
+            if not zones_mod.is_label_name(self, named) and rv.kind_of(named) != "bed":
+                return text, False
+        if not named or (zones_mod.is_label_name(self, named) and rv.kind_of(named) != "bed"):
+            return "Bed", True
+        return text, True
+
     def _mark(self, outs: list) -> None:
         now = self.now
         lid = None
@@ -810,8 +830,7 @@ class Learner:
             else:
                 # the review's bed item is selected: kind bed, named 'Bed' or the name text (OA 7.6)
                 src = srcs[0]
-                bound = self.review.bound_to_bed(self)
-                name = (self.spot_name or "Bed") if bound else self.spot_name
+                name, bound = self._mark_name(ips[0])
                 lb = labels_mod.find_same(self.label_list, ips[0][2], ips[0][3], name, self.p.label_radius_m)
                 if lb is None:
                     lb = labels_mod.make_label(self, ips[0], now, name=name, kind="bed" if bound else None)

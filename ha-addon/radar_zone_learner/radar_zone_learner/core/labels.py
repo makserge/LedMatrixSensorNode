@@ -8,11 +8,12 @@ from typing import Optional
 
 PLACE_TYPES = ("dwell_zone", "short_task_zone")
 MAX_LABELS = 100
+BED_NAMES_RU = ("кровать", "постель")     # 0.8.0; not in ``Params``, whose digest every state file carries
 
 
 def kind_of_name(name: str, bed_names) -> str:
-    """'bed' when the whole name, trimmed and case-insensitive, is one of bed_names (OA 7.6)."""
-    return "bed" if name.strip().casefold() in tuple(n.casefold() for n in bed_names) else "manual"
+    """'bed' when the whole name, trimmed and case-insensitive, is one of bed_names (OA 7.6) or a Russian word for it."""
+    return "bed" if name.strip().casefold() in tuple(n.casefold() for n in bed_names) + BED_NAMES_RU else "manual"
 
 
 def stays_in_progress(L) -> list:
