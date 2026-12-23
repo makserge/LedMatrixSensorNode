@@ -119,6 +119,16 @@ class AttentionTest(unittest.TestCase):
         (req,) = step(L, [RADAR(), MOD(), PLACE()], 41)
         self.assertEqual((req.attention, req.head_id, req.seq), (False, "mod-z0002", 2))
 
+    def test_a_radar_item_alone_does_not_wait_for_a_setup_push(self):
+        """0.8.0: 'the radar needs attention' was held back for ever while it was the only item."""
+        L = ready_learner()
+        L.p5.push["setup_sent"] = False
+        L.night = 7
+        L.zone7.rm.update({"open": True, "rev": 1})
+        (req,) = step(L, [RADAR()], 40)
+        self.assertEqual((req.kind, req.attention, req.head_id, req.count), ("setup", True, None, 1))
+        self.assertEqual(issued(L, [RADAR()], 40, 12), [])
+
     def test_a_setup_request_is_never_an_attention_request(self):
         L = make()
         set_run(L, 40)

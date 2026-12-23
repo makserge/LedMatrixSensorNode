@@ -110,7 +110,7 @@ class ParamsTest(unittest.TestCase):
                          (480, 1260, 2))
         self.assertEqual((DEFAULT_P5.reject_reask_factor, DEFAULT_P5.reject_reask_nights), (2.0, 30))
         self.assertEqual((DEFAULT_P5.pet_min_days, DEFAULT_P5.pet_he_share), (4, 0.5))
-        self.assertEqual(len(dataclasses.fields(P5Params)), 21)
+        self.assertEqual(len(dataclasses.fields(P5Params)), 22)       # 0.8.0: push_single_after_nights
 
     def test_params_and_its_digest_are_not_touched(self):
         self.assertEqual(params_digest(DEFAULT_PARAMS), P4_PARAMS_DIGEST)

@@ -72,6 +72,20 @@ class SetupPushTest(unittest.TestCase):
         add_place(L, POS[0], sid="s0005-1", conf=0.8, evidence=evidence())
         self.assertEqual(len(reqs(settle(L, 7, 9, 1))), 1)     # two items: the bed item and a place
 
+    def test_a_single_item_is_announced_two_nights_later(self):
+        """0.8.0: before, a lone item was never announced, and as the daily push waits for the setup push nothing ever was."""
+        L = ready_learner()
+        self.assertEqual(ids(L), [BED_ITEM])
+        L.night = 8
+        self.assertEqual(reqs(settle(L, 8, 9, 0)), [])
+        L.night = 9
+        r = reqs(settle(L, 9, 9, 0))
+        self.assertEqual([(q.kind, q.count, q.head_id) for q in r], [("setup", 1, None)])
+        L.p5.push["acked"] = L.p5.push["seq"]
+        self.assertEqual(reqs(settle(L, 9, 10, 0))[-1:], [PushRequest(1, 1, "setup", 1, None, None, ())])
+        L.night = 10
+        self.assertEqual(reqs(settle(L, 10, 9, 0)), [])        # once: the bed item is not announced every day
+
     def test_only_tier_one_items_make_a_setup_push_without_a_head(self):
         L = ready_learner()
         with_proposal(L)

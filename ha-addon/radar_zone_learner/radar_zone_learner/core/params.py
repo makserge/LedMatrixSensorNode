@@ -209,7 +209,8 @@ class P5Params:
     advanced_max_reflections: int = 10
     push_after_min: int = 480             # 08:00 local (D19)
     push_before_min: int = 1260           # 21:00 local
-    push_min_items: int = 2               # OA 7.9: the setup push needs at least 2 items
+    push_min_items: int = 2               # OA 7.9: the setup push needs at least 2 items ...
+    push_single_after_nights: int = 2     # ... but from this many nights after the review is ready one item is enough (0.8.0)
     anchor_min_minutes: float = 5.0       # spec 2.11
     anchor_frac: float = 0.25
     anchor_max_ranges: int = 3

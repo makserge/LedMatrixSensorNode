@@ -7,7 +7,9 @@ per phone. The planner never reads a text, a time or a name: ``PushRequest`` has
 Rules (spec 6.2), in this order, evaluated only when ``(count, announced set, local date, minute, seq, acked)`` changed:
 
 1. setup push: once, when the setup review is ready, at least ``push_min_items`` items are open and the local time is
-   inside the push window (08:00-21:00);
+   inside the push window (08:00-21:00). 0.8.0: one item is enough from ``push_single_after_nights`` nights after the review
+   became ready, and at once when it is ``radar_moved``: rule 2 only starts after this push, so with a single item waiting
+   nothing was ever announced, not even 'the radar needs attention';
 2. daily push: at most one a day, only for an ``id#rev`` that was never announced (the bed item always counts as
    revision 0: its revision moves with [Later] and with the end of the snooze, and a [Later] must not become a daily
    reminder, D41);
@@ -119,7 +121,8 @@ class PushPlanner:
         kind = None
         announce = False
         if not ps["setup_sent"]:
-            if L.review.ready(L) and count >= p.push_min_items and in_window:
+            few = count >= 1 and (radar_open or L.night >= L.p.review_min_nights + p.push_single_after_nights)
+            if L.review.ready(L) and (count >= p.push_min_items or few) and in_window:
                 kind = "setup"
                 announce = True
                 ps["setup_sent"] = True
@@ -134,7 +137,7 @@ class PushPlanner:
         if kind is None:
             return
         if z7 is not None:
-            if kind == "setup":
+            if kind == "setup" and count >= p.push_min_items:
                 z7.rm["attn"] = False
             elif announce:                                  # the daily rule: attention is part of it, not a rule after it
                 z7.rm["attn"] = bool(attn_new)

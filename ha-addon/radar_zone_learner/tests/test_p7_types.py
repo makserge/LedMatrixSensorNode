@@ -99,7 +99,7 @@ class ParamsTest(unittest.TestCase):
     def test_the_earlier_parameter_classes_are_untouched(self):
         self.assertNotIn("enabled", {f.name for f in dataclasses.fields(PM.Params)})
         self.assertFalse(PM.DEFAULT_P5.zone_change_items)                             # pinned by test_p5_types
-        self.assertEqual(len(dataclasses.fields(PM.P5Params)), 21)
+        self.assertEqual(len(dataclasses.fields(PM.P5Params)), 22)
         self.assertNotIn("p7", PM.params_digest(PM.DEFAULT_PARAMS))
         self.assertEqual(PM.params_digest(PM.DEFAULT_PARAMS), PM.params_digest(PM.Params()))
 
