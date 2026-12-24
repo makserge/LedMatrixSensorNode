@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from tests import editor_fixtures as F
-from tests.editor_browser import pictures
+from tests.editor_browser import pictures, rich
 from tests.editor_browser.chrome import Browser, NoAnswer, find_chrome
 from tests.editor_browser.server import Server
 
@@ -26,6 +26,8 @@ class PageCase(unittest.TestCase):
         cls.shot, cls.plan, cls.text = (str(Path(tmp.name, n)) for n in ("shot.png", "plan.png", "text.png"))
         Path(cls.shot).write_bytes(pictures.png(*pictures.screenshot()))
         Path(cls.plan).write_bytes(pictures.png(*pictures.grey_plan()))
+        cls.busy = str(Path(tmp.name, "busy.png"))
+        Path(cls.busy).write_bytes(pictures.png(*pictures.busy_screenshot()))
         Path(cls.text).write_bytes(b"<svg xmlns='http://www.w3.org/2000/svg'/>")
 
     def open(self, size=DESK, empty=False, prepare=None):
@@ -583,6 +585,289 @@ class ActionsTest(PageCase):
         p.see("<script>window.bad = 1</script>")
         p.see("<svg onload=alert(2)>")
         self.assertEqual(p.js("document.querySelectorAll('img, #app script').length"), 0)
+
+
+def rich_home(srv):
+    srv.actions.cat = rich.catalog()
+
+
+class DevicesTest(PageCase):
+    CHOICE = "[data-device='%s'] [data-choice=%s]"
+
+    def table(self):
+        """The zone in the fixture without any action."""
+        self.tab("Zones")
+        self.p.click_css(".card.pick:nth-of-type(3)")
+        self.p.until("document.querySelector('.inp.title')?.value === 'Kitchen table' && !!document.querySelector('[data-add]')")
+
+    def picks(self, size):
+        p = self.open(size, prepare=rich_home)
+        self.table()
+        self.fits()
+        self.assertFalse(p.js("!!document.querySelector('[data-list]')"))          # the full editor is folded away
+        p.type("[data-field=' device']", "floor")
+        p.until("document.querySelectorAll('[data-add]').length === 1")
+        p.click_css("[data-add='light.floor_lamp']")
+        p.see("Added \u00b7 enter: turn on \u00b7 left: turn off")
+        p.type("[data-field=' device']", "")
+        for one in ("lock.front", "switch.garage_door", "media_player.tv", "switch.coffee"):
+            p.click_css("[data-add='%s']" % one)
+        p.click_css("[data-add='switch.coffee']")                                   # once more: not that one
+        p.until("!document.querySelector('[data-device=\"switch.coffee\"]')")
+        self.fits()
+        p.click("Done")
+        p.until("!document.querySelector('[data-add]')")
+        self.assertTrue(p.js("document.querySelector('.map').offsetWidth > 300"))     # the map is back on the phone
+        p.see("It does nothing yet: choose what it should do.")
+        p.see("by its name this may open, unlock or heat something")
+        p.choose("[data-device='light.floor_lamp'] [data-level=enter]", "40")
+        p.choose(self.CHOICE % ("switch.garage_door", "leave"), "toggle")
+        p.click("Remove Front door")
+        p.see("\u201cFront door\u201d removed.")
+        p.type("input[aria-label='Time after leaving']", "4")
+        self.fits()
+        self.assertEqual((self.srv.map.saved, self.srv.actions.tests), ([], []))
+        p.click("Save")
+        z = self.sent()["zones"]
+        self.assertEqual(z[2]["enter"]["steps"], [{"action": "light.turn_on", "target": {"entity_id": ["light.floor_lamp"]}, "data": {"brightness_pct": 40}}])
+        self.assertEqual([(s["action"], s["target"]["entity_id"]) for s in z[2]["leave"]["steps"]],
+                         [("light.turn_off", ["light.floor_lamp"]), ("media_player.turn_off", ["media_player.tv"]), ("switch.toggle", ["switch.garage_door"])])
+        self.assertEqual(z[2]["leave"]["after_s"], 240)
+        self.assertEqual(z[:2], F.example_map()["zones"][:2])
+        self.assertEqual(self.srv.actions.tests, [])
+
+    def test_from_the_list_to_the_saved_zone_desktop(self):
+        self.picks(DESK)
+
+    def test_from_the_list_to_the_saved_zone_phone(self):
+        self.picks(PHONE)
+
+    def test_filters_and_the_room_of_the_zone(self):
+        p = self.open(prepare=rich_home)
+        p.click("Zones", ".tabs")
+        p.click("Rectangle")
+        p.drag([p.on_map(300, 180), p.on_map(330, 220)])
+        shown = "[...document.querySelectorAll('[data-add]')].map(e => e.dataset.add)"
+        p.until("%s[0] === 'light.floor_lamp'" % shown)                             # it lies in the living room
+        p.choose("select[aria-label=Area]", "hall")
+        p.choose("select[aria-label='Kind of device']", "Lights")
+        p.until("%s.join() === 'light.hall'" % shown)
+        p.see("Hall \u00b7 Lights \u00b7 on")
+
+    def test_both_editors_work_on_the_same_list(self):
+        p = self.open(prepare=rich_home)
+        self.table()
+        p.click("Show all 18")
+        p.click_css("[data-add='light.floor_lamp']")
+        p.click("Done")
+        p.click("Advanced: any action, order, waits, conditions")
+        p.see("Light: Turn on")
+        p.click("Add wait", "[data-list=leave]")
+        p.type(".sheet input[aria-label=Minutes]", "2")
+        p.click("Add", ".sheet")
+        p.see("After everyone has left: made in Advanced.")
+        p.see("Set in Advanced")
+        p.click("Remove Floor lamp")                                                # takes it from the list this view may change
+        p.click("Save")
+        z = self.sent()["zones"][2]
+        self.assertEqual((z["enter"]["steps"], [s.get("action") for s in z["leave"]["steps"]]), ([], ["light.turn_off", None]))
+
+    def test_a_list_made_in_advanced_is_shown_and_left_alone(self):
+        p = self.open(prepare=rich_home)
+        self.sofa()
+        p.see("It has a wait, which this view cannot show")
+        p.see("On entering only if: between 17:00 and 01:00.")
+        self.assertFalse(p.js("!!document.querySelector(\"[data-choice=leave]\")"))
+        p.choose("[data-device='light.floor_lamp'] [data-level=enter]", "80")
+        p.click("Remove Evening TV")
+        p.click("Save")
+        old, z = F.example_map()["zones"][0], self.sent()["zones"][0]
+        self.assertEqual(z["leave"], old["leave"])
+        self.assertEqual(z["enter"], {"conditions": old["enter"]["conditions"], "steps": [dict(old["enter"]["steps"][0], data={"brightness_pct": 80})]})
+
+    def test_undo_brings_a_device_back_to_its_place(self):
+        p = self.open(PHONE, prepare=rich_home)
+        self.sofa()
+        p.click("Remove Floor lamp")
+        p.until("!document.querySelector('[data-device=\"light.floor_lamp\"]')")
+        p.click("Undo", ".toast")
+        p.until("document.querySelector('[data-device]').dataset.device === 'light.floor_lamp'")
+        self.assertNotIn("Unsaved changes", p.text())
+
+    def test_no_undo_over_a_later_change(self):
+        p = self.open(prepare=rich_home)
+        self.table()
+        p.click("Show all 18")
+        for one in ("cover.blind", "fan.bedroom"):
+            p.click_css("[data-add='%s']" % one)
+        p.click("Done")
+        p.click("Remove Bedroom fan")
+        p.until("!!document.querySelector('.toast button')")
+        p.choose(self.CHOICE % ("cover.blind", "enter"), "open_cover")
+        p.until("!document.querySelector('.toast button')", secs=3)
+        p.click("Save")
+        z = self.sent()["zones"][2]
+        self.assertEqual(([s["action"] for s in z["enter"]["steps"]], [s["action"] for s in z["leave"]["steps"]]), (["cover.open_cover"], []))
+
+    def test_the_servers_finding_is_shown_at_the_device(self):
+        p = self.open(prepare=rich_home)
+        self.table()
+        p.click("Show all 18")
+        p.click_css("[data-add='light.floor_lamp']")
+        p.click("Done")
+        self.srv.map.issues = [{"path": "zones/2/enter/steps/0/action", "code": "x", "text": "Home Assistant has no such action.", "level": "error"}]
+        p.click("Save")
+        p.until("document.querySelector('[data-device]')?.innerText.includes('Home Assistant has no such action.')")
+
+    def test_a_new_zone_keeps_its_open_parts_when_it_gets_its_id(self):
+        p = self.open(prepare=rich_home)
+        self.tab("Zones")
+        p.click("Rectangle")
+        p.drag([p.on_map(300, 180), p.on_map(330, 220)])
+        p.click_css("[data-add='cover.blind'], [data-add='light.floor_lamp']")
+        p.click("Advanced: any action, order, waits, conditions")
+        p.click("Save")
+        p.see("Saved.")
+        self.assertTrue(p.js("!!document.querySelector('[data-list=enter]')"))
+
+    def test_without_the_catalogue_the_devices_stay(self):
+        def none(srv):
+            srv.actions.cat = {"ok": False, "error": "no_access", "text": "This app has no access."}
+        p = self.open(prepare=none)
+        self.sofa()
+        p.see("The devices of Home Assistant cannot be read.")
+        p.until("!!document.querySelector('[data-device=\"light.floor_lamp\"]')")
+        rich_home(self.srv)
+        p.click("Read again")
+        p.until("document.querySelector('[data-device=\"light.floor_lamp\"]').innerText.includes('Living room')")
+
+    def test_names_are_text(self):
+        def evil(srv):
+            rich_home(srv)
+            srv.actions.cat["entities"][0].update(name="<img src=x onerror=alert(1)>", state="<b>on</b>")
+        p = self.open(prepare=evil)
+        self.table()
+        p.click("Show all 18")
+        p.see("<img src=x onerror=alert(1)>")
+        self.assertEqual(p.js("document.querySelectorAll('.side img').length"), 0)
+
+
+class PictureTest(PageCase):
+    """How large the map is on the screen, and that nothing on it moves."""
+    LOOK = ("(() => { const s = document.querySelector('.scene'), m = document.querySelector('.map').getBoundingClientRect(), v = s.viewBox.baseVal, k = s.getScreenCTM().a;"
+            " return {w: m.width, h: m.height, k, x: v.x, y: v.y, vw: v.width, vh: v.height}; })()")
+
+    def test_the_map_of_a_phone_screenshot_fills_the_width(self):
+        p = self.open(PHONE, empty=True)
+        p.files("#file", self.busy)
+        p.see("Found 3 rooms.")
+        p.on_map(400, 800)
+        close = p.js(self.LOOK)
+        self.assertGreater(810 * close["k"], 0.9 * close["w"])                       # the frame (810 px of 900 x 1950) in the box of the map,
+        self.assertGreater(close["w"], 0.95 * 390)                                   # and that in the screen
+        self.assertGreater(close["y"], 600)
+        self.assertLess(close["y"] + close["vh"], 1000)
+        p.click("Show the whole picture")
+        p.until("document.querySelector('.scene').viewBox.baseVal.height > 1950")
+        self.assertLess(p.js(self.LOOK)["k"], 0.5 * close["k"])
+        p.drag([p.on_map(825, 800), p.on_map(880, 800)])                             # the right edge, in the whole picture
+        p.click("Show only the map")
+        p.until("document.querySelector('.scene').viewBox.baseVal.height < 700")
+        p.click("Use this area")
+        p.see("How big is it?")
+        p.type(".side .card:nth-of-type(1) .f:nth-of-type(1) .inp.num", "7.2")
+        p.on_map(50, 50)
+        self.assertGreater(720 * p.js(self.LOOK)["k"], 0.75 * 390)
+        p.click("Next: sensors")
+        self.tap_map((60, 60))
+        p.click("Next: zones")
+        p.click("Save and finish")
+        doc = self.sent()
+        self.assertEqual(sorted(r["box_px"][2] - r["box_px"][0] for r in doc["rooms"]), [54, 294, 360])
+        self.assertAlmostEqual(doc["picture"]["w"], 880 - 15, delta=6)
+        self.assertEqual(doc["picture"]["px_per_m"], 50)
+        self.assertAlmostEqual(doc["sources"][0]["pose"]["x_cm"], 120, delta=3)
+
+    def test_the_view_follows_the_frame_only_after_the_drag(self):
+        p = self.open(empty=True)
+        p.files("#file", self.busy)
+        p.see("Found 3 rooms.")
+        a, b = p.on_map(300, 682), p.on_map(300, 500)
+        before = p.js(self.LOOK)
+        p.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": a[0], "y": a[1] + 1, "button": "left", "buttons": 1, "clickCount": 1})
+        for y in (a[1] - 20, b[1]):
+            p.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": a[0], "y": y, "button": "left", "buttons": 1})
+        p.until("+document.querySelector('.cropframe').getAttribute('y') < 600")
+        self.assertEqual(p.js(self.LOOK), before)
+        p.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": a[0], "y": b[1], "button": "left", "buttons": 0, "clickCount": 1})
+        p.until("document.querySelector('.scene').viewBox.baseVal.y < 520")
+
+    def shaped(self, w, h, size=PHONE):
+        """A saved map with this picture; the fixture's rooms, sensors and zones lie in its top left corner."""
+        def make(srv):
+            srv.map.doc["picture"].update(w=w, h=h)
+            srv.map.doc["floor"] = None
+            srv.map.png = F.example_png(w, h)
+        return self.open(size, prepare=make)
+
+    def test_very_tall_and_very_wide_maps(self):
+        for w, h in ((640, 2600), (3200, 440)):
+            p = self.shaped(w, h)
+            for t in ("Live", "Zones", "Sensors", "Map"):
+                self.tab(t)
+                p.until("document.querySelector('[data-tab=%s]').classList.contains('sel')" % t.lower())
+                self.fits()
+                p.on_map(10, 10)
+                got = p.js(self.LOOK)
+                self.assertGreater(got["w"], 365)
+                self.assertTrue(195 <= got["h"] <= 0.45 * 800, got)
+                self.assertGreater(p.js("document.querySelector('.side').offsetHeight"), 200)
+                self.assertGreaterEqual(got["k"] * max(w / got["w"], h / got["h"]), 0.94)      # as large as the frame allows
+            self.sofa()
+            p.until("!!document.querySelector('[data-hit=\"corner:2\"]')")
+            p.click("Zoom in")
+            p.click("Zoom in")
+            p.click("Zoom out")
+            self.assertNotIn("Unsaved changes", p.text())
+
+    def test_a_saved_map_with_a_loose_frame_is_shown_close_and_sent_unchanged(self):
+        def loose(srv):
+            d, dx, dy = srv.map.doc, 100, 900                                        # the home in the middle of a tall picture
+            old = json.loads(json.dumps(d))
+            d["picture"].update(w=840, h=2000)
+            for r in d["rooms"]:
+                r["box_px"] = [v + (dy if i % 2 else dx) for i, v in enumerate(r["box_px"])]
+            for z in d["zones"]:
+                z["poly_cm"] = [[x + 2 * dx, y + 2 * dy] for x, y in z["poly_cm"]]
+            for s in d["sources"]:
+                s["pose"]["x_cm"] += 2 * dx
+                s["pose"]["y_cm"] += 2 * dy
+            bits = bytearray((168 * 400 + 7) // 8)
+            for r in range(400):
+                for c in range(168):
+                    x, y = (c + .5) * 5, (r + .5) * 5
+                    if any(b[0] <= x < b[2] and b[1] <= y < b[3] for b in (q["box_px"] for q in d["rooms"])):
+                        bits[(r * 168 + c) >> 3] |= 1 << ((r * 168 + c) & 7)
+            import base64
+            d["floor"] = {"cell_cm": 10, "w": 168, "h": 400, "bits_b64": base64.b64encode(bytes(bits)).decode()}
+            self.assertNotEqual(old, d)
+            self.before = json.loads(json.dumps(d))
+        p = self.open(PHONE, prepare=loose)
+        p.on_map(400, 1100)
+        got = p.js(self.LOOK)
+        self.assertGreater(600 * got["k"], 0.8 * 390)
+        self.assertNotIn("Unsaved changes", p.text())
+        self.sofa()
+        p.drag([p.on_map(310, 1025), p.on_map(330, 1045)])                           # the lower right corner of the zone
+        p.click("Show the whole picture")
+        p.until("document.querySelector('.scene').viewBox.baseVal.height > 1990")
+        p.click("Save")
+        doc = self.sent()
+        for a, b in zip(doc["zones"][0]["poly_cm"][2], (660, 2090)):
+            self.assertAlmostEqual(a, b, delta=6)
+        for k in ("picture", "rooms", "floor", "sources"):
+            self.assertEqual(doc[k], self.before[k])
+        self.assertEqual(doc["zones"][1:], self.before["zones"][1:])
 
 
 class ZonesTest(PageCase):

@@ -64,6 +64,17 @@ def _text(value: object, limit: int = 200) -> str:
     return "".join(c if c.isprintable() else " " for c in str(value)[:limit * 2]).strip()[:limit]
 
 
+def _abilities(attrs: dict) -> dict:
+    """What an entity says it can do, for the choices the page offers; a key is left out when Home Assistant does not say it."""
+    out = {}
+    features, modes = attrs.get("supported_features"), attrs.get("supported_color_modes")
+    if isinstance(features, int) and not isinstance(features, bool) and 0 <= features < 1 << 31:
+        out["features"] = features
+    if isinstance(modes, list):
+        out["color_modes"] = [_text(m, 32) for m in modes[:16] if isinstance(m, str)]
+    return out
+
+
 class HaApi:
     def __init__(self, token: Optional[str], base_url: str = BASE_URL) -> None:
         self._token = token
@@ -154,8 +165,9 @@ class HaApi:
             eid = s.get("entity_id") if isinstance(s, dict) else None
             if isinstance(eid, str) and ENTITY_RE.match(eid):
                 attrs = s.get("attributes")
-                entities.append({"id": eid, "name": _text(attrs.get("friendly_name") if isinstance(attrs, dict) else "") or eid,
-                                 "area_id": None, "device_id": None})
+                attrs = attrs if isinstance(attrs, dict) else {}
+                entities.append({"id": eid, "name": _text(attrs.get("friendly_name")) or eid, "area_id": None, "device_id": None,
+                                 "state": _text(s.get("state"), 64), **_abilities(attrs)})
         entities.sort(key=lambda e: (e["name"].casefold(), e["id"]))
         out = {"ok": True, "made_ms": time.time_ns() // 1_000_000, "text": "", "services": services, "entities": entities,
                "devices": [], "areas": []}

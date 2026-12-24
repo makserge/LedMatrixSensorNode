@@ -7,6 +7,7 @@ import { MapView } from "./mapview.js";
 import { btn, chip, draw, h } from "./ui.js";
 import { activityPanel, livePanel, mapPanel, scene, sensorsPanel, tools } from "./panels.js";
 import { zonesPanel } from "./zones.js";
+import { picking } from "./devpanel.js";
 import { leaveSheet, sheet } from "./sheets.js";
 import { startWizard, wizard, wizardStart, wizardMove, wizardEnd, wizardTap } from "./wizard.js";
 
@@ -15,7 +16,7 @@ const root = document.getElementById("app");
 
 const A = { state: null, live: null, cat: null, catBusy: null, catAt: 0, doc: null, rev: 0, savedJson: "", floorSrc: null, blob: null, blobUrl: null, tab: "live", sel: null,
   srcSel: null, roomSel: null, corner: null, tool: null, draft: [], rect: null, points: [], pointsM: "", placing: null, heatOn: true, heat: {}, sheet: null, wiz: null, issues: [], saveErr: "",
-  busy: "", toast: null, lost: false, theirs: false, raw: {}, units: {}, menu: null, more: {}, drag: null, restored: false };
+  busy: "", toast: null, lost: false, theirs: false, raw: {}, units: {}, menu: null, more: {}, drag: null, restored: false, adv: {}, idle: {}, pick: null, whole: false };
 
 let queued = false;
 A.render = () => {
@@ -172,7 +173,13 @@ A.save = async (force = false) => {
     return done("Not saved. " + (r.body.text || ""));
   }
   const at = (list, id) => list.findIndex((x) => x.id === id), z = at(sent.zones, A.sel), s = at(sent.sources, A.srcSel), first = !A.state.map;
-  if (z >= 0 && r.body.map.zones[z]) A.sel = r.body.map.zones[z].id;                          // new1 has its real id now
+  sent.zones.forEach((x, i) => {                                                                // new1 has its real id now, and its open parts go with it
+    const now = r.body.map.zones[i];
+    if (!now || now.id === x.id) return;
+    for (const m of [A.adv, A.idle, A.more, A.units]) { if (x.id in m) m[now.id] = m[x.id]; delete m[x.id]; }
+    if (A.pick && A.pick.zone === x.id) A.pick.zone = now.id;
+  });
+  if (z >= 0 && r.body.map.zones[z]) A.sel = r.body.map.zones[z].id;
   if (s >= 0 && r.body.map.sources[s]) A.srcSel = r.body.map.sources[s].id;
   A.state = { ...A.state, map: r.body.map, rev: r.body.rev };
   adopt(r.body.map, r.body.rev);
@@ -192,6 +199,7 @@ function showIssue(x) {
     const it = A.doc[m[1]][+m[2]];
     if (it && m[1] === "zones") { A.sel = it.id; if (A.wiz) A.wiz.step = 5; else A.tab = "zones"; }
     if (it && m[1] === "sources") { A.srcSel = it.id; if (A.wiz) A.wiz.step = 4; else A.tab = "sensors"; }
+    if (it && m[1] === "zones" && /\/(enter|leave)\/(steps|conditions)/.test(x.path)) { A.adv[it.id] = true; if (A.pick) A.pick.open = false; }
     if (it && /on_sensor_loss|margin_cm|sources/.test(x.path.slice(m[0].length))) A.more[it.id] = true;
     if (it && /range_cm|fov_deg/.test(x.path)) A.more[it.id] = true;
   } else if (/^(picture|rooms|floor)/.test(x.path)) { if (A.wiz) A.wiz.step = 3; else A.tab = "map"; }
@@ -309,6 +317,8 @@ A.addZone = (polyCm, name) => {
   if (A.doc.zones.length >= LIMITS.zones) { A.say("There can be at most " + LIMITS.zones + " zones."); return; }
   const z = newZone(A.doc, polyCm, name);
   A.cancelTool();
+  for (const m of [A.adv, A.idle, A.more, A.units]) delete m[z.id];                 // an id of a new zone that was dropped comes again
+  A.pick = null;
   A.sel = z.id; A.corner = null; A.fresh = z.id;
   if (!A.wiz) A.tab = "zones";
   A.set({ ...A.doc, zones: [...A.doc.zones, z] });
@@ -517,10 +527,10 @@ function paint() {
   if (A.wiz) { body = wizard(A, side.ref, (s) => view.draw(s)); now = "wiz" + A.wiz.step + A.sel; } else {
     const panel = { live: livePanel, zones: zonesPanel, sensors: sensorsPanel, map: mapPanel, activity: activityPanel }[A.tab];
     now = A.tab + "/" + (A.tab === "zones" ? A.sel : "");
-    body = [h("div", { class: "body", key: "main" }, h("div", { class: "mapbox" }, view.draw(scene(A)), h("div", { class: "tools" }, tools(A))),
+    body = [h("div", { class: "body", key: "main" }, h("div", { class: "mapbox" }, view.draw(scene(A)), h("div", { class: "tools" }, tools(A), view.zoomButtons())),
       h("div", { class: "side", ref: side.ref }, panel(A))), saveBar(), tabBar("bottabs")];
   }
-  draw(root, [h("div", { class: "app" + (A.tool || (A.drag && A.drag.tool) ? " drawing" : ""), key: "app" }, h("header", { class: "top" }, h("b", null, "Radar zones"), A.wiz ? h("span", { class: "mut hide-ph" }, "Set-up") : tabBar("tabs"), h("span", { class: "sp" }), topChip()),
+  draw(root, [h("div", { class: "app" + (A.tool || (A.drag && A.drag.tool) ? " drawing" : "") + (picking(A) ? " picking" : ""), key: "app" }, h("header", { class: "top" }, h("b", null, "Radar zones"), A.wiz ? h("span", { class: "mut hide-ph" }, "Set-up") : tabBar("tabs"), h("span", { class: "sp" }), topChip()),
     A.lost && h("div", { class: "strip", role: "alert", key: "lost" }, "Connection to the app lost, trying again; your changes are kept in this browser."),
     body, over())]);
   if ((place !== now || side.top) && side.el) side.el.scrollTop = 0;

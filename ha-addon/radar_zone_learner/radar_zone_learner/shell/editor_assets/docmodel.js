@@ -1,5 +1,5 @@
 // The map document in the page (part C). Pure. Inside the page lengths are fractions of a centimetre; cleaned() makes what the app takes.
-import { bbox, inPoly, inSector, isSimple } from "./geom.js";
+import { bbox, floorReader, inPoly, inSector, isSimple } from "./geom.js";
 
 const LIMITS = { sources: 16, zones: 48, rooms: 48, corners: 24, steps: 20, conditions: 5, name: 48, leaveMin: 3, leaveMax: 900, waitMax: 21600,
   lossMax: 1440, marginMin: -50, marginMax: 100 };
@@ -130,6 +130,23 @@ function covering(zone, sources, pose) {
   });
 }
 
+// The part of a saved map's picture with anything of the home on it, [x, y, width, height] in pixels with some air; null when that is most of it.
+function homeBox(map) {
+  const p = map.picture, f = map.floor, c = p.px_per_m / 100, at = floorReader(f), b = [Infinity, Infinity, -Infinity, -Infinity];
+  const take = (x0, y0, x1, y1) => { b[0] = Math.min(b[0], x0); b[1] = Math.min(b[1], y0); b[2] = Math.max(b[2], x1); b[3] = Math.max(b[3], y1); };
+  if (!at) return null;
+  for (let r = 0; r < f.h; r++) for (let q = 0; q < f.w; q++) {
+    const x = q * f.cell_cm, y = r * f.cell_cm;
+    if (at(x + 1, y + 1)) take(x * c, y * c, (x + f.cell_cm) * c, (y + f.cell_cm) * c);
+  }
+  if (b[2] < b[0]) return null;
+  for (const m of map.rooms) take(...m.box_px);
+  for (const z of map.zones) for (const [x, y] of z.poly_cm) take(x * c, y * c, x * c, y * c);
+  for (const s of map.sources) take(s.pose.x_cm * c, s.pose.y_cm * c, s.pose.x_cm * c, s.pose.y_cm * c);
+  const pad = 0.06 * Math.max(b[2] - b[0], b[3] - b[1]), x = Math.max(0, b[0] - pad), y = Math.max(0, b[1] - pad), w = Math.min(p.w, b[2] + pad) - x, h = Math.min(p.h, b[3] + pad) - y;
+  return w * h < 0.6 * p.w * p.h ? [x, y, w, h] : null;
+}
+
 // Zones say sensors by id; a removed sensor leaves their lists.
 function dropSource(doc, id) {
   return { ...doc, sources: doc.sources.filter((s) => s.id !== id), zones: doc.zones.map((z) => {
@@ -139,4 +156,4 @@ function dropSource(doc, id) {
   }) };
 }
 
-export { LIMITS, PREFIX, copy, num, scaleOf, rescale, turnDoc, freshId, freeName, newZone, newSource, cleaned, check, covering, dropSource };
+export { LIMITS, PREFIX, copy, num, scaleOf, rescale, turnDoc, freshId, freeName, newZone, newSource, cleaned, check, covering, dropSource, homeBox };

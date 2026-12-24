@@ -34,46 +34,63 @@ function analyse(d, W, H) {
     const c = [e[1] / e[0], e[2] / e[0], e[3] / e[0]], q = clusters.find((x) => near(x.c, c) < 45);
     if (q) q.n += e[0]; else clusters.push({ c, n: e[0] });
   }
-  const cols = [];
+  const cols = [], sizes = [];                                                       // a tint of a colour is the edge of the path in it, unless there is a lot of it: a pale room
   for (const q of clusters.sort((a, b) => b.n - a.n)) {
-    if (q.n >= total * 0.001 && !corners.some((k) => near(k, q.c) < 45) && !cols.some((k) => tint(q.c, k)) && cols.length < 64) cols.push(q.c);
+    if (q.n >= total * 0.001 && !corners.some((k) => near(k, q.c) < 45) && !cols.some((k, i) => q.n < 0.3 * sizes[i] && tint(q.c, k)) && cols.length < 64) { cols.push(q.c); sizes.push(q.n); }
   }
   if (!cols.length) return null;
+  // The two passes below visit millions of pixels: plain loops over typed arrays, or WebKit (iPhone, Safari) needs half a
+  // minute for a phone screenshot and the page looks frozen.
   function classify() {
-    const kind = new Int16Array(total).fill(-1);
+    const kind = new Int16Array(total).fill(-1), n = cols.length;
+    let last = -1, was = -1;                                                        // screenshots are long runs of one colour
     for (let p = 0, i = 0; p < total; p++, i += 4) {
-      let best = 40;
-      for (let k = 0; k < cols.length; k++) {
-        const v = dist3(d[i], d[i + 1], d[i + 2], cols[k]);
-        if (v < best) { best = v; kind[p] = k; }
+      const rgb = d[i] << 16 | d[i + 1] << 8 | d[i + 2];
+      if (rgb !== last) {
+        let best = 40;
+        last = rgb; was = -1;
+        for (let k = 0; k < n; k++) {
+          const c = cols[k], v = Math.abs(d[i] - c[0]) + Math.abs(d[i + 1] - c[1]) + Math.abs(d[i + 2] - c[2]);
+          if (v < best) { best = v; was = k; }
+        }
       }
+      kind[p] = was;
     }
     return kind;
   }
   // the path: light pixels with room colour on most sides, before the next wall
-  const kind = classify(), fill = new Int16Array(total).fill(-1);
-  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
-  const wall = (i) => d[i] < 165 && d[i + 1] < 170 && d[i + 2] < 180 && Math.abs(d[i] - d[i + 1]) < 20;
+  const kind = classify(), fill = new Int16Array(total).fill(-1), wall = new Uint8Array(total);
+  for (let p = 0, i = 0; p < total; p++, i += 4) {
+    if (d[i] < 165 && d[i + 1] < 170 && d[i + 2] < 180 && Math.abs(d[i] - d[i + 1]) < 20) wall[p] = 1;
+  }
+  const DX = new Int8Array([1, -1, 0, 0, 1, -1, 1, -1]), DY = new Int8Array([0, 0, 1, -1, 1, -1, -1, 1]);
   const votes = new Float64Array(cols.length);
   for (let y = 0, p = 0; y < H; y++) for (let x = 0; x < W; x++, p++) {
     const i = p * 4;
     if (kind[p] >= 0 || d[i] + d[i + 1] + d[i + 2] < 560) continue;
     let hits = 0;
     votes.fill(0);
-    for (const v of dirs) for (let t = 1; t <= 22; t++) {
-      const X = x + v[0] * t, Y = y + v[1] * t;
-      if (X < 0 || Y < 0 || X >= W || Y >= H) break;
-      const q = Y * W + X;
-      if (wall(q * 4)) break;
-      if (kind[q] >= 0) { hits++; votes[kind[q]] += 23 - t; break; }
+    for (let j = 0; j < 8; j++) {
+      const dx = DX[j], dy = DY[j];
+      let X = x + dx, Y = y + dy, q = p + dy * W + dx;
+      for (let t = 1; t <= 22; t++, X += dx, Y += dy, q += dy * W + dx) {
+        if (X < 0 || Y < 0 || X >= W || Y >= H || wall[q] === 1) break;
+        const k = kind[q];
+        if (k >= 0) { hits++; votes[k] += 23 - t; break; }
+      }
+      if (hits + 7 - j < 5) break;                                                  // five hits are out of reach
     }
-    if (hits >= 5) fill[p] = votes.indexOf(Math.max(...votes));
+    if (hits < 5) continue;
+    let top = 0;
+    for (let k = 1; k < votes.length; k++) if (votes[k] > votes[top]) top = k;
+    fill[p] = top;
   }
   for (let p = 0; p < total; p++) {
     const k = fill[p] >= 0 ? fill[p] : kind[p];
     if (k < 0) continue;
     kind[p] = k;
-    for (let j = 0; j < 3; j++) d[p * 4 + j] = Math.round(cols[k][j]);
+    const c = cols[k], i = p * 4;
+    d[i] = Math.round(c[0]); d[i + 1] = Math.round(c[1]); d[i + 2] = Math.round(c[2]);
   }
   // connected parts of one colour
   const labels = new Int16Array(total), parts = [], bits = [], stack = [];
@@ -109,23 +126,59 @@ function analyse(d, W, H) {
     q.n += b.got.length;
     q.box = [Math.min(q.box[0], b.box[0]), Math.min(q.box[1], b.box[1]), Math.max(q.box[2], b.box[2]), Math.max(q.box[3], b.box[3])];
   }
-  // the map: the largest part and what lies next to it; buttons of the app are further away
-  const order = parts.map((_, i) => i).sort((a, b) => parts[b].n - parts[a].n), group = [order[0]], gap = Math.max(W, H) * 0.025;
-  let rest = order.slice(1), grew = true;
-  while (grew) {
-    grew = false;
-    rest = rest.filter((i) => {
-      const b = parts[i].box, near2 = group.some((j) => {
-        const q = parts[j].box;
-        return b[0] <= q[2] + gap && b[2] >= q[0] - gap && b[1] <= q[3] + gap && b[3] >= q[1] - gap;
-      });
-      if (near2) { group.push(i); grew = true; }
-      return !near2;
-    });
-  }
-  const m = 45, f = [W, H, 0, 0];
+  const group = mapParts(parts, labels, W, H), f = [W, H, 0, 0];
   for (const i of group) { const b = parts[i].box; f[0] = Math.min(f[0], b[0]); f[1] = Math.min(f[1], b[1]); f[2] = Math.max(f[2], b[2]); f[3] = Math.max(f[3], b[3]); }
-  return { parts, labels, group, frame: [Math.max(0, f[0] - m), Math.max(0, f[1] - m), Math.min(W, f[2] + m), Math.min(H, f[3] + m)] };
+  return { parts, labels, group, frame: withMargin(d, W, H, f) };
+}
+
+// The parts that are the map: of all groups of neighbours the one with the most floor, so that one wide button is not taken for it. A small
+// part (a legend, a button, a chip) belongs to its neighbours only when it nearly touches them, as rooms do; a large one may lie a little apart.
+function mapParts(parts, labels, W, H) {
+  const far = Math.max(W, H) * 0.025, close = Math.ceil(Math.max(W, H) * 0.01);
+  const beside = (a, b, gap) => a[0] <= b[2] + gap && a[2] >= b[0] - gap && a[1] <= b[3] + gap && a[3] >= b[1] - gap;
+  const touches = (i, group) => {
+    const b = parts[i].box, x1 = Math.min(W, b[2] + close), y1 = Math.min(H, b[3] + close), is = new Uint8Array(parts.length + 1);
+    for (const j of group) is[j + 1] = 1;
+    for (let y = Math.max(0, b[1] - close); y < y1; y++) for (let x = Math.max(0, b[0] - close), p = y * W + x; x < x1; x++, p++) if (is[labels[p]] === 1) return true;
+    return false;
+  };
+  let rest = parts.map((_, i) => i).sort((a, b) => parts[b].n - parts[a].n), best = [], most = 0;
+  while (rest.length) {
+    const group = [rest[0]], small = parts[rest[0]].n * 0.1;
+    let grew = true;
+    rest = rest.slice(1);
+    while (grew) {
+      grew = false;
+      rest = rest.filter((i) => {
+        const near = group.some((j) => beside(parts[i].box, parts[j].box, far)) && (parts[i].n >= small || touches(i, group));
+        if (near) { group.push(i); grew = true; }
+        return !near;
+      });
+    }
+    const n = group.reduce((sum, i) => sum + parts[i].n, 0);
+    if (n > most) { most = n; best = group; }
+  }
+  return best;
+}
+
+// The rooms with some air around them, but without what the app writes there: past the outer wall the margin ends before the next line
+// that is not plain background.
+const MARGIN = 45, INK = 60;
+function withMargin(d, W, H, f) {
+  const ink = (p, step, n) => {
+    let lo = 765, hi = 0;
+    for (let i = p * 4, k = 0; k < n; k++, i += step * 4) { const v = d[i] + d[i + 1] + d[i + 2]; if (v < lo) lo = v; if (v > hi) hi = v; }
+    return hi - lo > INK * 3;
+  };
+  const reach = (room, line) => {
+    const most = Math.min(MARGIN, room);
+    let blank = false;
+    for (let k = 1; k <= most; k++) if (!line(k)) blank = true; else if (blank) return k - 1;
+    return most;
+  };
+  const [x0, y0, x1, y1] = f, wide = x1 - x0;
+  const top = y0 - reach(y0, (k) => ink((y0 - k) * W + x0, 1, wide)), low = y1 + reach(H - y1, (k) => ink((y1 + k - 1) * W + x0, 1, wide));
+  return [x0 - reach(x0, (k) => ink(top * W + x0 - k, W, low - top)), top, x1 + reach(W - x1, (k) => ink(top * W + x1 + k - 1, W, low - top)), low];
 }
 
 // The rooms inside the frame, in the frame's pixels, and which pixel is floor. touched: the owner moved the frame, so what he took in counts.

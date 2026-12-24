@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 
 const [dir, factsFile, only] = process.argv.slice(2), facts = JSON.parse(readFileSync(factsFile, "utf8"));
 const load = (f) => import(pathToFileURL(dir + "/" + f).href);
-const G = await load("geom.js"), Y = await load("yaml_lite.js"), D = await load("docmodel.js"), S = await load("steps.js"), P = await load("picture.js");
+const G = await load("geom.js"), Y = await load("yaml_lite.js"), D = await load("docmodel.js"), S = await load("steps.js"), P = await load("picture.js"), V = await load("devices.js");
 const near = (a, b, d = 1e-6) => assert.ok(Math.abs(a - b) <= d, a + " is not " + b);
 const T = {};
 
@@ -236,6 +236,94 @@ T.rooms_in_a_screenshot = () => {
   assert.equal(all.rooms.length, 4); assert.equal(half.rooms.length, 2);
   assert.deepEqual(all.rooms[0].box, [45, 45, 405, 325]); assert.ok(all.at(100, 100)); assert.ok(!all.at(5, 5));
   assert.ok(P.roomsIn(found, w, [0, 0, w, h], true).rooms.length > 4, "a frame drawn wider takes in what is there");
+};
+T.the_frame_leaves_the_app_out = () => {
+  const { w, h, file, rooms } = facts.busy, rgb = readFileSync(file), d = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0, j = 0; i < rgb.length; i += 3, j += 4) { d[j] = rgb[i]; d[j + 1] = rgb[i + 1]; d[j + 2] = rgb[i + 2]; d[j + 3] = 255; }
+  const found = P.analyse(d, w, h);
+  assert.deepEqual(found.group.map((i) => found.parts[i].box.join()).sort(), rooms.map((b) => b.join()).sort(), "neither the legend nor the bar");
+  assert.ok(found.parts.length >= 6, "the legend is large enough to be taken for rooms");
+  const [x0, y0, x1, y1] = found.frame;
+  assert.deepEqual([x0, x1], [60 - 45, 780 + 45]);
+  assert.ok(y0 >= 670 && y0 < 694, "under the status line, over the wall: " + y0);
+  assert.ok(y1 > 906 && y1 <= 936, "over the legend, under the wall: " + y1);
+};
+T.a_loosely_framed_saved_map_is_shown_close = () => {
+  const m = facts.map;
+  assert.equal(D.homeBox(m), null, "the picture is the home: shown as it is"); assert.equal(D.homeBox({ ...m, floor: null }), null);
+  const cells = (x, y) => x >= 400 && x < 700 && y >= 1000 && y < 1200, w = 900, h = 2000, room = { ...m.rooms[0], box_px: [400, 1000, 700, 1200] };
+  const tall = { ...m, picture: { ...m.picture, w, h }, floor: G.makeFloor(cells, w, h, 50), rooms: [room], zones: [], sources: [] };
+  assert.deepEqual(D.homeBox(tall).map(Math.round), [382, 982, 336, 236]);
+  const far = { ...tall, sources: [{ ...m.sources[0], pose: { ...m.sources[0].pose, x_cm: 200, y_cm: 2100 } }] }, b = D.homeBox(far);
+  assert.ok(b[0] < 100 && b[0] + b[2] > 700, "a sensor outside the rooms is never out of sight");
+};
+
+// ---------------------------------------------------------------- devices
+const R = facts.rich, ent = (id) => R.entities.find((e) => e.id === id), bare = () => D.newZone(facts.map, [[0, 0], [100, 0], [100, 100], [0, 100]]);
+const act = (action, id, data = {}) => ({ action, target: { entity_id: [id] }, data });
+T.defaults_are_safe = () => {
+  const want = { "light.floor_lamp": "turn_on/turn_off", "switch.coffee": "turn_on/turn_off", "switch.outdoor": "turn_on/turn_off", "fan.bedroom": "turn_on/turn_off", "media_player.tv": "/turn_off", "media_player.radio": "/media_pause",
+    "scene.evening_tv": "turn_on/", "script.goodnight": "turn_on/", "switch.garage_door": "/", "switch.gate_ru": "/", "cover.blind": "/", "climate.heating": "/", "vacuum.robot": "/", "lock.front": "/", "valve.water": "/",
+    "alarm_control_panel.home": "/", "button.restart": "/" };
+  for (const [id, w] of Object.entries(want)) { const d = V.defaults(ent(id), R); assert.equal(d.enter + "/" + d.leave, w, id); }
+  for (const name of ["Garage", "Open the gate", "Front door", "Unlock", "Alarm off", "\u041e\u0442\u043a\u0440\u044b\u0442\u044c \u0437\u0430\u043c\u043e\u043a", "\u041a\u0440\u0430\u043d"]) assert.ok(V.risky({ id: "script.x", name }), name);
+  for (const name of ["Clock", "Outdoor", "\u042d\u043a\u0440\u0430\u043d", "Blocked"]) assert.ok(!V.risky({ id: "switch.x", name }), name);
+  assert.ok(!V.risky({ id: "light.garage", name: "Garage" }), "a lamp in the garage is a lamp");
+  assert.deepEqual(V.defaults(ent("light.floor_lamp"), { ...R, services: [] }), { enter: "", leave: "" }, "only what Home Assistant offers");
+};
+T.choices_follow_what_a_device_can_do = () => {
+  const c = (id) => V.choices(ent(id), R).map((x) => x[0]);
+  assert.deepEqual(c("media_player.tv"), ["media_play", "media_pause", "turn_off"]); assert.deepEqual(c("light.hall"), ["turn_on", "turn_off", "toggle"]);
+  assert.deepEqual(c("climate.old"), []); assert.deepEqual(c("alarm_control_panel.home"), ["alarm_arm_home", "alarm_arm_away", "alarm_disarm"]); assert.deepEqual(c("sun.sun"), []);
+  assert.ok(V.dimmable(ent("light.floor_lamp"), R)); assert.ok(!V.dimmable(ent("light.hall"), R));
+  const ids = V.controllable(R).map((x) => x.id);
+  for (const no of ["sun.sun", "sensor.power", "climate.old", "switch.radar_zones_map_actions"]) assert.ok(!ids.includes(no), no);
+  assert.equal(ids.length, R.entities.length - 4);
+};
+T.the_list_of_devices = () => {
+  const ids = (p, near = []) => V.offer(R, p, near, 99).items.map((x) => x.id);
+  assert.equal(ids({})[0], "fan.bedroom", "areas by name"); assert.equal(ids({}, ["", "living ROOM "])[0], "light.floor_lamp", "the room of the zone first");
+  assert.deepEqual(ids({ q: "living switch" }), ["switch.coffee"], "by area and kind too"); assert.deepEqual(ids({ area: "bedroom", kind: "Fans" }), ["fan.bedroom"]);
+  assert.ok(ids({ area: "" }).includes("vacuum.robot") && !ids({ area: "" }).includes("light.hall"));
+  assert.equal(V.stateText(ent("media_player.tv")), "playing"); assert.equal(V.stateText(ent("scene.evening_tv")), "", "a time is no state");
+  const by = { ...R, entities: [{ id: "light.x", name: "X", area_id: null, device_id: "d" }], devices: [{ id: "d", name: "D", area_id: "hall" }] };
+  assert.equal(V.controllable(by)[0].areaName, "Hall", "the area of its device");
+};
+T.adding_choosing_and_removing = () => {
+  let z = V.addDevice(bare(), ent("light.floor_lamp"), R);
+  assert.deepEqual([z.enter.steps, z.leave.steps], [[act("light.turn_on", "light.floor_lamp")], [act("light.turn_off", "light.floor_lamp")]]);
+  z = V.addDevice(V.addDevice(z, ent("switch.coffee"), R), ent("media_player.tv"), R);
+  z = V.choose(z, "enter", "light.floor_lamp", "turn_on", 40);
+  assert.deepEqual(z.enter.steps, [act("light.turn_on", "light.floor_lamp", { brightness_pct: 40 }), act("switch.turn_on", "switch.coffee")], "at its place");
+  assert.deepEqual(V.choose(z, "enter", "light.floor_lamp", "toggle", 40).enter.steps[0], act("light.toggle", "light.floor_lamp"));
+  assert.deepEqual(V.devicesOf(z, ["lock.front", "light.floor_lamp"]).rows.map((r) => [r.id, r.enter && r.enter.act, r.leave && r.leave.act]), [["light.floor_lamp", "turn_on", "turn_off"], ["switch.coffee", "turn_on", "turn_off"], ["media_player.tv", null, "turn_off"], ["lock.front", null, null]]);
+  z = V.removeDevice(z, "light.floor_lamp");
+  assert.deepEqual([z.enter.steps.length, z.leave.steps.map((s) => s.action)], [1, ["switch.turn_off", "media_player.turn_off"]]);
+  let full = bare();
+  full = { ...full, enter: { ...full.enter, steps: Array.from({ length: D.LIMITS.steps }, (_, i) => act("light.turn_on", "light.l" + i)) } };
+  assert.equal(V.choose(full, "enter", "light.more", "turn_on"), full, "no list grows over the limit");
+};
+T.a_list_the_simple_view_cannot_show_is_never_changed = () => {
+  const lamp = act("light.turn_on", "light.floor_lamp"), odd = { wait: { delay_s: 5 }, area: { action: "light.turn_on", target: { area_id: ["hall"] }, data: {} }, two: { action: "light.turn_on", target: { entity_id: ["light.a", "light.b"] }, data: {} },
+    more: act("light.turn_on", "light.a", { brightness_pct: 5, transition: 2 }), template: act("light.turn_on", "light.a", { brightness_pct: "{{ 1 }}" }), notify: { action: "notify.phone", target: {}, data: { message: "x" } },
+    twice: lamp, domain: act("switch.turn_on", "light.a"), other: act("light.flash", "light.a"), proto: act("constructor.turn_on", "constructor.x"), untold: { action: "light.turn_off", target: {}, data: {} } };
+  for (const [name, s] of Object.entries(odd)) {
+    const z = { ...bare(), enter: { conditions: [], steps: [lamp, s] } }, was = JSON.stringify(z.enter), d = V.devicesOf(z);
+    assert.ok(d.why.enter && !d.why.leave, name); assert.deepEqual(d.rows, []);
+    let x = V.addDevice(z, ent("switch.coffee"), R);
+    assert.deepEqual(x.leave.steps, [act("switch.turn_off", "switch.coffee")], "the other list still can");
+    x = V.removeDevice(V.choose(V.choose(x, "enter", "light.floor_lamp", "turn_off"), "enter", "light.floor_lamp", ""), "light.floor_lamp");
+    assert.equal(JSON.stringify(x.enter), was, name);
+  }
+  const mine = facts.map.zones[0];
+  assert.deepEqual([V.devicesOf(mine).rows.map((r) => r.id), V.devicesOf(mine).why], [["light.floor_lamp", "scene.evening_tv"], { enter: "", leave: "a wait" }]);
+  assert.deepEqual(V.choose(mine, "enter", "scene.evening_tv", "").enter.conditions, mine.enter.conditions);
+};
+T.thousands_of_devices = () => {
+  const many = { ...R, entities: Array.from({ length: 6000 }, (_, i) => ({ id: "light.l" + i, name: "Lamp " + i, area_id: ["hall", "bedroom"][i % 2], device_id: null, state: "on", color_modes: ["brightness"] })) };
+  const t = performance.now();
+  for (const q of ["", "l", "la", "lamp 59", "nothing"]) V.offer(many, { q }, ["Hall"], 40);
+  assert.ok(performance.now() - t < 2000, "took " + (performance.now() - t) + " ms");
 };
 T.a_grey_plan_has_no_rooms = () => assert.equal(P.analyse(new Uint8ClampedArray(200 * 100 * 4).fill(200), 200, 100), null);
 T.file_kinds = () => {

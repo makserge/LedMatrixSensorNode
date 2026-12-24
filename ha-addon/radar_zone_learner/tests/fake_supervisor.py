@@ -34,6 +34,7 @@ class FakeSupervisor:
     def __init__(self) -> None:
         self.services = json.loads(json.dumps(SERVICES))
         self.states = dict(STATES)
+        self.attributes = {}                                                 # entity id -> more of its attributes
         self.calls, self.paths = [], []
         self.down = False
         self.registries = True
@@ -74,7 +75,7 @@ class FakeSupervisor:
                 if path == "/services":
                     return self._send(200, fake.services)
                 if path == "/states":
-                    return self._send(200, [{"entity_id": e, "state": s, "attributes": {"friendly_name": n}} for e, (s, n) in fake.states.items()])
+                    return self._send(200, [{"entity_id": e, "state": s, "attributes": {"friendly_name": n, **fake.attributes.get(e, {})}} for e, (s, n) in fake.states.items()])
                 if path.startswith("/states/"):
                     got = fake.states.get(path[8:])
                     return self._send(200, {"entity_id": path[8:], "state": got[0]}) if got else self._send(404, {"message": "Entity not found."})

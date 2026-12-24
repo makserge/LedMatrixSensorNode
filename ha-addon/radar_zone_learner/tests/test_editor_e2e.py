@@ -154,6 +154,7 @@ class EndToEndTest(unittest.TestCase):
 
     def actions(self, p):
         self.zone(p)
+        p.click("Advanced: any action, order, waits, conditions")
         p.click("Add action", "[data-list=enter]")
         p.type("[data-field=' service']", "light.turn_on")
         p.click_css(".found button")
@@ -250,6 +251,20 @@ class EndToEndTest(unittest.TestCase):
         p.until("!document.querySelector('.sheet')")
         self.save(p)
         self.assertEqual(self.stored()["zones"][0]["leave"]["steps"][1], {"action": "vacuum.start", "target": {"entity_id": ["vacuum.robot"]}, "data": {}})
+        enter = self.stored()["zones"][0]["enter"]
+        p.see("When someone enters: made in Advanced.")                                  # the devices: only the other list is theirs to change
+        p.click("Add device")
+        p.type("[data-field=' device']", "second")
+        p.see("Lights \u00b7 off")
+        p.click_css("[data-add='light.two']")
+        p.click("Done")
+        self.keep(p, "devices")
+        self.save(p)
+        z = self.stored()["zones"][0]
+        self.assertEqual((z["leave"]["steps"][2], z["enter"]), ({"action": "light.turn_off", "target": {"entity_id": ["light.two"]}, "data": {}}, enter))
+        p.click("Remove Second lamp")
+        self.save(p)
+        self.assertEqual(len(self.stored()["zones"][0]["leave"]["steps"]), 2)
         self.tab(p, "Activity")
         p.click("Pause all actions")
         p.see("All actions are paused.")

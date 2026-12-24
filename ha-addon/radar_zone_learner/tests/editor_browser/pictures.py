@@ -42,6 +42,25 @@ def screenshot() -> tuple:
     return c.w, c.h, bytes(c.px)
 
 
+CHROME_ROOMS = (("wide", (60, 700, 420, 900), (120, 178, 240)), ("hall", (426, 700, 480, 900), (250, 190, 120)), ("small", (486, 700, 780, 900), (140, 210, 130)))
+
+
+def busy_screenshot() -> tuple:
+    """A tall phone screenshot (900 x 1950): three rooms in the middle, and close to them what an app puts there: a legend in the rooms' colours, a
+    status line, and further down one coloured bar that is larger than any room."""
+    c = Canvas(900, 1950, PAGE)
+    c.box(60, 60, 400, 90, (40, 40, 40))
+    c.box(40, 1600, 860, 1760, (47, 124, 246))
+    for _, (x0, y0, x1, y1), colour in CHROME_ROOMS:
+        c.box(x0 - 6, y0 - 6, x1 + 6, y1 + 6, WALL)
+        c.box(x0, y0, x1, y1, colour)
+    for i, (_, _, colour) in enumerate(CHROME_ROOMS):                  # 30 px under the rooms
+        c.box(100 + 120 * i, 936, 160 + 120 * i, 986, colour)
+    for x in range(300, 600, 12):                                      # the letters of "Docked", 24 px above them
+        c.box(x, 650, x + 6, 670, (60, 60, 60))
+    return c.w, c.h, bytes(c.px)
+
+
 def grey_plan() -> tuple:
     c = Canvas(600, 400, (255, 255, 255))
     for x0, y0, x1, y1 in ((50, 50, 550, 56), (50, 344, 550, 350), (50, 50, 56, 350), (544, 50, 550, 350), (300, 50, 306, 350)):

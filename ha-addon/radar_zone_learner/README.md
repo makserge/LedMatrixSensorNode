@@ -1,7 +1,7 @@
 # Radar Zone Learner (Home Assistant app)
 
 A local Home Assistant app ("add-on" in older Home Assistant versions) that learns the places people use
-in a room from the LED matrix node's LD2454 radar frames. Version 0.9.0. **Start with the next section**; the rest is reference. Learned zones and
+in a room from the LED matrix node's LD2454 radar frames. Version 0.10.0. **Start with the next section**; the rest is reference. Learned zones and
 their entities are in sections 4 to 12.
 
 ## Start here: draw your home, get zones that do something
@@ -11,16 +11,22 @@ panel is shown to administrators). The first time it leads you through five step
 
 1. **Picture.** Choose a screenshot of your vacuum app's map, or a picture of a floor plan. No picture? Draw the rooms as rectangles. Tap one to type
    its exact size: the rooms beside it move along, and a size for which there is no space is refused with the reason.
-2. **Area.** The frame is put around the rooms by itself and the cleaning path is painted over. Drag the frame if it is wrong.
+2. **Area.** The frame is put around the rooms by itself, without the buttons and texts of the vacuum app, and the cleaning path is painted over. You see
+   the map as large as possible; *Show the whole picture* shows the rest of the screenshot. Drag the frame if it is wrong.
 3. **Sizes.** Type the width or the length of one room in metres. More numbers make it more exact; numbers that contradict each other
    are not saved.
 4. **Sensors.** Tap where the radar hangs and drag towards where it looks.
 5. **Zones.** Tap the corners of a place, for example the sofa, and give it a name. *Save and finish*.
 
-**Say what a zone does.** Open the zone. There are two lists: *When someone enters* and *When everyone has left* (after the time you type). *Add
-action* offers everything your Home Assistant can do: lights, scenes, scripts, notifications and so on. You can add waits, limit a list to a time of
-day or to the state of an entity, or paste YAML. *Test now* runs a list at once. Nothing runs until you press *Save*. For if / choose / repeat, write a
-script in Home Assistant and call it from the list.
+**Say what a zone does.** Open the zone and tap the devices it should control. Type to search by name, room or kind, or filter by area. A lamp goes on when
+somebody enters and off after everyone has left; under every device you can choose something else for each of the two, and a brightness for a lamp that can be
+dimmed. Type once how long to wait after everyone has left. The cross removes a device. For locks, doors, blinds, valves, alarms, heating, robots
+and buttons (and for switches, scenes and scripts that sound like one) nothing is chosen until you do it. Nothing runs until you press *Save*.
+
+**More than that** is under *Advanced*, in the same zone: two lists, *when someone enters* and *when everyone has left*. *Add action* offers everything your
+Home Assistant can do, notifications for example. You can add waits, change the order, limit a list to a time of day or to the state of an entity, or paste
+YAML. *Test now* runs a list at once. A list that has more than plain devices in it is changed only here; the devices above say so and leave it as it is.
+For if / choose / repeat, write a script in Home Assistant and call it from the list.
 
 **What happens when something goes wrong.** Once everybody was seen leaving, the *left* list runs, also when the radar is switched off a moment
 later, and also after a restart of this app. If Home Assistant does not answer, the *left* list waits at the step it had reached and is tried again for
