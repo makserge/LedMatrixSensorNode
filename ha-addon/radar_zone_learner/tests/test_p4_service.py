@@ -263,7 +263,7 @@ class P4ServiceTest(P4Harness, unittest.TestCase):
         self.pump(node)
         self.assertIn(ReviewSelect(ITEM_BED, self.learner.events[-1].recv_ms), self.learner.events)
         self.assertEqual(self.last(SELECT_STATE), "Bed zone")
-        self.assertIn("Bed zone: lie in bed and press Mark spot here once, before 00:00 or after 06:00",
+        self.assertIn("Bed zone: type Bed in Spot name, lie in bed and press Mark spot here once, before 00:00 or after 06:00",
                       self.last(ITEM_TEXT))
         # the schedule is switched OFF: the 'before ... or after ...' part goes
         node.user_sets_schedule(False)

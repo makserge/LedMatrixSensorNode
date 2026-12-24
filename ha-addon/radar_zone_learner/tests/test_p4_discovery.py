@@ -107,7 +107,7 @@ class ReviewTextTest(unittest.TestCase):
     def test_bed_text_with_the_schedule_on(self):
         text = bed_text(True, 0, 360)
         self.assertEqual(
-            text, "Bed zone: lie in bed and press Mark spot here once, before 00:00 or after 06:00 "
+            text, "Bed zone: type Bed in Spot name, lie in bed and press Mark spot here once, before 00:00 or after 06:00 "
                   "(recommended; no extra radar-on nights). Otherwise the learner finds it by itself, which "
                   "can take 2 weeks or more while the night schedule runs.")
 

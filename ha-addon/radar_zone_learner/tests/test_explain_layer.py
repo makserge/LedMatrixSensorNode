@@ -81,6 +81,13 @@ class SensorTest(Base):
         r.send(MarkPress(BASE_MS + 80050))
         self.assertIn("marked already ('Desk')", r.last(ACTION))
 
+    def test_a_second_mark_with_the_same_name_says_what_to_do_with_the_old_one(self):
+        self.mark()
+        self.assertNotIn("Another mark", self.r.last(ACTION))
+        self.r.learner.night = 7                                    # the bed question is on screen by itself
+        self.mark(pos=(-2.0, 4.0), start=400000)
+        self.assertRegex(self.r.last(ACTION), r"^Marked 'Desk'\. .* Another mark has this name too: .* remove the old one")
+
     def test_a_mark_after_the_radar_lost_the_person_warns_about_the_place(self):
         r = self.r
         r.empty(10000)
@@ -191,6 +198,56 @@ class ReasonTest(Base):
         self.assertIn("offline", r.last(DOING))
         self.assertIn("power and Wi-Fi", r.last(NEXT))
 
+    def pause(self, hours=6.0):
+        """No frames for ``hours`` (the radar pause of the night), then an empty room; the app ticks all the time."""
+        r = self.r
+        end = r.feeder.next_ms + int(hours * 3_600_000)
+        r.tick(20)
+        r.tick(6)
+        during = self.reason()
+        r.tick(hours * 3600 - 30)
+        r.feeder.next_ms = end
+        r.empty(end + 12000)
+        r.tick(6)
+        return during
+
+    def test_a_pause_that_ends_an_occupancy_is_the_reason_afterwards(self):
+        r = self.r
+        self.mark()
+        self.assertIn("Not evaluated now", self.pause())
+        self.assertEqual(r.last("radar_zones/zone/l0001/occupancy"), "OFF")
+        self.assertRegex(self.reason(), r"^Off\. At 00:00 the data from the radar stopped while the zone was occupied, so it was reset;")
+        self.assertIn("may still be on", self.reason())
+        self.assertRegex(self.reason("ru"), "^Свободна\\. В 00:00 .*сброшена")
+        self.assertEqual(r.last(CHANGE), "00:00 'Desk' was reset: the data from the radar stopped while it was occupied. "
+                                         "Its light may have stayed on.")
+        j = list(r.layer.journal)
+        self.assertEqual([e["what"] for e in j if e["what"] != "phase"], ["action", "on", "reset"])
+        self.assertEqual([e["ms"] for e in j], sorted(e["ms"] for e in j))
+        self.assertIn("was reset", self.page())
+        t = r.feeder.next_ms
+        r.sit(t + 10000, DESK, 5)                                  # the next visit and its end are the news then
+        r.empty(t + 340000)
+        self.assertRegex(self.reason(), r"^Off since 06:0\d: nobody was seen in it for 5 min\.$")
+        self.assertIn("switched off", r.last(CHANGE))
+
+    def test_a_pause_wins_over_an_earlier_normal_leave(self):
+        r = self.r
+        self.mark()
+        r.empty(400000)
+        self.assertEqual(self.reason(), "Off since 00:05: nobody was seen in it for 5 min.")
+        r.sit(430000, DESK, 5)
+        self.pause(1.0)
+        self.assertRegex(self.reason(), r"^Off\. At 00:07 the data from the radar stopped")
+
+    def test_a_pause_of_an_empty_zone_keeps_the_real_reason(self):
+        r = self.r
+        self.mark()
+        r.empty(400000)
+        self.pause(1.0)
+        self.assertEqual(self.reason(), "Off since 00:05: nobody was seen in it for 5 min.")
+        self.assertNotIn("reset", [e["what"] for e in r.layer.journal])
+
     def test_the_journal_is_bounded_and_forget_all_clears_it(self):
         r = self.r
         self.mark()
@@ -255,6 +312,16 @@ class TextTest(Base):
         self.assertIn("flickers", X.next_steps(f, "en")[0])
         f["core"]["quality"] = {}
         self.assertEqual(X.next_steps(f, "en"), ["Nothing for now. The first questions about places it found come from 12.01.2026 on."])
+
+    def test_what_holds_a_watched_place_back_is_worded_as_the_answer_it_was(self):
+        c = {"x_cm": 100, "y_cm": 300, "n": 9, "days": 4, "missing": [("moved", 4, 6)]}
+        self.assertIn("Still missing: new stays since you approved moving the zone away from here (at least 6, on 4 or more days).",
+                      X.watched_text(c, "en"))
+        self.assertNotIn("отклонили", X.watched_text(c, "ru"))
+        c["missing"] = [("retired", 4, 6)]
+        self.assertIn("approved removing the unused zone here", X.watched_text(c, "en"))
+        c["missing"] = [("rejected", 0, 0)]
+        self.assertIn("you rejected this place", X.watched_text(c, "en"))
 
     def test_every_question_type_has_a_text_in_both_languages(self):
         for typ in ("night_window", "bed_needs_data", "dwell_zone", "short_task_zone", "merge_into", "modify_zone", "retire_zone",

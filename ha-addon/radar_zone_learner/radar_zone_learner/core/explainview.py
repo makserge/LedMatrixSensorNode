@@ -6,6 +6,7 @@ changes anything, and nothing here is saved: numbers come from the state that ex
 """
 from __future__ import annotations
 
+from . import rejections
 from . import zones as zones_mod
 from .extraction import PLACE_TYPES, cid_key
 from .where import _near
@@ -13,8 +14,24 @@ from .where import _near
 MAX_WATCHED = 8
 
 
-def _missing(c: dict, p) -> list:
+def _blocked_by(L, c: dict) -> list:
+    """Why gate 7 holds a candidate back: the user rejected the place, or approved that a zone moved away from it (``moved``) or
+    was removed as unused (``retired``). The nightly run deletes what it released, so what still matches is what blocks. For the
+    last two the numbers are the days and the stays needed since that answer (``movedfrom._requalifies``)."""
+    p = L.p
+    cells = frozenset(c["cells"])
+    out = []
+    if any(rejections.matches_mask(L, cells, c["cx"], c["cy"], m) for m in L.p5.masks.values()):
+        out.append(("rejected", 0, 0))
+    need = (1, p.short_min_stays) if c.get("cls") == "short" else (p.min_core_days, p.dwell_min_stays)
+    whys = {m["why"] for m in L.zone7.mf if rejections.matches_mask(L, cells, c["cx"], c["cy"], m)} if L.p7params.enabled else set()
+    out += [(what,) + need for why, what in (("moved_from", "moved"), ("retired", "retired")) if why in whys]
+    return out
+
+
+def _missing(L, c: dict) -> list:
     """[(what, have, need)] of the gates a candidate did not pass in the last nightly run, the ones time can solve first."""
+    p = L.p
     g = c.get("gates") or {}
     out = []
     days, streak = int(c.get("core_days", 0)), int(c.get("streak", 0))
@@ -36,7 +53,7 @@ def _missing(c: dict, p) -> list:
     if g.get("g4_covis") is False:
         out.append(("mirror", 0, 0))
     if g.get("g7_suppression") is False:
-        out.append(("rejected", 0, 0))
+        out += _blocked_by(L, c)
     if not out and g.get("conf") is False:
         out.append(("confidence", int(round(100 * float(c.get("conf", 0.0)))), int(round(100 * p.conf_min))))
     return out
@@ -55,7 +72,7 @@ def _watched(L) -> list:
         if cell >= 0 and any(_near(geom, m, cell) for m in masks):
             continue
         out.append({"id": c["cid"], "x_cm": int(round(c["cx"] * 100)), "y_cm": int(round(c["cy"] * 100)),
-                    "n": int(c.get("n", 0)), "days": int(c.get("core_days", 0)), "missing": _missing(c, L.p)})
+                    "n": int(c.get("n", 0)), "days": int(c.get("core_days", 0)), "missing": _missing(L, c)})
     return out[:MAX_WATCHED]
 
 

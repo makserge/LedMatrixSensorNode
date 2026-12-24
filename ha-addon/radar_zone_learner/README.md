@@ -37,7 +37,7 @@ lists the places it is studying.
 | The light did not come on | You walked through at 0.8 m/s or faster, or the radar saw you fewer than 3 times inside | Nothing, or make the zone larger with 'margin' |
 | The light goes off while I sit there | The radar loses people who keep still, and the zone's delay was too short | Raise 'clear delay' of the zone; the app also learns it after 10 such gaps |
 | The light stays on long after I left | The radar lost you inside the zone, so the zone waited its delay, and the blueprint waits 60 s more | Lower 'clear delay' or the blueprint's delay |
-| The light never went off | You left while the radars were off or the app restarted; the zone came back as free and the blueprint ignores that | Turn on 'Also switch off when the zone returns unavailable -> off' in the automation |
+| The light never went off | You left while the radars were off or the app restarted; the zone came back as free (the page says that it was reset) and the blueprint ignores that | Turn on 'Also switch off when the zone returns unavailable -> off' in the automation |
 | The zone switches on for seconds with nobody there | Probably a reflection; the page warns about it | 'Advanced item' → Remove, then 'Apply advanced' |
 
 ## 1. What it is
@@ -493,13 +493,14 @@ The core proposes two items first (tier 1); the review device shows them, and si
   asks for it (`{"op":"approve","sched":true}`; the buttons do not). The item counts as applied only when
   the node echoes the new values within 2 minutes; otherwise the event `device_not_confirmed` fires.
   Reject = Deny (the item is suppressed for 30 days).
-- **Bed zone** (while no zone of kind bed exists): 'Bed zone: lie in bed and press Mark spot here once,
+- **Bed zone** (while no zone of kind bed exists): 'Bed zone: type Bed in Spot name, lie in bed and press Mark spot here once,
   before 00:00 or after 06:00 (recommended; no extra radar-on nights). Otherwise the learner finds it by
   itself, which can take 2 weeks or more while the night schedule runs.' The 'before ... or after ...' part
-  is left out while the node's schedule is OFF. Select **Bed zone** in 'Review item', lie in bed, wait 20 s
+  is left out while the node's schedule is OFF. Type **Bed** in 'Spot name', lie in bed, wait 20 s
   and press 'Mark spot here': the zone gets kind bed at once. With any other item selected the press makes
-  a manual place. The select also shows Bed zone by itself when nothing else waits; since 0.8.0 a name typed for the press wins
-  then (a 'Desk' stays a desk), and a name left over from an earlier mark never names the bed. Later = [Later] (shown again in the next daily review); Reject = [No bed in view]. A press
+  a manual place. The select also shows Bed zone by itself when nothing else waits; since 0.8.0 the name in
+  'Spot name' wins then, also one that an earlier mark has (a 'Desk' stays a desk, also when you mark it again at a new place); an empty
+  name makes the bed. If you chose Bed zone yourself, a name left over from an earlier mark is not used for the bed. Later = [Later] (shown again in the next daily review); Reject = [No bed in view]. A press
   with the radars off, with no stay of 20 s or more, or with two people in bed creates nothing and fires
   `mark_failed`. One reading of the design is recorded here: a press that is not bound to the bed item keeps
   the P3 name rule, so a spot name that is exactly `bed`, `bett`, `кровать` or `постель` (trimmed, any case) still gives kind bed,
@@ -600,7 +601,7 @@ The review starts at night 7 of the learner (a review list is empty before). In 
 | # | Tap | What happens |
 |---|---|---|
 | 1 | Approve, with 'Review item' on `Night window` | the node's night window is written (and the schedule switched ON only if 'Approve also switches schedule ON' is on); the item leaves and the select falls to the next item |
-| 2 | 'Mark spot here', with `Bed zone` selected | after 20 s in bed it makes the bed zone (kind bed, frozen while the schedule is ON); the bed item leaves |
+| 2 | 'Mark spot here', with `Bed` in 'Spot name' | after 20 s in bed it makes the bed zone (kind bed, frozen while the schedule is ON); the bed item leaves |
 | 3-7 | Approve, once per place | each place becomes a zone record named `Place N` (or `Bed` for the learner's own bed place); to name it, type the name into 'Spot name' first and press Rename instead of Approve |
 
 That is 7 taps for 5 places (6 for 4; 8 if you first have to pick the bed item). If you are not in bed, [Later] on the bed

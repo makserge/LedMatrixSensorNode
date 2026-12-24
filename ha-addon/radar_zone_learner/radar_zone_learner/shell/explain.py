@@ -97,6 +97,11 @@ _T = {
     "z_off_never": ("Off: nobody has been counted in it since the app started.",
                     "Свободна: с запуска приложения в ней никого не засчитали."),
     "z_off_last": ("Off since {at}: {why}.", "Свободна с {at}: {why}."),
+    "z_off_reset": ("Off. At {at} the data from the radar stopped while the zone was occupied, so it was reset; nobody has been counted "
+                    "in it since. A light that was on then may still be on: switch it off by hand, or it goes off after the next visit.",
+                    "Свободна. В {at} данные радара прервались, когда зона была занята, поэтому она сброшена; с тех пор в ней никого не "
+                    "засчитали. Свет, который тогда горел, мог остаться включённым: выключите его вручную, иначе он погаснет только "
+                    "после следующего захода."),
     "why_edge": ("the person was seen leaving it", "видно было, как человек вышел"),
     "why_hold": ("nobody was seen in it for {delay}", "в ней никого не было видно {delay}"),
     "why_door": ("the person walked out through the door", "человек вышел через дверь"),
@@ -130,12 +135,18 @@ _T = {
     "w_mirror": ("appears only together with another place: probably its reflection", "появляется только вместе с другим местом: "
                                                                                     "вероятно, его отражение"),
     "w_rejected": ("you rejected this place", "вы отклонили это место"),
+    "w_moved": ("new stays since you approved moving the zone away from here (at least {need}, on {have} or more days)",
+                "новых остановок с тех пор, как вы подтвердили перенос зоны отсюда (не меньше {need}, дней: от {have})"),
+    "w_retired": ("new stays since you approved removing the unused zone here (at least {need}, on {have} or more days)",
+                  "новых остановок с тех пор, как вы подтвердили удаление неиспользуемой зоны здесь (не меньше {need}, дней: от {have})"),
     "w_confidence": ("confidence {have} % of {need} %", "уверенность {have} % из {need} %"),
     "w_missing": ("Still missing: {what}.", "Не хватает: {what}."),
     "w_ready": ("Will be looked at again tonight.", "Проверит ещё раз этой ночью."),
     # ---- journal and last action
     "j_on": ("'{name}' switched on: somebody came in.", "«{name}» включилась: кто-то вошёл."),
     "j_off": ("'{name}' switched off: {why}.", "«{name}» выключилась: {why}."),
+    "j_reset": ("'{name}' was reset: the data from the radar stopped while it was occupied. Its light may have stayed on.",
+                "«{name}» сброшена: данные радара прервались, когда она была занята. Её свет мог остаться включённым."),
     "j_miss_fast": ("'{name}' did not switch on: somebody walked past too fast.", "«{name}» не включилась: кто-то прошёл мимо слишком быстро."),
     "j_miss_brief": ("'{name}' did not switch on: somebody was glimpsed too briefly.",
                      "«{name}» не включилась: кто-то мелькнул слишком коротко."),
@@ -144,6 +155,8 @@ _T = {
     "a_mark_ok": ("Marked '{name}'. The zone works from now on.", "Отмечено: «{name}». Зона уже работает."),
     "a_mark_bed": ("Marked '{name}' as the bed. The zone works from now on.", "Отмечено как кровать: «{name}». Зона уже работает."),
     "a_mark_same": ("This spot is marked already ('{name}'); nothing changed.", "Это место уже отмечено («{name}»); ничего не изменилось."),
+    "a_mark_twice": (" Another mark has this name too: if you moved the spot, remove the old one. For the bed, 'Spot name' must be Bed.",
+                     " Такое имя есть и у другой отметки: если место переехало, удалите старую. Для кровати нужно имя «Кровать»."),
     "a_mark_recent": (" The radar had lost you {s} s before the press, so the mark is where it saw you last: check it on the map.",
                       " Радар потерял вас за {s} с до нажатия, поэтому отметка стоит там, где он видел вас последний раз: проверьте на карте."),
     "a_no_stay": ("Not marked: the radar did not see anybody staying long enough. Stay at the place for {s} s, move your hands a "
@@ -169,8 +182,8 @@ _T = {
     "a_no_stale": ("the question changed meanwhile, look at it again", "вопрос успел измениться, посмотрите на него ещё раз"),
     "a_no_not_pending": ("this question is not waiting for an answer now", "этот вопрос сейчас не ждёт ответа"),
     "a_no_not_applicable": ("this button does not fit this question", "эта кнопка к этому вопросу не подходит"),
-    "a_no_bed": ("the bed cannot be approved here: lie in it and press 'Mark spot here' (Reject = there is no bed in view)",
-                 "кровать так не подтвердить: лягте в неё и нажмите «Mark spot here» (Reject = кровати в поле зрения нет)"),
+    "a_no_bed": ("the bed cannot be approved here: type Bed in 'Spot name', lie in it and press 'Mark spot here' (Reject = there is no bed in view)",
+                 "кровать так не подтвердить: впишите «Кровать» в «Spot name», лягте в неё и нажмите «Mark spot here» (Reject = кровати в поле зрения нет)"),
     "a_no_name_needed": ("type the name in 'Spot name' first", "сначала впишите имя в «Spot name»"),
     "a_no_zone_limit": ("there are too many zones already, remove one first", "зон уже слишком много, сначала удалите одну"),
     "a_no_times_invalid": ("the start and end times do not make a night window", "время начала и конца не образуют ночное окно"),
@@ -183,8 +196,8 @@ _T = {
     # ---- questions
     "q_night_window": ("Switch both radars off between {a} and {b}? Nothing is detected during that time. Approve = yes, Reject = no.",
                        "Выключать оба радара с {a} до {b}? В это время ничего не обнаруживается. Approve = да, Reject = нет."),
-    "q_bed": ("Where is the bed? Lie in it and press 'Mark spot here' once. Reject = there is no bed in view.",
-              "Где кровать? Лягте в неё и один раз нажмите «Mark spot here». Reject = кровати в поле зрения нет."),
+    "q_bed": ("Where is the bed? Type Bed in 'Spot name', lie in the bed and press 'Mark spot here' once. Reject = there is no bed in view.",
+              "Где кровать? Впишите «Кровать» в «Spot name», лягте в неё и один раз нажмите «Mark spot here». Reject = кровати в поле зрения нет."),
     "q_dwell_zone": ("New place {tag}: people stay here ({pos}). Approve = make it a zone, Rename = the same with the name from 'Spot "
                      "name', Reject = not a real place.",
                      "Новое место {tag}: здесь задерживаются ({pos}). Approve = сделать зоной, Rename = то же с именем из «Spot name», "
@@ -398,11 +411,16 @@ def zone_reason(z: dict, facts: dict, lang: str, hhmm: Callable[[int], str]) -> 
         if st["door"]:
             return tr(lang, "z_held_door", left=dur(st["left_s"], lang))
         return tr(lang, "z_held", lost=dur(st["lost_s"], lang), left=dur(st["left_s"], lang))
-    last = facts["last_leave"].get(z["id"])
-    text = tr(lang, "z_off_last", at=hhmm(last["ms"]), why=leave_reason(last["via"], last["delay_s"], lang)) if last \
-        else tr(lang, "z_off_never")
+    last, reset_ms = facts["last_leave"].get(z["id"]), st["dropped"]
+    if reset_ms is not None and (last is None or reset_ms >= last["ms"]):       # a pause ended the last visit, not a leave
+        ended, text = reset_ms, tr(lang, "z_off_reset", at=hhmm(reset_ms))
+    elif last:
+        ended = last["ms"]
+        text = tr(lang, "z_off_last", at=hhmm(ended), why=leave_reason(last["via"], last["delay_s"], lang))
+    else:
+        ended, text = None, tr(lang, "z_off_never")
     miss = st["missed"]
-    if miss is not None and (last is None or miss[0] > last["ms"]):
+    if miss is not None and (ended is None or miss[0] > ended):
         text += " " + (tr(lang, "miss_fast", at=hhmm(miss[0]), v="%g" % core["pass_speed_ms"]) if miss[1] == "fast"
                        else tr(lang, "miss_brief", at=hhmm(miss[0]), k=core["enter_k"]))
     return text
@@ -434,11 +452,11 @@ def watched_text(c: dict, lang: str) -> str:
 
 # ---------------------------------------------------------------- the journal and the last action
 def entry_text(e: dict, lang: str) -> str:
-    """A journal entry: ``{"ms", "what", ...}`` (``on``, ``off``, ``miss_fast``, ``miss_brief``, ``phase``, ``action``)."""
+    """A journal entry: ``{"ms", "what", ...}`` (``on``, ``off``, ``reset``, ``miss_fast``, ``miss_brief``, ``phase``, ``action``)."""
     what = e["what"]
     if what == "off":
         return tr(lang, "j_off", name=zone_name(e["name"], lang), why=leave_reason(e["via"], e["delay_s"], lang))
-    if what in ("on", "miss_fast", "miss_brief"):
+    if what in ("on", "reset", "miss_fast", "miss_brief"):
         return tr(lang, "j_" + what, name=zone_name(e["name"], lang))
     if what == "phase":
         return tr(lang, e["phase"] if e["phase"] in ("node_offline", "radar_off", "warmup", "no_frames") else "j_radar_live")
@@ -453,6 +471,8 @@ def action_text(a: Optional[dict], lang: str) -> str:
     if act == "mark_ok":
         key = "a_mark_same" if a["same"] else ("a_mark_bed" if a["kind"] == "bed" else "a_mark_ok")
         text = tr(lang, key, name=zone_name(a["name"], lang))
+        if a.get("twice"):
+            text += tr(lang, "a_mark_twice")
         return text + (tr(lang, "a_mark_recent", s=max(1, int(round(a["lost_s"])))) if a["lost_s"] is not None and not a["same"] else "")
     if act == "mark_failed":
         if a["reason"] == "no_stay":

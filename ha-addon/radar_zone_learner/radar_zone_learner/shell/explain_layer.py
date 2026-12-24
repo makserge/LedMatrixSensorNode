@@ -57,6 +57,7 @@ class ExplainLayer(P7Layer):
         self._last_leave: dict = {}             # zone id -> {"ms", "via", "delay_s"}
         self._last_change = None
         self._miss_seen: dict = {}
+        self._reset_seen: dict = {}             # zone id -> ms of the last reset by a pause that was told
         self._phase = None
         self._facts_at = None
         self._pending = None                    # an answer given to the core whose result is not known yet
@@ -88,6 +89,7 @@ class ExplainLayer(P7Layer):
         self.last_action = self._last_change = self._pending = None
         self._last_leave = {}
         self._miss_seen = {}
+        self._reset_seen = {}
 
     # ------------------------------------------------------------ discovery and states
     def discovery(self) -> list:
@@ -137,6 +139,7 @@ class ExplainLayer(P7Layer):
         if core["created_ms"] is not None:
             review_date = self.day(core["created_ms"] + core["review_nights"] * 86_400_000)
         self._note_misses(core)
+        self._note_resets(core)
         facts = {"made_ms": now_ms, "core": core, "source": self._source(), "more": self.more,
                  "items": [X.question_of(self.items[i], window) for i in self.item_order],
                  "last_leave": dict(self._last_leave), "review_date": review_date, "daily_export": bool(self.setting["daily_export"]),
@@ -153,6 +156,22 @@ class ExplainLayer(P7Layer):
             self._miss_seen[z["id"]] = miss
             if core["now_ms"] is not None and core["now_ms"] - miss[0] <= MISS_FRESH_MS:
                 self.journal.append({"ms": miss[0], "what": "miss_" + miss[1], "name": z["name"]})
+
+    def _note_resets(self, core: dict) -> None:
+        """A radar pause or a loss of frames ends an occupancy without an event of the core, so it is told from here."""
+        for z in core["zones"]:
+            ms = z["state"]["dropped"] if z["state"] is not None else None
+            if ms is None or self._reset_seen.get(z["id"]) == ms:
+                continue
+            self._reset_seen[z["id"]] = ms
+            e = {"ms": ms, "what": "reset", "name": z["name"]}
+            later = []                             # it is noticed a little late: keep the journal in the order of time
+            while self.journal and self.journal[-1]["ms"] > ms:
+                later.append(self.journal.pop())
+            self.journal.append(e)
+            self.journal.extend(reversed(later))
+            if self._last_change is None or self._last_change["ms"] <= ms:
+                self._last_change = e
 
     def _note_phase(self, phase: str, now_ms: int) -> None:
         """The radar or the node going away and coming back; the short states in between are no news."""
@@ -232,7 +251,10 @@ class ExplainLayer(P7Layer):
         d = out.detail or {}
         if out.ok:
             self._pull_views()
-            a = {"act": "mark_ok", "name": self._zone_row(out.label_id)[0], "kind": out.kind, "same": same,
+            name = self._zone_row(out.label_id)[0]
+            twice = not same and out.kind != "bed" and bool(name.strip()) and any(
+                v.src == "mark" and v.id != out.label_id and v.name == name for v in self._zviews)
+            a = {"act": "mark_ok", "name": name, "kind": out.kind, "same": same, "twice": twice,
                  "lost_s": d.get("age_s") if d.get("source") == "recent" else None}
         else:
             stay = self.facts["core"]["mark_stay_s"] if self.facts else 20

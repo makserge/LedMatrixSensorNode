@@ -249,7 +249,7 @@ class P54Test(unittest.TestCase):
 
 
 # ---------------------------------------------------------------- P5-5
-BED_TEXT = ("Bed zone: lie in bed and press Mark spot here once, before 00:00 or after 06:00 (recommended; no extra "
+BED_TEXT = ("Bed zone: type Bed in Spot name, lie in bed and press Mark spot here once, before 00:00 or after 06:00 (recommended; no extra "
             "radar-on nights). Otherwise the learner finds it by itself.")
 
 
@@ -296,7 +296,7 @@ def bed_steps(**bad):
 class P55Test(unittest.TestCase):
     def test_every_sub_check_passes(self):
         res = [mk("p5setup", seed=s, recs=bed_recs()) for s in (1, 2)] + [mk("p5setup", window="none", recs=bed_recs(
-            text="Bed zone: lie in bed and press Mark spot here once (recommended; no extra radar-on nights).", show=False,
+            text="Bed zone: type Bed in Spot name, lie in bed and press Mark spot here once (recommended; no extra radar-on nights).", show=False,
             start=0, end=360))]
         res += [mk("p5adv", seed=s, actors=bed_steps()) for s in (1, 2, 3)]
         res += [mk_p4_run("mark", seed=s, nights=12, actors=mark_actor(), zone_night=8) for s in (1,)]
@@ -364,7 +364,7 @@ class P55Test(unittest.TestCase):
         self.assertEqual(d["status"], P, d)
         d = E5.crit_p55([mk("p5setup", recs=bed_recs(text=BED_TEXT.replace("00:00", "23:30"), start=1410))])["details"]["5h_times"][0]
         self.assertEqual(d["status"], F)                                          # the node's window is not 00:00-06:00
-        off = bed_recs(text="Bed zone: lie in bed and press Mark spot here once (recommended; no extra radar-on nights).", show=False)
+        off = bed_recs(text="Bed zone: type Bed in Spot name, lie in bed and press Mark spot here once (recommended; no extra radar-on nights).", show=False)
         self.assertEqual(E5.crit_p55([mk("p5setup", window="none", recs=off)])["details"]["5h_times"][0]["status"], P)
         bad = bed_recs(text="Bed zone, before 23:30 or after 06:30 (recommended; no extra radar-on nights). press Mark spot here once",
                        show=False)

@@ -17,7 +17,7 @@ The item list (tier 1, then tier 2; spec 2.1):
 The list exists once the setup review is ready (``review_min_nights`` nights, OA 7.9). The select shows the first item
 until the user chooses with ``ReviewSelect`` (an item, or None = nothing: then no press is bound to an item); 'Mark spot
 here' is bound to the bed item exactly when the select shows it (OA 7.6): it then makes kind ``bed`` named 'Bed' (or the
-name text). 0.8.0: a name typed for the press wins when the user did not choose the bed item (``Learner._mark_name``). Any other press keeps the P3 name rule: kind ``manual``, except that a spot name that is the whole word bed
+name text). 0.8.0: the name text wins when the user did not choose the bed item (``Learner._mark_name``). Any other press keeps the P3 name rule: kind ``manual``, except that a spot name that is the whole word bed
 or bett (trimmed, any case) still gives kind ``bed`` (a deliberate reading of OA 7.6, recorded in CHANGELOG 0.4.0).
 
 Zones: a 'Mark spot here' label is the zone it makes (kind ``bed`` or ``manual``, D13); approving or renaming a place
@@ -394,7 +394,7 @@ class ReviewModel:
         w = L.window
         show = w["sched"] is True
         when = ", before %s or after %s" % (hhmm(w["start"]), hhmm(w["end"])) if show else ""
-        text = ("Bed zone: lie in bed and press Mark spot here once%s (recommended; no extra radar-on nights). "
+        text = ("Bed zone: type Bed in Spot name, lie in bed and press Mark spot here once%s (recommended; no extra radar-on nights). "
                 "Otherwise the learner finds it by itself, which can take 2 weeks or more while the night "
                 "schedule runs." % when)
         return {"start_min": w["start"], "end_min": w["end"], "sched": w["sched"], "show_window": show,

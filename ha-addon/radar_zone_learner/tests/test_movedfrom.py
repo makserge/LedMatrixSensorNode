@@ -4,6 +4,7 @@ import unittest
 
 from radar_zone_learner.core import movedfrom, rejections
 from radar_zone_learner.core import zones as ZN
+from radar_zone_learner.core.explainview import _missing
 from radar_zone_learner.core.params import DEFAULT_P7
 
 from .p7_harness import D0, add_suggestion, add_zone, answer, make, p7on, set_run
@@ -200,15 +201,19 @@ class NightlyIntegrationTest(unittest.TestCase):
         ZN.remove(L, zrec["zid"])
         day = L.zone7.mf[0]["day"]
         self.assertEqual(day, D0 + 9)
-        g7 = []
+        g7, told = [], []
         for k in range(9, 14):
             desk_day(L, k)
             xnight(L, k + 1)
             c = next(c for c in L.candidates() if abs(c.cx_m - 2.55) < 0.4)
             g7.append(c.gates["g7_suppression"])
+            told.append({what for d in L.ns.candidates if d["cid"] == c.cid for what, *_ in _missing(L, d)})
         # the post-event stays are those of days 10 and later: day 9 + k ... the gate lifts at the 4th post-event core day
         self.assertEqual(g7[:3], [False, False, False])
         self.assertTrue(g7[-1])
+        self.assertTrue(all("retired" in t for t in told[:3]), told)             # the page says so, and says no 'you rejected'
+        self.assertFalse(any("rejected" in t for t in told), told)
+        self.assertNotIn("retired", told[-1])
         self.assertEqual(L.zone7.mf, [])                                         # released by step 2 of the P7 block
         self.assertEqual(L.p7_errors, 0)
 

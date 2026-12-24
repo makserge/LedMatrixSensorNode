@@ -12,7 +12,10 @@ exported; the state format is unchanged.**
 - **Text sensors** (not retained): 'What it is doing', 'Next step', 'Last zone change', 'Last action'. Every press and answer now gets a
   reply, also an accepted one; before, only a refusal showed, as a code in 'Review event'.
 - **Why a zone did not switch on**: the evaluator remembers the last approach that did not count and whether it was too fast or too brief.
-- Fixed: at the first review a spot marked as 'Desk' became the **bed**, because the select shows the bed question by itself.
+- **Why a zone is off after a radar pause**: a zone that was occupied when the data stopped is reset without a leave event. The page,
+  'Last zone change' and the journal say so, and that its light may have stayed on.
+- Fixed: at the first review a spot marked as 'Desk' became the **bed**, because the select shows the bed question by itself. The
+  name in 'Spot name' now wins, also when an earlier mark has it; for the bed, type 'Bed' there (the question says so) or leave it empty.
 - Fixed: a zone or mark could not be renamed or **removed before night 7**.
 - Fixed: a **single waiting question was never announced**, and with it no later push either, not even 'the radar needs attention'.
 - 'Кровать' and 'Постель' make a bed, like 'Bed' and 'Bett'.

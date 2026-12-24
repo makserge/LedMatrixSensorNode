@@ -2,7 +2,10 @@
 import json
 import random
 import unittest
+from dataclasses import replace
 
+from radar_zone_learner.core import movedfrom
+from radar_zone_learner.core.params import DEFAULT_P7
 from radar_zone_learner.core.types import SpotName
 
 from .test_labels import BED, press, setup
@@ -96,6 +99,28 @@ class ExplainViewTest(unittest.TestCase):
         g = dict(cand()["gates"], g1_class=False, g2_core_days=True, g5_stable=True, conf=True)
         L.ns.candidates = [cand(n=3, gates=g), cand(cid="c0003-4", cx=-1.0, cy=6.5, gates=g, minutes=12.0)]
         self.assertEqual([c["missing"] for c in L.explain_view()["watched"]], [[("minutes", 12, 20)], [("stays", 3, 6)]])
+
+    def test_a_place_held_back_by_gate_7_names_the_answer_that_holds_it_back(self):
+        L = places(1)
+        L.p7params = replace(DEFAULT_P7, enabled=True)
+        pos = (1.0, 3.0)
+        cells = frozenset(L.geom.cells_within(pos[0], pos[1], 0.3))
+        g = dict(cand()["gates"], g2_core_days=True, g5_stable=True, conf=True, g7_suppression=False)
+        L.ns.candidates = [cand(gates=g, cells=cells)]
+        missing = lambda: L.explain_view()["watched"][0]["missing"]
+        self.assertEqual(missing(), [])                               # the answer was taken back since the nightly run
+        zone = {"zid": "z0009", "ref": None, "cells": cells, "cx": pos[0], "cy": pos[1]}
+        movedfrom.add(L, "moved_from", zone)
+        self.assertEqual(missing(), [("moved", 4, 6)])                # 6 stays on 4 days, and no word of a rejection
+        L.ns.candidates[0]["cls"] = "short"
+        self.assertEqual(missing(), [("moved", 1, L.p.short_min_stays)])
+        L.ns.candidates[0]["cls"] = "dwell"
+        L.zone7.mf[0]["why"] = "retired"
+        self.assertEqual(missing(), [("retired", 4, 6)])
+        L.p5.masks["s0099-1"] = {"cells": cells, "cx": pos[0], "cy": pos[1]}
+        self.assertEqual(missing(), [("rejected", 0, 0), ("retired", 4, 6)])
+        movedfrom.clear(L)
+        self.assertEqual(missing(), [("rejected", 0, 0)])
 
 
 if __name__ == "__main__":

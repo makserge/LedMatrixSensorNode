@@ -257,7 +257,8 @@ class MarkBindingTest(unittest.TestCase):
         self.assertEqual(L.labels()[0].name, "Desk")
         self.assertEqual(L.review.bed_state(L)[0], "open")                 # the question about the bed stays
 
-    def test_a_name_left_from_an_earlier_mark_does_not_name_the_bed(self):
+    def test_a_name_that_another_mark_has_wins_too_unless_the_user_chose_the_bed_item(self):
+        """A desk marked again at its new place became a bed, because its name counted as left over from the first mark."""
         L, f = setup()
         L.handle(SpotName("Desk", BASE_MS + 10000))
         self.sit(L, f, CHAIR)
@@ -268,9 +269,27 @@ class MarkBindingTest(unittest.TestCase):
         self.assertEqual(press(L, f)[0].label_id, "l0001")                 # the desk again: still the desk, nothing new
         self.assertEqual([lb.kind for lb in L.labels()], ["manual"])
         f.idle_until(300000)
-        self.sit(L, f, BED, 340000, 3)
-        self.assertEqual(dataclasses.replace(press(L, f)[0], detail=None), MarkResult(True, None, "l0002", "bed"))
-        self.assertEqual([(lb.name, lb.kind) for lb in L.labels()], [("Desk", "manual"), ("Bed", "bed")])
+        L.handle(SpotName("Desk", BASE_MS + 300000))                       # typed again, or just left there: the same to the app
+        self.sit(L, f, (-2.0, 5.0), 340000, 3)
+        self.assertEqual(dataclasses.replace(press(L, f)[0], detail=None), MarkResult(True, None, "l0002", "manual"))
+        self.assertEqual(L.review.bed_state(L)[0], "open")                 # the question about the bed is not answered by it
+        L.handle(ReviewSelect(BED_ITEM, BASE_MS + 341000))
+        f.idle_until(500000)
+        self.sit(L, f, BED, 540000, 4)
+        self.assertEqual(dataclasses.replace(press(L, f)[0], detail=None), MarkResult(True, None, "l0003", "bed"))
+        self.assertEqual([(lb.name, lb.kind) for lb in L.labels()], [("Desk", "manual"), ("Desk", "manual"), ("Bed", "bed")])
+
+    def test_the_name_bed_answers_a_bed_question_that_is_shown_by_itself(self):
+        L, f = setup()
+        L.handle(SpotName("Desk", BASE_MS + 10000))
+        self.sit(L, f, CHAIR)
+        press(L, f)
+        L.night = 7
+        L.handle(SpotName("Bed", BASE_MS + 41000))
+        f.idle_until(200000)
+        self.sit(L, f, BED, 240000, 2)
+        self.assertEqual(press(L, f)[0].kind, "bed")
+        self.assertEqual(L.review.bed_state(L), ("withdrawn", "bed_zone"))
 
     def test_the_russian_words_for_a_bed_make_a_bed(self):
         L, f = setup()

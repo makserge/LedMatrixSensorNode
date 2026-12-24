@@ -31,7 +31,7 @@ def bed_text(sched: Optional[bool], start_min: Optional[int], end_min: Optional[
         s = start_min if start_min is not None else DEFAULT_START_MIN
         e = end_min if end_min is not None else DEFAULT_END_MIN
         when = ", before %s or after %s" % (hhmm(s), hhmm(e))
-    return ("Bed zone: lie in bed and press Mark spot here once%s (recommended; no extra radar-on nights). "
+    return ("Bed zone: type Bed in Spot name, lie in bed and press Mark spot here once%s (recommended; no extra radar-on nights). "
             "Otherwise the learner finds it by itself, which can take 2 weeks or more while the night "
             "schedule runs." % when)
 

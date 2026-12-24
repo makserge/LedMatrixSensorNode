@@ -234,6 +234,7 @@ class ZoneEval:
         self._iview: dict = {}                     # zid -> ``_info_view`` of the zone6.info entry it was made from
         self._debug: deque = deque(maxlen=DEBUG_MAX)
         self._missed: dict = {}                    # zid -> (wall ms, "fast" | "brief"): the last approach that did not turn it on
+        self._dropped: dict = {}                   # zid -> wall ms of the last data before a POWER that ended its occupancy
         self._ev_wall: deque = deque()             # wall ms of the events of the last 24 h
         self.counters = {"zones_skipped_kind": 0}
 
@@ -281,6 +282,8 @@ class ZoneEval:
             del self._iview[zid]
         for zid in [k for k in self._missed if k not in self.zones]:
             del self._missed[zid]
+        for zid in [k for k in self._dropped if k not in self.zones]:
+            del self._dropped[zid]
         dc: set = set()
         for cells in door_cells:
             dc.update(cells)
@@ -619,12 +622,16 @@ class ZoneEval:
             self._power()
 
     def _power(self) -> None:
-        """POWER: every zone becomes invalid, every runtime state and evidence in progress is dropped, no event."""
+        """POWER: every zone becomes invalid, every runtime state and evidence in progress is dropped, no event.
+        An occupancy that ends here is remembered for ``explain`` only (0.8.0)."""
         if self.suspended:
             return
         self.suspended = True
         self.valid = False
+        seen = self.last_recv if self.last_recv is not None else self.wall_ms
         for z in self.zones.values():
+            if z.occ:
+                self._dropped[z.zid] = seen
             z.reset_runtime()
         self._act.clear()
         self.trk.clear()
@@ -1091,14 +1098,16 @@ class ZoneEval:
         ``people`` (tracks seen inside now), and for a held zone ``lost_s`` (since the last detection inside), ``left_s`` (until it
         clears by itself), ``door`` (the person was last seen walking out through a learned door) and ``waiting`` (the frames are
         interrupted, so the countdown stands still). ``missed``: (wall ms, "fast" | "brief") of the last approach that did not turn
-        the zone on, or None. None for a zone that is not evaluated."""
+        the zone on, or None. ``dropped``: wall ms of the last data before a radar pause or a loss of frames that ended an occupancy
+        without a leave event (the last one only), or None. None for a zone that is not evaluated."""
         z = self.zones.get(zid)
         if z is None:
             return None
         now = self.last_end_dev
         out = {"valid": bool(self.valid and not self.suspended), "occ": bool(z.occ), "people": len(z.S),
                "since_s": max(0, (now - z.since) // 1000) if z.occ else 0, "lost_s": None, "left_s": None,
-               "door": False, "waiting": self._gap_dev is not None, "missed": self._missed.get(zid)}
+               "door": False, "waiting": self._gap_dev is not None, "missed": self._missed.get(zid),
+               "dropped": self._dropped.get(zid)}
         if z.occ and not z.S and z.V:
             d_ms = self._delay_ms(z)
             last = max(z.V, key=lambda v: self._deadline(v, d_ms))
