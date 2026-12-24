@@ -59,7 +59,9 @@ blueprint:
           domain: scene
     off_delay:
       name: Switch off after (seconds)
-      description: How long the spot must stay clear. 0 switches off at once.
+      description: >-
+        Extra wait after the zone has become clear. The light goes off after the zone's own 'clear delay' (it can be some
+        minutes, because the radar loses people who keep still) plus this time. 0 switches off as soon as the zone is clear.
       default: 60
       selector:
         number:
@@ -79,8 +81,9 @@ blueprint:
     off_after_unavailable:
       name: Also switch off when the zone returns unavailable -> off
       description: >-
-        Off by default. On: the morning power-up of the radars with nobody there also switches the light off (see
-        the note at the top of the file).
+        Off by default. Switch it on if the light sometimes stays on: when you leave while the radars are off or the app
+        restarts, the zone comes back as clear and the light is otherwise left on until the next visit. With it on, the
+        morning power-up of the radars with nobody there also switches the light off.
       default: false
       selector:
         boolean:

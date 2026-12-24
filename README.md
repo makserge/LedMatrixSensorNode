@@ -2,6 +2,8 @@
 
 A custom build based on a "LED Music Spectrum Rhythm Lights Voice Sensor 1624 RGB Atmosphere Level Indicator with Clock Display" panel driven by a Seeed XIAO ESP32-S3 Plus. It shows the time, ambient CO₂/temperature, a live audio spectrum analyzer, scrolling alert messages, or MQTT-pushed pixel-art icons; tracks room presence and people via mmWave radar; and is fully controllable and observable over MQTT (with Home Assistant auto-discovery).
 
+The Home Assistant app that turns the radar data into zones (a desk, a sofa, a bed) for lights is in [`ha-addon/radar_zone_learner`](ha-addon/radar_zone_learner/README.md); its README starts with a one-page guide.
+
 ---
 
 ## Architecture

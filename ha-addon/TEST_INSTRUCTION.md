@@ -6,8 +6,8 @@ Version of this page: 2026-11-16 (after the first hands-on test of 0.7.1, report
 to 0.7.2. The app is installed from GitHub (`https://github.com/makserge/LedMatrixSensorNode#ld2454-zone-learning-p1`, Settings > Apps > App store >
 menu > Repositories) or from a zip in the `addons` share. Use the address of your own test Home Assistant (the first tests ran on 192.168.8.233, the
 second instance is 192.168.8.100). The log shows `connected to core-mosquitto:1883` and `subscribed (35 topics)` (36 from 0.7.2).
-Details of every check are in `TEST_0.6.0.md` (zones, tests T1 to T10) and `TEST_0.7.0.md` (P7, tests U1 to U7); this page is the order to run them in
-and the corrections found so far.
+This page is the order to run the checks in (T1 to T10 for zones, U1 to U7 for P7) and the corrections found so far. Since 0.8.0 the app's own page
+('Radar zones' in the side panel) says what is happening at every step.
 
 Nothing the app does changes your home: it only publishes entities and review items. Lights and scenes switch only if you create the optional
 blueprint automation.
@@ -24,7 +24,7 @@ Names in newer Home Assistant versions: "Developer tools" is called **Tools**, "
 3. The learner status entity attributes: `observing` true, `node_online` true, `radar_moved` `none`, `p7_shell_errors` 0 (the counter is `p7_shell_errors`,
    not `p7_errors`), `core_errors` 0.
 
-## Step 1: the P7 checks (30 minutes, TEST_0.7.0.md U1 to U7)
+## Step 1: the P7 checks (30 minutes, U1 to U7)
 
 | # | Do | Expect |
 |---|---|---|
@@ -36,7 +36,7 @@ Names in newer Home Assistant versions: "Developer tools" is called **Tools**, "
 | U6 | Press "Forget learned data" on a zone. | Nothing new in the review select. |
 | U7 | Restart the app while a zone is occupied. | `unavailable`, then the state, no event. |
 
-## Step 2: zones and occupancy (60 to 90 minutes, TEST_0.6.0.md T1 to T10)
+## Step 2: zones and occupancy (60 to 90 minutes, T1 to T10)
 
 Needs a zone. If you have none: stand or sit at the spot and press "Mark spot here" (learner / review device). A radar mostly sees movement: **do not
 hold perfectly still**, shift your weight or move an arm a little for 25 s, within 0.5 m of the spot, then press once. The spot becomes `l0001` with six

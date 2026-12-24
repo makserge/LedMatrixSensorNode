@@ -1,13 +1,44 @@
 # Radar Zone Learner (Home Assistant app)
 
 A local Home Assistant app ("add-on" in older Home Assistant versions) that learns the places people use
-in a room from the LED matrix node's LD2454 radar frames. Version 0.7.1 (phase P7, on top of P3, P4, P5 and P6) of the
-zone-learning design. The P4 additions (night window, bed item, optional Night learning, RF and
+in a room from the LED matrix node's LD2454 radar frames. Version 0.8.0 (phase P7, on top of P3, P4, P5 and P6) of the
+zone-learning design. **Start with the next section**; the rest is reference. The P4 additions (night window, bed item, optional Night learning, RF and
 coverage sensors, the context blueprint) are described in section 9; the P5 additions (the review of the suggestions on
 a device in Home Assistant, notifications, the privacy controls) in section 10; the P6 additions (occupancy, count and
 events of the zones you confirmed, tuning, and the spot-light blueprint) in section 11; the P7 additions (a place that
 moved, a place nobody uses any more, a radar that was moved or turned, and the tuning data you can export) in section 12.
 The app itself still switches nothing in your home.
+
+## Start here: what it does and how to use it
+
+**In one sentence:** it learns where people stay in the room, turns those places into zones that are 'occupied' or 'free', and a
+Home Assistant automation can switch a light by a zone.
+
+**Open its page:** 'Radar zones' in the side panel of Home Assistant (Settings → Apps → Radar Zone Learner → *Show in sidebar*,
+or *Open web UI*). It says in plain words, in English or Russian, what the app is doing now, what you should do next, why each zone
+is on or off, what it has learned and from what, which places it is still studying and what they lack, and what happened lately.
+The page only shows; you answer with the buttons of the device 'Radar zone review'.
+
+**Get a working zone in a minute**
+
+1. Sit or stand at the place for 20 s and move a little.
+2. Type a name in 'Spot name' and press 'Mark spot here' (device 'Radar zone review'). 'Last action' says whether it worked and, if
+   not, what to do. A zone device with that name appears at once.
+3. For a light, create an automation from the blueprint of section 11.6, one per zone. Without it a zone switches nothing.
+
+**Or let it find the places itself.** Every night at 03:30 it looks where people stayed. A place seen on 4 different days and on 3
+nights in a row becomes a question, from the 7th night on. Approve makes it a zone, Reject drops it. Until then the page
+lists the places it is studying.
+
+**Why did the light not do what I expected?** The page has the answer next to the zone. The usual ones:
+
+| What you see | Why | What to do |
+|---|---|---|
+| The light did not come on | You walked through at 0.8 m/s or faster, or the radar saw you fewer than 3 times inside | Nothing, or make the zone larger with 'margin' |
+| The light goes off while I sit there | The radar loses people who keep still, and the zone's delay was too short | Raise 'clear delay' of the zone; the app also learns it after 10 such gaps |
+| The light stays on long after I left | The radar lost you inside the zone, so the zone waited its delay, and the blueprint waits 60 s more | Lower 'clear delay' or the blueprint's delay |
+| The light never went off | You left while the radars were off or the app restarted; the zone came back as free and the blueprint ignores that | Turn on 'Also switch off when the zone returns unavailable -> off' in the automation |
+| The zone switches on for seconds with nobody there | Probably a reflection; the page warns about it | 'Advanced item' → Remove, then 'Apply advanced' |
 
 ## 1. What it is
 
@@ -105,12 +136,22 @@ offers an update only when `version` in `config.yaml` is higher than the install
 | `discovery_prefix` | `homeassistant` | MQTT discovery prefix of Home Assistant (for the discovery config topics only; the app listens for Home Assistant's birth message on `homeassistant/status`, the default birth topic, which does not follow the prefix) |
 | `debug_map` | `true` | publish the debug map image; `false` removes the debug map and, since P5, the review map and the push map (the live view and 'You are in' still work as text) |
 | `night_lux` | `5.0` | lux below this counts as dark (lights off) for the night-window proposal, 0.1 to 500; measure the node's lux with the lights off and on, then set a value between the two |
+| `language` | `en` | language of the four text sensors of section 4 ('What it is doing', 'Next step', 'Last zone change', 'Last action'): `en` or `ru`. The page follows your browser |
 | `mqtt_host`, `mqtt_port`, `mqtt_username`, `mqtt_password` | unset | optional own broker login instead of the Mosquitto app service; used only when `mqtt_username` is set (host default `core-mosquitto`, port 1883) |
 
-The app has no web UI and opens no port on the host. Port 8099 inside the container is only for the
-Supervisor watchdog.
+The app opens no port on the host. Port 8098 inside the container is the status page: Home Assistant shows it through ingress after its
+own login, and the app refuses every other caller. The page is read-only. Port 8099 is only for the Supervisor watchdog.
 
-## 4. Entities and how to read the shadow suggestions
+## 4. Entities and how to read the suggestions
+
+### The text sensors (0.8.0)
+
+| Entity | Device | What it says |
+|---|---|---|
+| `sensor.radar_zones_learner_doing` ('What it is doing') | Radar zone learner | the situation in a sentence or two: collecting (night N of 7), watching, radar off, node offline |
+| `sensor.radar_zones_learner_next_step` ('Next step') | Radar zone learner | the one thing worth doing now, or that there is nothing to do |
+| `sensor.radar_zones_learner_last_change` ('Last zone change') | Radar zone learner | which zone switched on or off last, when and why |
+| `sensor.radar_zones_review_last_action` ('Last action') | Radar zone review | what your last press or answer did, or why it did nothing |
 
 ### Learner status
 
@@ -124,7 +165,8 @@ Supervisor watchdog.
 The attributes (updated on every state change, after each nightly run and mark, otherwise every 5 minutes)
 contain, among others:
 
-- `suggestions`: the shadow place suggestions (up to 20, by confidence) with `id`, `type`
+- `mode`: `live` since 0.8.0 (it said `shadow` before, although confirmed zones have reported their occupancy since P6);
+- `suggestions`: the place suggestions (up to 20, by confidence) with `id`, `type`
   (`dwell_zone` for places where people stay, `short_task_zone` for short repeated visits), `kind`
   (`dwell`, `short_task` or `bed`), `name` (from a label or "bed"), `night` (first night suggested),
   `conf` (confidence 0-1), the centre `x_cm`/`y_cm` in radar coordinates, `state` and the number of
@@ -173,14 +215,14 @@ may show nothing.
 
 ## 5. 'Mark spot here'
 
-Labels are ground truth for the learner's checks; in P3 they do not create zones.
+A mark makes a zone at once (since P6), without waiting for the learner; the learner also uses marks to check itself.
 
-1. Type the name of the place into 'Spot name', for example "Desk". "Bed" or "Bett" (any case) makes a
+1. Type the name of the place into 'Spot name', for example "Desk". "Bed", "Bett" or "Кровать" (any case) makes a
    label of kind bed, which also names a bed suggestion at that spot.
 2. Sit or lie still at the spot while the radars observe: outside 00:00-06:00 when the node runs the P2
    night schedule.
 3. After at least 20 seconds, press 'Mark spot here'.
-4. Read `last_mark` in the status attributes:
+4. Read 'Last action': it says in words what happened. The same as codes, in `last_mark` of the status attributes:
    - `"result": "ok"`: the label is stored and appears on the debug map;
    - `no_stay`: the radar has not seen a stay of at least 20 seconds, neither right now nor within the last
      60 seconds (`mark_grace_s`). The LD2454 often drops a person who lies or sits still; since 0.7.1 a stay
@@ -227,6 +269,9 @@ What is stored where:
 - `/data/snapshots/`: one daily copy of the state, 7 kept.
 - In memory only: raw tracks and stay fragments (24 h at most), the LD2412 and context timelines. A
   restart forgets them.
+- Since 0.8.0 the last 30 events of the status page (zone names and times) are also in memory only. The four text sensors are sent
+  **not retained**; 'Last zone change' and 'Last action' can contain a zone's name and a time, so Home Assistant's recorder keeps
+  them like any other state (exclude them there if you do not want that).
 - Nothing is logged with positions at the `info` level.
 - The status attributes contain place centres, kinds and counts, never stay times (P5 adds only counts: `zones_total`,
   `pending_places`, `learning_paused` and the on/off state of the five settings (0.7.3: `daily_export`); P6 adds only counts too: `zone_entities`,
@@ -374,7 +419,7 @@ Expected: about 20-25 MB and well under 0.1%.
 | `time zone ... not available: using UTC` | The night run then happens at 03:30 UTC and hours are counted in UTC. Check the time zone in Settings → System → General. |
 | `state file unusable ... kept as state.json.corrupt-...` | The state could not be read; the newest valid snapshot was used, or the learner started fresh. The bad file stays in `/data` for inspection. |
 | 'Review item' shows an old list of places, or `unknown` | Home Assistant did not apply the changed option list (section 10.2): reload the MQTT integration or restart Home Assistant once, and if it repeats set `SELECT_MODE = "slots"` in `shell/select_model.py`. |
-| An answer does nothing | Read 'Review event': `answer_ignored` names the reason (`stale`: the item changed after you looked, press again; `no_such_item`: it was answered already). |
+| An answer does nothing | Read 'Last action': it says why in words. The codes are in 'Review event': `answer_ignored` names the reason (`stale`: the item changed after you looked, press again; `no_such_item`: it was answered already). |
 | No notification arrives | The learner makes at most one request a day, between 08:00 and 21:00 local time, and only for something new. Check 'Review push request' (its second field below its first means no phone acknowledged yet), the trace of the automation and that the automation is for this phone. The request is issued again the next day when nobody acknowledged it. |
 | 'Forget all learned data' does nothing | The confirmation text must be `FORGET` and the button pressed within 60 s; read the event `forget_refused` (`not_confirmed`, `night_learning_active` - Night learning runs or has not yet put the node's night schedule back ON, which can take days if the node is offline - or `command_pending`). |
 
@@ -453,10 +498,11 @@ The core proposes two items first (tier 1); the review device shows them, and si
   itself, which can take 2 weeks or more while the night schedule runs.' The 'before ... or after ...' part
   is left out while the node's schedule is OFF. Select **Bed zone** in 'Review item', lie in bed, wait 20 s
   and press 'Mark spot here': the zone gets kind bed at once. With any other item selected the press makes
-  a manual place. Later = [Later] (shown again in the next daily review); Reject = [No bed in view]. A press
+  a manual place. The select also shows Bed zone by itself when nothing else waits; since 0.8.0 a name typed for the press wins
+  then (a 'Desk' stays a desk), and a name left over from an earlier mark never names the bed. Later = [Later] (shown again in the next daily review); Reject = [No bed in view]. A press
   with the radars off, with no stay of 20 s or more, or with two people in bed creates nothing and fires
   `mark_failed`. One reading of the design is recorded here: a press that is not bound to the bed item keeps
-  the P3 name rule, so a spot name that is exactly `bed` or `bett` (trimmed, any case) still gives kind bed,
+  the P3 name rule, so a spot name that is exactly `bed`, `bett`, `кровать` or `постель` (trimmed, any case) still gives kind bed,
   whichever item the select shows; every other name gives a manual place. Before the setup review there is no
   item at all, and that rule is how the bed is marked then; a user who typed 'Bed' says what the spot is.
 
@@ -604,7 +650,7 @@ A place whose zone exists, or that a 'Mark spot here' mark covers, is not asked 
 **Advanced** is a separate list that is never counted, never pushed and never auto-selected. It holds what you answered
 and the reflections: 'Undo: No bed in view', 'Undo: Night window denied until <date>', 'Undo: Place A rejected', 'Real
 place: Reflection A' (permanent: the next nightly run may suggest that region as a place), and for each zone and each
-'Mark spot here' mark 'Rename zone/mark: <name>' and 'Remove zone/mark: <name>'. Pick one in 'Advanced item' and press
+'Mark spot here' mark 'Rename zone/mark: <name>' and 'Remove zone/mark: <name>' (these two since 0.8.0 from the first day, the others from night 7). Pick one in 'Advanced item' and press
 'Apply advanced'. Removing a zone brings its place back as an open item; the learner's silent findings (the outline, doors,
 ignore zones, clutter) have no entry because there is nothing to revert in P5.
 
@@ -621,7 +667,7 @@ phone acknowledges separately, so one phone's acknowledgement never hides the re
 opens, and 'Show the item text' (off).
 
 - **When**: the learner decides, not Home Assistant. One notification once the setup review is ready (night 7 or later,
-  at least 2 items waiting), then at most one a day, only for an item or a revision that was never announced, and only
+  at least 2 items waiting; since 0.8.0 a single item is announced two nights later, and 'radar moved' at once), then at most one a day, only for an item or a revision that was never announced, and only
   between 08:00 and 21:00 local time. A [Later] item that comes back is listed again but is not announced a second time.
   A request that no phone acknowledged is issued again the next day, inside the same window. That covers a notify action
   that raises (the phone's notify service does not exist) and a blueprint that was installed after the request was made.
@@ -777,7 +823,7 @@ entity in Home Assistant, the entity id is fixed.
   `hold_expired`). A leaving person never clears a hold that someone else caused. A hold is judged on the radar's own
   batches, never on a clock guess (a lost batch must not clear a zone), so in an idle room the zone clears with the first
   batch after the deadline, at most about 5 s late (the node's heartbeat); the event's own time is the computed deadline.
-- **Clear delay**: your override (3-900 s), else the learned one, else the default by kind: bed 600 s, dwell and manual
+- **clear delay**: your override (3-900 s), else the learned one, else the default by kind: bed 600 s, dwell and manual
   300 s, short_task 60 s. The learned delay is **2.5 times the 90th percentile** of the zone's own hidden spells (a person who
   vanished and came back; the last 50 spells are kept), from 10 spells, 5 to 600 s, refreshed at the nightly run (03:30), so a zone
   behaves the same all day (0.7.4; 0.7.3 and before: the 95th percentile times 1). Why: on 7 real days the radar lost a still
@@ -849,6 +895,8 @@ attribute `zones_over_budget` counts them), so look at it. An optional valve exi
 design); it would hold back the event, count and attribute publishes of a zone and never delays occupancy or availability.
 
 ### 11.6 The spot-light blueprint
+
+The light goes off after **two** delays: the zone's 'clear delay' (section 11.4), then the delay of this automation.
 
 `blueprints/radar_zone_spot_light.yaml` is an automation blueprint ('Radar spot occupied -> light/scene'), not an entity and
 not part of the app. Copy it to `/config/blueprints/automation/radar_zone_learner/radar_zone_spot_light.yaml`, then Settings >
