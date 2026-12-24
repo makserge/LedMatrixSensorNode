@@ -7,7 +7,7 @@ from pathlib import Path
 
 from tests import editor_fixtures as F
 from tests.editor_browser import pictures
-from tests.editor_browser.chrome import Browser, find_chrome
+from tests.editor_browser.chrome import Browser, NoAnswer, find_chrome
 from tests.editor_browser.server import Server
 
 CHROME = find_chrome()
@@ -69,6 +69,19 @@ class PageCase(unittest.TestCase):
 
 
 class HandsTest(PageCase):
+    def test_a_tab_that_never_answers_is_opened_again(self):
+        call, dead = self.browser.call, []
+
+        def once(method, *args, **kw):
+            if method == "Runtime.enable" and not dead:
+                dead.append(1)
+                raise NoAnswer("the browser does not answer")
+            return call(method, *args, **kw)
+        self.browser.call = once
+        self.addCleanup(self.browser.__dict__.pop, "call", None)
+        self.open()
+        self.assertEqual(dead, [1])
+
     def test_type_waits_for_a_field_that_is_drawn_anew(self):
         p = self.open()
         p.js("""(() => { const e = document.createElement('input'); e.id = 'late'; e.style.cssText = 'position:fixed;left:0;top:0;z-index:99'; document.body.append(e);
@@ -497,6 +510,18 @@ class ActionsTest(PageCase):
         p.click("Save")
         self.assertEqual(self.sent()["zones"][0]["enter"]["conditions"], [{"type": "time", "after": "18:30", "before": "01:00"},
                          {"type": "state", "entity_id": "sun.sun", "op": "is_not", "value": "above_horizon"}])
+
+    def test_a_late_focus_does_not_open_the_list_again(self):
+        """A busy computer: the timer that puts the cursor into the first field comes after the action was chosen."""
+        p = self.open()
+        self.sofa()
+        p.js("(() => { const s = window.setTimeout; window.setTimeout = (f, ms, ...a) => s(f, ms ? ms : 1500, ...a); })()")
+        p.click("Add action", "[data-list=enter]")
+        p.type("[data-field=' service']", "light.turn_on")
+        p.click_css(".found button")
+        p.until("!document.querySelector('.found')")
+        time.sleep(1.8)
+        self.assertFalse(p.js("!!document.querySelector('.found') || document.activeElement.getAttribute('data-field') === ' service'"))
 
     def test_escape_does_not_throw_an_action_away(self):
         p = self.open()

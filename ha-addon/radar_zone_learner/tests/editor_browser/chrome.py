@@ -29,6 +29,10 @@ class PageError(AssertionError):
     pass
 
 
+class NoAnswer(PageError):
+    pass
+
+
 class Browser:
     def __init__(self, exe: str) -> None:
         self.dir = tempfile.mkdtemp(prefix="rzl-chrome-")
@@ -64,7 +68,7 @@ class Browser:
     def _read(self, until: float) -> dict:
         while b"\0" not in self._buf:
             if not select.select([self._r], [], [], max(0.0, until - time.monotonic()))[0]:
-                raise PageError("the browser does not answer")
+                raise NoAnswer("the browser does not answer")
             data = os.read(self._r, 1 << 20)
             if not data:
                 raise PageError("the browser is gone")
@@ -92,13 +96,18 @@ class Browser:
                 self.events.append(got)
 
     def page(self, url: str, width: int, height: int, touch: bool = False) -> "Page":
-        return Page(self, url, width, height, touch)
+        try:
+            page = Page(self, width, height, touch)
+        except NoAnswer:                             # a browser that has only just started, on a busy computer: a new tab at times stays dead
+            page = Page(self, width, height, touch)
+        page.go(url)
+        return page
 
 
 class Page:
     """One tab with an empty storage of its own. Errors of the page and refusals of its CSP are collected in ``errors()``."""
 
-    def __init__(self, browser: Browser, url: str, width: int, height: int, touch: bool) -> None:
+    def __init__(self, browser: Browser, width: int, height: int, touch: bool) -> None:
         self.b = browser
         self.context = browser.call("Target.createBrowserContext")["browserContextId"]
         self.target = browser.call("Target.createTarget", {"url": "about:blank", "browserContextId": self.context})["targetId"]
@@ -109,7 +118,6 @@ class Page:
         if touch:
             self.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 2})
         self.touch = touch
-        self.go(url)
 
     def call(self, method: str, params: Optional[dict] = None, wait: float = 20) -> dict:
         return self.b.call(method, params, self.session, wait)

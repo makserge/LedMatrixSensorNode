@@ -30,9 +30,11 @@ function make(v, svg) {
   svg = svg || v.tag === "svg";
   const el = svg ? document.createElementNS(SVG, v.tag) : document.createElement(v.tag);
   update(el, { p: {}, k: [] }, v, svg);
-  if (v.p.focus) {                                                            // after the mouse events a browser makes of a tap; not when the user is in another field by then
-    const was = document.activeElement;
-    setTimeout(() => { const now = document.activeElement; if (el.isConnected && (now === was || !now || !now.matches("input,textarea,select"))) el.focus(); }, 0);
+  if (v.p.focus) {                                                            // after the mouse events a browser makes of a tap; not when the user was in a field by then,
+    let been = false;                                                         // this one included: on a busy computer he has typed and chosen before the timer comes
+    const on = (e) => { if (e.target.matches("input,textarea,select")) been = true; };
+    document.addEventListener("focusin", on, true);
+    setTimeout(() => { document.removeEventListener("focusin", on, true); if (el.isConnected && !been) el.focus(); }, 0);
   }
   return el;
 }
