@@ -169,6 +169,11 @@ T.checks_before_saving = () => {
   assert.deepEqual(bad((d) => { d.sources[1].pose.heading_deg = NaN; }), ["sources/1/pose/heading_deg"]);
   assert.deepEqual(D.check(facts.map, true).map((x) => x.path), ["picture/px_per_m"]);
 };
+T.limits_are_the_servers = () => {
+  const L = D.LIMITS, M = facts.limits;
+  assert.deepEqual([L.sources, L.zones, L.rooms, L.corners, L.steps, L.conditions, L.name, L.leaveMin, L.leaveMax, L.waitMax, L.lossMax, L.marginMin, L.marginMax, G.MAX_CELLS],
+    [M.MAX_SOURCES, M.MAX_ZONES, M.MAX_ROOMS, M.MAX_CORNERS, M.MAX_STEPS, M.MAX_CONDITIONS, M.MAX_NAME, M.LEAVE_MIN_S, M.LEAVE_MAX_S, M.WAIT_MAX_S, M.SENSOR_LOSS_MAX, M.MARGIN_MIN_CM, M.MARGIN_MAX_CM, M.MAX_FLOOR_SIDE]);
+};
 T.several_sensors = () => {
   const m = D.copy(facts.map), by = (z) => D.covering(z, m.sources, (s) => s.pose).map((s) => s.id);
   assert.deepEqual(m.zones.slice(0, 2).map(by), [["s1"], ["s2"]]);

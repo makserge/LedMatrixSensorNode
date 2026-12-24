@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from radar_zone_learner.core import maptypes as T
 from tests import editor_fixtures as F
 from tests.editor_browser import pictures
 
@@ -25,6 +26,7 @@ class UnitsTest(unittest.TestCase):
             w, h, rgb = pictures.screenshot()
             Path(tmp, "shot.rgb").write_bytes(rgb)
             facts = {"vectors": F.POSE_VECTORS, "map": F.example_map(), "catalog": F.example_catalog(),
+                     "limits": {k: getattr(T, k) for k in dir(T) if k.isupper() and isinstance(getattr(T, k), int)},
                      "screenshot": {"w": w, "h": h, "file": str(Path(tmp, "shot.rgb")), "rooms": [{"box": b, "colour": c} for _, b, c in pictures.ROOMS]}}
             Path(tmp, "facts.json").write_text(json.dumps(facts))
             r = subprocess.run([NODE, str(HERE / "editor_browser" / "units.mjs"), tmp, str(Path(tmp, "facts.json"))], capture_output=True, text=True, timeout=120)

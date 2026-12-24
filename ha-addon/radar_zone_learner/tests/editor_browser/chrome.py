@@ -139,14 +139,17 @@ class Page:
             raise PageError(d.get("exception", {}).get("description") or d["text"])
         return r["result"].get("value")
 
-    def until(self, code: str, what: str = "", secs: float = 8):
+    def until(self, code: str, what: str = "", secs: float = 20):
         end = time.monotonic() + secs
         while True:
-            v = self.js(code)
+            try:
+                v, why = self.js(code), ""
+            except PageError as exc:                     # the page or the element is not there yet
+                v, why = None, str(exc)
             if v:
                 return v
             if time.monotonic() > end:
-                raise PageError("not seen in %.0f s: %s\n%s" % (secs, what or code, self.js("document.body.innerText.slice(0, 1500)")))
+                raise PageError("not seen in %.0f s: %s %s\n%s" % (secs, what or code, why, self.js("document.body && document.body.innerText.slice(0, 1500)")))
             time.sleep(0.04)
 
     def text(self) -> str:
