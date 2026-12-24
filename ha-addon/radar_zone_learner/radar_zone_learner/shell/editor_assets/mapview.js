@@ -207,10 +207,12 @@ class MapView {
       kids.push(h("svg", { class: "lens", viewBox: [L.at[0] - 28 * u, L.at[1] - 28 * u, 56 * u, 56 * u].join(" "), style: side, "aria-hidden": "true" },
         h("use", { href: "#mapscene" }), h("path", { d: "M" + (L.at[0] - 6 * u) + " " + L.at[1] + "h" + 12 * u + "M" + L.at[0] + " " + (L.at[1] - 6 * u) + "v" + 12 * u, class: "cross", ...wide(1) })));
     }
-    kids.push(h("div", { class: "zoom" }, [["+", "Zoom in", 1.4], ["\u2212", "Zoom out", 1 / 1.4]].map(([t, name, f]) =>
-      h("button", { type: "button", class: "btn sm", "aria-label": name, onclick: () => this.zoomAt(f) }, t))));
     // the hint or the bar below may change while something is dragged: the map must not move under the finger
-    return h("div", { class: "map", style: this.g && this.g.kind === "drag" && this.g.high ? { flex: "none", height: this.g.high + "px" } : {} }, kids);
+    return h("div", { class: "map", style: { "--shape": (o.box[2] / o.box[3]).toFixed(3), ...(this.g && this.g.kind === "drag" && this.g.high ? { flex: "none", height: this.g.high + "px" } : {}) } }, kids);
+  }
+
+  zoomButtons() {                                                                // they stand beside the map: on it they would cover a corner
+    return h("span", { class: "zoom" }, [["+", "Zoom in", 1.4], ["\u2212", "Zoom out", 1 / 1.4]].map(([t, name, f]) => h("button", { type: "button", class: "btn sm zoomer", "aria-label": name, onclick: () => this.zoomAt(f) }, t)));
   }
 
   sensor(s, o, u, text, wide, circle) {
@@ -245,10 +247,11 @@ class MapView {
   }
 
   crop(c, o, u, circle, wide) {
-    const [x0, y0, x1, y1] = c, mx = (x0 + x1) / 2, my = (y0 + y1) / 2, B = o.box;
+    const [x0, y0, x1, y1] = c, mx = (x0 + x1) / 2, my = (y0 + y1) / 2, B = [-o.w, -o.h, 3 * o.w, 3 * o.h];              // also beside the part that is shown
     const spots = [["nw", x0, y0], ["ne", x1, y0], ["sw", x0, y1], ["se", x1, y1], ["n", mx, y0], ["s", mx, y1], ["w", x0, my], ["e", x1, my]];
     return [h("path", { class: "shade", "fill-rule": "evenodd", d: "M" + B[0] + " " + B[1] + "h" + B[2] + "v" + B[3] + "h" + -B[2] + "ZM" + x0 + " " + y0 + "H" + x1 + "V" + y1 + "H" + x0 + "Z" }),
       h("rect", { x: x0, y: y0, width: x1 - x0, height: y1 - y0, class: "cropframe", ...wide(3) }),
+      ...[["n", x0, y0, x1, y0], ["s", x0, y1, x1, y1], ["w", x0, y0, x0, y1], ["e", x1, y0, x1, y1]].map(([n, a, b, c1, d]) => h("line", { x1: a, y1: b, x2: c1, y2: d, class: "edge", "data-hit": "crop:" + n, ...wide(32) })),
       ...spots.flatMap(([n, x, y]) => [circle(x, y, 10, "corner"), circle(x, y, 24, "grab", { "data-hit": "crop:" + n, ...wide(0) })])];
   }
 

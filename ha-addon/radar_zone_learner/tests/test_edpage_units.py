@@ -9,7 +9,7 @@ from pathlib import Path
 
 from radar_zone_learner.core import maptypes as T
 from tests import editor_fixtures as F
-from tests.editor_browser import pictures
+from tests.editor_browser import pictures, rich
 
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE.parent / "radar_zone_learner" / "shell" / "editor_assets"
@@ -25,7 +25,10 @@ class UnitsTest(unittest.TestCase):
             Path(tmp, "package.json").write_text('{"type": "module"}')
             w, h, rgb = pictures.screenshot()
             Path(tmp, "shot.rgb").write_bytes(rgb)
-            facts = {"vectors": F.POSE_VECTORS, "map": F.example_map(), "catalog": F.example_catalog(),
+            bw, bh, brgb = pictures.busy_screenshot()
+            Path(tmp, "busy.rgb").write_bytes(brgb)
+            facts = {"rich": rich.catalog(), "busy": {"w": bw, "h": bh, "file": str(Path(tmp, "busy.rgb")), "rooms": [b for _, b, _ in pictures.CHROME_ROOMS]},
+                     "vectors": F.POSE_VECTORS, "map": F.example_map(), "catalog": F.example_catalog(),
                      "limits": {k: getattr(T, k) for k in dir(T) if k.isupper() and isinstance(getattr(T, k), int)},
                      "screenshot": {"w": w, "h": h, "file": str(Path(tmp, "shot.rgb")), "rooms": [{"box": b, "colour": c} for _, b, c in pictures.ROOMS]}}
             Path(tmp, "facts.json").write_text(json.dumps(facts))

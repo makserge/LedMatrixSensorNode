@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.10.0 - Tap the devices of a zone, and a map that fills the screen
+
+Saved maps, zones and actions work on unchanged; there is nothing to do after the update.
+
+- **Devices first**: a zone now shows a list of what your Home Assistant can control, with area and current state, to search and to filter by area and kind;
+  the area with the name of the zone's room comes first. One tap adds a device and chooses what it does: lights, switches and fans go on when somebody
+  enters and off after everyone has left; a scene or script runs on entering; a media player goes off (or pauses) on leaving. Both can be changed with one
+  choice each, dimmable lights have a brightness, and one tap on the cross removes the device. Nothing runs before you save.
+- **Nothing is chosen for you** where it could surprise or let somebody in: locks, doors, gates and blinds, valves, alarms, sirens, heating, robots and
+  buttons; also not for a switch, scene or script whose name sounds like one of these.
+- The full editor is under *Advanced* and works on the same lists. A list with a wait, an area, a notification or anything else the simple view cannot
+  show is said to be 'made in Advanced', and the simple view does not touch it.
+- **Area**: a phone screenshot is shown zoomed to the map, not whole; *Show the whole picture* brings back the rest. The whole edge of the frame can be
+  dragged, not only its handles. The frame leaves out a legend or buttons close to the map, ends before a line of text next to it, and is no longer put
+  around a large coloured button.
+- **On a phone** the map takes the full width in all tabs and is only as high as it needs to be. The zoom buttons no longer cover a corner of the map.
+  A map that was saved with a frame much larger than the home is shown close too; its picture and coordinates stay as they are.
+
 ## 0.9.1 - Finding the rooms no longer looks stuck in Safari
 
 - In Safari and on the iPhone the search for rooms in a screenshot took about half a minute with the page frozen. It now takes a few

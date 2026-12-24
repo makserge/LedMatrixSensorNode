@@ -45,7 +45,7 @@ class ClientTest(Base):
         example = F.example_catalog()
         self.assertEqual(set(c), set(example))
         for key in ("services", "entities", "devices", "areas"):
-            self.assertEqual(set(c[key][0]), set(example[key][0]), key)
+            self.assertEqual(set(c[key][0]) - {"features", "color_modes"}, set(example[key][0]) - {"features", "color_modes"}, key)
         by = {s["id"]: s for s in c["services"]}
         self.assertEqual(set(by), {"light.turn_on", "light.turn_off", "scene.turn_on", "media_player.turn_off", "notify.phone",
                                    "homeassistant.restart", "weather.get"})
@@ -56,10 +56,20 @@ class ClientTest(Base):
         self.assertEqual((by["light.turn_off"]["name"], by["light.turn_off"]["target"]), ("Turn off", {"entity": [{"domain": ["light"]}]}))
         self.assertIsNone(by["notify.phone"]["target"])
         ents = {e["id"]: e for e in c["entities"]}
-        self.assertEqual(ents["light.lamp"], {"id": "light.lamp", "name": "Floor lamp", "area_id": "living", "device_id": "dev1"})
+        self.assertEqual(ents["light.lamp"], {"id": "light.lamp", "name": "Floor lamp", "area_id": "living", "device_id": "dev1", "state": "on"})
         self.assertEqual(ents["light.two"]["name"], "Second lamp")
+        self.assertEqual(ents["scene.tv"]["state"], "scening")
         self.assertEqual((c["devices"], c["areas"]), ([{"id": "dev1", "name": "Lamp device", "area_id": "living"}],
                                                       [{"id": "living", "name": "Living room"}]))
+
+    def test_what_an_entity_can_do(self):
+        self.ha.attributes = {"light.lamp": {"supported_features": 44, "supported_color_modes": ["brightness", 5, "x" * 99]},
+                              "light.two": {"supported_features": True, "supported_color_modes": "brightness"}, "scene.tv": {"supported_features": -1}}
+        ents = {e["id"]: e for e in self.api.catalog()["entities"]}
+        self.assertEqual((ents["light.lamp"]["features"], ents["light.lamp"]["color_modes"][0], len(ents["light.lamp"]["color_modes"])), (44, "brightness", 2))
+        self.assertLessEqual(len(ents["light.lamp"]["color_modes"][1]), 32)
+        for e in ("light.two", "scene.tv"):
+            self.assertFalse({"features", "color_modes"} & set(ents[e]), e)
 
     def test_cache(self):
         self.api.catalog()

@@ -3,6 +3,8 @@ import { btn, field, h, input, note, seg, select, tick } from "./ui.js";
 import { bbox, isSimple, polyArea } from "./geom.js";
 import { LIMITS, copy, covering } from "./docmodel.js";
 import { condText, fmtWait, stepDetail, stepTitle } from "./steps.js";
+import { devicesPanel } from "./devpanel.js";
+import { devicesOf } from "./devices.js";
 import { issues, number, runCard, unsaved, zoneChip } from "./panels.js";
 
 const count = (n, word) => n + " " + word + (n === 1 ? "" : "s");
@@ -45,17 +47,18 @@ function onePanel(A, z) {
       btn("Delete", () => { A.sel = null; A.dropUndo("\u201c" + z.name + "\u201d deleted.", { ...A.doc, zones: A.doc.zones.filter((x) => x.id !== z.id) }); }, "sm danger")),
     issues(A, path + "/name"), issues(A, path + "/poly_cm"),
     !isSimple(z.poly_cm) && note("warn", "The outline crosses itself. Move a corner, otherwise the zone cannot be saved."),
-    h("p", { class: "small mut" }, sizeText(z) + " \u00b7 " + (by.length ? "covered by " + by.map((s) => s.name).join(", ") : "no sensor covers it") + (ent ? " \u00b7 " + ent : "")),
     !by.length && note("held", "No sensor covers this zone yet: its actions will not run until one does."),
     live && h("p", { class: "small" }, zoneChip(live), " ", live.why),
-    h("h3", null, "When someone enters"), listEditor(A, z, i, "enter"), runs.filter((r) => r.event === "enter").slice(0, 1).map((r) => runCard(A, r)),
+    devicesPanel(A, z, i),
     h("h3", null, "When everyone has left"),
-    h("div", { class: "row wrap" }, h("span", { class: "mut" }, "after"), number(A, z.id + "after", z.leave.after_s / f, after(f), { class: "short", "aria-label": "Time after leaving" }),
+    h("div", { class: "row wrap" }, h("span", { class: "mut" }, "wait"), number(A, z.id + "after", z.leave.after_s / f, after(f), { class: "short", "aria-label": "Time after leaving" }),
       select(unit, [["s", "s"], ["min", "min"]], (u) => { const n = z.leave.after_s / f; A.units[z.id] = u; after(u === "min" ? 60 : 1)(n); }, { class: "unit", "aria-label": "Unit" }),
       seg("How the time is kept", [["auto", "Auto-adjust"], ["fixed", "Fixed"]], z.leave.after_mode, (v) => A.editZone(z.id, (x) => ({ ...x, leave: { ...x.leave, after_mode: v } })))),
     force && h("p", { class: "small mut" }, "In force now: " + fmtWait(live.delay_s) + " (you typed " + fmtWait(z.leave.after_s) + "); it was adjusted by itself, see Activity."), issues(A, path + "/leave/after_s"),
-    listEditor(A, z, i, "leave"), runs.filter((r) => r.event === "leave").slice(0, 1).map((r) => runCard(A, r)),
-    h("p", { class: "small mut" }, "A list is cancelled when the opposite event happens before it ends: coming back during a wait stops what is left of it."),
+    ["enter", "leave"].map((ev) => z[ev].conditions.length > 0 && h("p", { class: "small mut" }, (ev === "enter" ? "On entering" : "On leaving") + " only if: " + z[ev].conditions.map((c) => condText(c, A.catalog())).join(", and ") + ".")),
+    ["enter", "leave"].map((ev) => runs.filter((r) => r.event === ev).slice(0, 1).map((r) => runCard(A, r))),
+    h("p", { class: "small mut" }, sizeText(z) + " \u00b7 " + (by.length ? "covered by " + by.map((s) => s.name).join(", ") : "no sensor covers it") + (ent ? " \u00b7 " + ent : "")),
+    advanced(A, z, i),
     h("details", { open: !!A.more[z.id], ontoggle: (e) => { A.more[z.id] = e.target.open; } }, h("summary", null, "More"),
       tick(!z.count_passers, "Do not count people who only walk through", (v) => set({ count_passers: !v })),
       field("If no sensor is watching", select(loss.mode, [["nothing", "do nothing"], ["run_leave", "run the \u201cleft\u201d list after a while"]], (v) => set({ on_sensor_loss: v === "nothing" ? { mode: v } : { mode: v, after_min: 15 } }))),
@@ -65,6 +68,14 @@ function onePanel(A, z) {
         Array.isArray(z.sources) && A.doc.sources.map((s) => tick(z.sources.includes(s.id), s.name, (v) => set({ sources: v ? [...z.sources, s.id] : z.sources.filter((x) => x !== s.id) })))),
       ["on_sensor_loss", "margin_cm", "sources"].map((k) => issues(A, path + "/" + k))),
     note("info", "Need something more involved? This zone is also ", ent ? ["the sensor ", h("b", null, ent)] : "a sensor in Home Assistant once it is saved", " (on = occupied), with a people count. Use it as a trigger in Home Assistant\u2019s own automation editor.")];
+}
+
+// The full editor of both lists. It opens by itself where the devices above cannot show a list.
+function advanced(A, z, i) {
+  const why = devicesOf(z).why, open = A.adv[z.id] ??= !!(why.enter || why.leave);
+  return h("details", { class: "adv", open, ontoggle: (e) => { if (A.adv[z.id] !== e.target.open) { A.adv[z.id] = e.target.open; A.render(); } } }, h("summary", null, "Advanced: any action, order, waits, conditions"),
+    open && ["enter", "leave"].map((ev) => [h("h3", null, ev === "enter" ? "List: when someone enters" : "List: when everyone has left"), listEditor(A, z, i, ev)]),
+    open && h("p", { class: "small mut" }, "A list is cancelled when the opposite event happens before it ends: coming back during a wait stops what is left of it."));
 }
 
 // ---------------------------------------------------------------- one list of actions

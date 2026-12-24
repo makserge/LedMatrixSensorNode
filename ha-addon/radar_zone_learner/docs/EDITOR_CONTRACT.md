@@ -5,6 +5,11 @@ also carries `blocked`, the ids that `allow_system_actions` would allow, so that
 `zones_info` are kept in `sources.json` (`entities`) and do not follow a renamed zone, as in Home Assistant. `tests/test_editor_e2e.py` runs
 the page against the whole app.
 
+**0.10.0.** The entities of `api/catalog` also carry `state` (at most a minute old; the page asks with `fresh=1` when the list of devices opens) and, when Home
+Assistant says them, `features` (`supported_features`) and `color_modes`. `devices.js` is the simple view of a zone: a projection of `enter.steps` and
+`leave.steps`, nothing of its own is stored. It changes a list only when every step is one known action for one entity with no data (or a `brightness_pct`);
+any other list it shows and leaves alone. The view of a picture (`docmodel.homeBox`, the zoom of the Area step) never changes the document.
+
 Branch `radar-map-editor`. Three people work at the same time: **A** server geometry, **B** actions and learning, **C** the page. Each
 part changes only its own files; what crosses a border is in this document, in `core/maptypes.py`, `core/mapports.py` and in the
 examples of `tests/editor_fixtures.py`. When the text and the examples disagree, the examples win.

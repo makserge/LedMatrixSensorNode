@@ -1,7 +1,7 @@
 // The tabs Live, Sensors, Map and Activity, and what the map shows in every tab (part C).
 import { btn, chip, clock, field, h, input, note, seg, tick } from "./ui.js";
 import { turn } from "./geom.js";
-import { LIMITS, dropSource, num, scaleOf } from "./docmodel.js";
+import { LIMITS, dropSource, homeBox, num, scaleOf } from "./docmodel.js";
 
 const STATES = { occupied: ["on", "occupied"], held: ["held", "held"], free: ["off", "free"], unavailable: ["warn", "unavailable"], no_sensor: ["warn", "no sensor"], starting: ["off", "starting"] };
 const SOURCES = { live: ["on", "live"], warming_up: ["held", "warming up"], silent: ["warn", "silent"], offline: ["warn", "offline"], off: ["off", "radar off"], disabled: ["off", "disabled"], waiting: ["held", "waiting for data"] };
@@ -52,9 +52,19 @@ function heats(A, kind, only) {
   return A.doc.sources.filter((s) => !only || s.id === only).map((s) => ({ pose: A.pose(s), data: A.heatOf(s.id, kind) })).filter((q) => q.data);
 }
 
+// A saved picture that is mostly not home (its frame was drawn around a whole screenshot): the part with floor, rooms, zones and sensors, in
+// pixels, or null. It is made from what was saved last, so that it stands still while something is changed. The picture itself stays as it is.
+const homes = new WeakMap();
+function home(A) {
+  const m = A.state && A.state.map;
+  if (A.wiz || !A.doc || !m || !m.floor || m.picture.sha !== A.doc.picture.sha) return null;
+  if (!homes.has(m)) homes.set(m, homeBox(m));
+  return homes.get(m);
+}
+
 function base(A) {
-  const p = A.doc.picture, m = 0.04 * Math.max(p.w, p.h);
-  return { w: p.w, h: p.h, box: [-m, -m, p.w + 2 * m, p.h + 2 * m], k: p.px_per_m / 100, picture: picture(A), scale: p.scale_from !== "guess", onkey: A.key, label: "Map of the home" };
+  const p = A.doc.picture, m = 0.015 * Math.max(p.w, p.h);
+  return { w: p.w, h: p.h, box: (!A.whole && home(A)) || [-m, -m, p.w + 2 * m, p.h + 2 * m], k: p.px_per_m / 100, picture: picture(A), scale: p.scale_from !== "guess", onkey: A.key, label: "Map of the home" };
 }
 
 const named = (A, more) => A.doc.rooms.map((r, i) => ({ i, box: r.box_px, name: r.name, ...more }));
@@ -79,6 +89,10 @@ function sizeShapes(A) {
 }
 
 function tools(A) {
+  return [tabTools(A), home(A) && btn(A.whole ? "Show only the home" : "Show the whole picture", () => { A.whole = !A.whole; A.render(); }, "sm ghost", { "aria-pressed": String(!!A.whole) })];
+}
+
+function tabTools(A) {
   const tab = A.wiz ? { 3: "map", 4: "sensors", 5: "zones" }[A.wiz.step] : A.tab, hint = (t) => h("span", { class: "mut small" }, t);
   const heat = (t) => A.doc.sources.some((s) => /^s\d/.test(s.id)) && btn(t, () => { A.heatOn = !A.heatOn; A.render(); }, "sm" + (A.heatOn ? " sel" : ""), { "aria-pressed": String(A.heatOn) });
   const cancel = btn("Cancel", () => { A.leaveTool(); A.render(); }, "sm ghost");

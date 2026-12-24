@@ -25,7 +25,7 @@ async function take(A, raw, again = false) {
   await wait();
   const { canvas, found } = clean(raw), url = URL.createObjectURL(await toPng(canvas));
   if (w.url) URL.revokeObjectURL(w.url);
-  Object.assign(w, { raw, canvas, found, url, touched: false, plan: null, working: "", step: 2, cut: again ? w.cut : null, turns: again ? w.turns : 0,
+  Object.assign(w, { raw, canvas, found, url, touched: false, plan: null, working: "", step: 2, view: null, whole: false, cut: again ? w.cut : null, turns: again ? w.turns : 0,
     frame: found ? found.frame.slice() : [canvas.width * 0.04, canvas.height * 0.04, canvas.width * 0.96, canvas.height * 0.96].map(Math.round) });
   A.render();
 }
@@ -128,14 +128,22 @@ function wizardScene(A) {
   if (w.plan) return { w: PLAN_W, h: PLAN_H, box: [0, 0, PLAN_W, PLAN_H], k: GRID / 100, scale: true, grid: GRID, label: "Plan of the home", rect: A.rect,
     rooms: w.plan.map((r, i) => ({ i, box: r.box, name: "Room " + (i + 1), outline: true, dims: true, handle: i === w.pick, sel: i === w.pick, wText: wideOf(r) + " m", hText: longOf(r) + " m" })) };
   const c = w.canvas;
-  return { w: c.width, h: c.height, box: [-20, -20, c.width + 40, c.height + 40], k: 0, picture: w.url, crop: w.frame, label: "Your picture" };
+  if (!w.view) w.view = around(w.frame, c.width, c.height);
+  return { w: c.width, h: c.height, box: w.whole ? [-20, -20, c.width + 40, c.height + 40] : w.view, k: 0, picture: w.url, crop: w.frame, label: "Your picture" };
+}
+
+// What is shown of the picture: the frame as large as possible, with room for its handles. It stands still while something is dragged.
+function around(f, W, H) {
+  const pad = Math.max(16, 0.03 * Math.max(f[2] - f[0], f[3] - f[1])), x = Math.max(-20, f[0] - pad), y = Math.max(-20, f[1] - pad);
+  return [x, y, Math.min(W + 20, f[2] + pad) - x, Math.min(H + 20, f[3] + pad) - y];
 }
 
 function wizardTools(A) {
   const w = A.wiz;
   if (w.step > 2) return tools(A);
   if (w.plan) return h("span", { class: "mut small" }, w.plan.length ? "Drag to draw the next room. Tap a room to move it, to change its size or to remove it. One square is 1 m." : "Drag on the map to draw the first room. One square is 1 m.");
-  return h("span", { class: "mut small" }, "Drag the corners or the edges of the frame.");
+  return [btn(w.whole ? "Show only the map" : "Show the whole picture", () => { w.whole = !w.whole; w.view = null; A.render(); }, "sm", { "aria-pressed": String(w.whole) }),
+    h("span", { class: "mut small" }, "Drag the corners or the edges of the frame.")];
 }
 
 // An exact size of the picked room. Rooms behind it make room; what does not fit is said, and nothing is changed. While a number is being typed
@@ -169,7 +177,7 @@ function areaPanel(A) {
       w.pick !== undefined && w.plan[w.pick] && btn("Remove room " + (w.pick + 1), () => { w.plan = w.plan.filter((_, i) => i !== w.pick); w.pick = undefined; endTyping(A); A.render(); }, "sm danger"), btn("Use a picture instead", () => { w.step = 1; w.plan = null; endTyping(A); A.render(); }, "sm ghost")];
   }
   const n = w.found ? w.found.group.length : 0;
-  return [h("h2", null, "Select the area"), h("p", null, n ? "The frame was put around the rooms automatically. Drag its corners or edges if it cut something off or left buttons of the app inside." : "Drag the frame around the floor plan."),
+  return [h("h2", null, "Select the area"), h("p", null, n ? "The frame was put around the rooms automatically. Drag its corners or edges if it cut something off or left buttons of the app inside; \u201cShow the whole picture\u201d brings back the rest." : "Drag the frame around the floor plan."),
     n ? note("ok", "Found " + n + (n === 1 ? " room." : " rooms.") + " The cleaning path was painted over.") : note("held", "No coloured rooms were found in this picture. Drag the frame around the floor plan yourself; the sizes are then set from two points in the next step."),
     h("div", { class: "row wrap" }, btn("Find again", () => take(A, w.raw, true), "", { disabled: !!w.working }), btn("Rotate 90\u00b0", () => { w.turns = (w.turns + 1) % 4; take(A, turned(w.raw), true); }, "", { disabled: !!w.working }), btn("Other picture", () => { w.step = 1; A.render(); }, "ghost"))];
 }
@@ -195,7 +203,7 @@ function wizard(A, sideRef, drawMap) {
   const back = step === 2 ? () => { w.step = 1; A.render(); } : step === 3 ? () => { if (w.canvas || w.plan) go(A, 2); else go(A, 1); } : () => go(A, step - 1);
   const next = step === 2 ? btn(w.working || (w.plan ? "Use this plan" : "Use this area"), () => useArea(A), "pri", { disabled: !!w.working || (w.plan ? !w.plan.length || !!w.sizeErr : false) }) : step === 3 ? btn("Next: sensors", () => go(A, 4), "pri", { disabled: !ready })
     : step === 4 ? btn(A.doc.sources.length ? "Next: zones" : "Skip: no sensor now", () => go(A, 5), A.doc.sources.length ? "pri" : "") : btn(A.busy || "Save and finish", () => A.save(), "pri", { disabled: !!A.busy || A.tool === "draw" });
-  return [bar, h("div", { class: "body", key: "main" }, h("div", { class: "mapbox" }, drawMap(wizardScene(A)), h("div", { class: "tools" }, wizardTools(A))), h("div", { class: "side", ref: sideRef }, panel, (w.msg || A.saveErr) && note("warn", w.msg || A.saveErr))),
+  return [bar, h("div", { class: "body", key: "main" }, h("div", { class: "mapbox" }, drawMap(wizardScene(A)), h("div", { class: "tools" }, wizardTools(A), A.view.zoomButtons())), h("div", { class: "side", ref: sideRef }, panel, (w.msg || A.saveErr) && note("warn", w.msg || A.saveErr))),
     h("div", { class: "foot", key: "foot" }, btn("Back", back, "", { disabled: !!w.working || !!A.busy }), step === 5 && h("span", { class: "mut small hide-ph" }, "Zones can also be drawn later."), next)];
 }
 
@@ -248,7 +256,8 @@ function wizardMove(A, p) {
 }
 
 function wizardEnd(A, d) {
-  const w = A.wiz;
+  const w = A.wiz, v = w.view, f = w.frame;
+  if (d.kind === "crop" && (A.view.zoom === 1 || f[0] < v[0] || f[1] < v[1] || f[2] > v[0] + v[2] || f[3] > v[1] + v[3])) w.view = null;      // he may have zoomed in on a corner
   if (d.kind === "new") {
     const pick = w.pick;
     w.pick = undefined;
