@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1 - Finding the rooms no longer looks stuck in Safari
+
+- In Safari and on the iPhone the search for rooms in a screenshot took about half a minute with the page frozen. It now takes a few
+  seconds at most, with the same result.
+
 ## 0.9.0 - Draw the zones on a map, and say what they do
 
 The side panel is now a map editor. **Read before you update: the app asks for access to Home Assistant's API (`homeassistant_api`) to run

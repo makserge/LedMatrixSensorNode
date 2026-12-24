@@ -8,7 +8,7 @@ ADDON = Path(__file__).resolve().parents[1]
 
 CONFIG_LINES = [
     'name: "Radar Zone Learner"',
-    'version: "0.9.0"',
+    'version: "0.9.1"',
     'slug: "radar_zone_learner"',
     "description: \"Draw your home, put the radar on it and give each zone its own Home Assistant actions. Also learns places by itself "
     "from the LED matrix node's LD2454 frames and says in plain words what it does and why.\"",

@@ -39,41 +39,58 @@ function analyse(d, W, H) {
     if (q.n >= total * 0.001 && !corners.some((k) => near(k, q.c) < 45) && !cols.some((k) => tint(q.c, k)) && cols.length < 64) cols.push(q.c);
   }
   if (!cols.length) return null;
+  // The two passes below visit millions of pixels: plain loops over typed arrays, or WebKit (iPhone, Safari) needs half a
+  // minute for a phone screenshot and the page looks frozen.
   function classify() {
-    const kind = new Int16Array(total).fill(-1);
+    const kind = new Int16Array(total).fill(-1), n = cols.length;
+    let last = -1, was = -1;                                                        // screenshots are long runs of one colour
     for (let p = 0, i = 0; p < total; p++, i += 4) {
-      let best = 40;
-      for (let k = 0; k < cols.length; k++) {
-        const v = dist3(d[i], d[i + 1], d[i + 2], cols[k]);
-        if (v < best) { best = v; kind[p] = k; }
+      const rgb = d[i] << 16 | d[i + 1] << 8 | d[i + 2];
+      if (rgb !== last) {
+        let best = 40;
+        last = rgb; was = -1;
+        for (let k = 0; k < n; k++) {
+          const c = cols[k], v = Math.abs(d[i] - c[0]) + Math.abs(d[i + 1] - c[1]) + Math.abs(d[i + 2] - c[2]);
+          if (v < best) { best = v; was = k; }
+        }
       }
+      kind[p] = was;
     }
     return kind;
   }
   // the path: light pixels with room colour on most sides, before the next wall
-  const kind = classify(), fill = new Int16Array(total).fill(-1);
-  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
-  const wall = (i) => d[i] < 165 && d[i + 1] < 170 && d[i + 2] < 180 && Math.abs(d[i] - d[i + 1]) < 20;
+  const kind = classify(), fill = new Int16Array(total).fill(-1), wall = new Uint8Array(total);
+  for (let p = 0, i = 0; p < total; p++, i += 4) {
+    if (d[i] < 165 && d[i + 1] < 170 && d[i + 2] < 180 && Math.abs(d[i] - d[i + 1]) < 20) wall[p] = 1;
+  }
+  const DX = new Int8Array([1, -1, 0, 0, 1, -1, 1, -1]), DY = new Int8Array([0, 0, 1, -1, 1, -1, -1, 1]);
   const votes = new Float64Array(cols.length);
   for (let y = 0, p = 0; y < H; y++) for (let x = 0; x < W; x++, p++) {
     const i = p * 4;
     if (kind[p] >= 0 || d[i] + d[i + 1] + d[i + 2] < 560) continue;
     let hits = 0;
     votes.fill(0);
-    for (const v of dirs) for (let t = 1; t <= 22; t++) {
-      const X = x + v[0] * t, Y = y + v[1] * t;
-      if (X < 0 || Y < 0 || X >= W || Y >= H) break;
-      const q = Y * W + X;
-      if (wall(q * 4)) break;
-      if (kind[q] >= 0) { hits++; votes[kind[q]] += 23 - t; break; }
+    for (let j = 0; j < 8; j++) {
+      const dx = DX[j], dy = DY[j];
+      let X = x + dx, Y = y + dy, q = p + dy * W + dx;
+      for (let t = 1; t <= 22; t++, X += dx, Y += dy, q += dy * W + dx) {
+        if (X < 0 || Y < 0 || X >= W || Y >= H || wall[q] === 1) break;
+        const k = kind[q];
+        if (k >= 0) { hits++; votes[k] += 23 - t; break; }
+      }
+      if (hits + 7 - j < 5) break;                                                  // five hits are out of reach
     }
-    if (hits >= 5) fill[p] = votes.indexOf(Math.max(...votes));
+    if (hits < 5) continue;
+    let top = 0;
+    for (let k = 1; k < votes.length; k++) if (votes[k] > votes[top]) top = k;
+    fill[p] = top;
   }
   for (let p = 0; p < total; p++) {
     const k = fill[p] >= 0 ? fill[p] : kind[p];
     if (k < 0) continue;
     kind[p] = k;
-    for (let j = 0; j < 3; j++) d[p * 4 + j] = Math.round(cols[k][j]);
+    const c = cols[k], i = p * 4;
+    d[i] = Math.round(c[0]); d[i + 1] = Math.round(c[1]); d[i + 2] = Math.round(c[2]);
   }
   // connected parts of one colour
   const labels = new Int16Array(total), parts = [], bits = [], stack = [];

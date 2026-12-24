@@ -302,7 +302,7 @@ class ManifestTest(unittest.TestCase):
 
     def test_version_description_and_options(self):
         lines = self.lines()
-        self.assertIn('version: "0.9.0"', lines)
+        self.assertIn('version: "0.9.1"', lines)
         self.assertTrue(any(ln.startswith("description: ") and "what it does and why" in ln for ln in lines))
         i = lines.index("options:")
         j = lines.index("schema:")
