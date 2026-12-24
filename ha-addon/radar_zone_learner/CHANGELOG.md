@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1 - Resize a suggested zone before adding it
+
+- Tap a suggested place and drag a corner of its frame, or the place itself; "Add zone" takes the outline as it is then.
+
 ## 0.11.0 - Suggested zones, from where people stayed
 
 Saved maps, zones and actions work on unchanged; there is nothing to do after the update.

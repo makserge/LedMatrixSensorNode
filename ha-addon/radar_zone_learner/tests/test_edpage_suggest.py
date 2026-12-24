@@ -55,6 +55,34 @@ class SuggestTest(_PageCase):
     def test_from_a_suggestion_to_the_saved_zone_phone(self):
         self.add(PHONE, "phone")
 
+    def resize(self, size, name):
+        p = self.open(size)
+        self.tab("Zones")
+        p.until("document.querySelectorAll('[data-sug]').length === 2")
+        was = F.example_suggest()["places"][1]["poly_cm"]
+        xs, ys = [q[0] for q in was], [q[1] for q in was]
+        p.tap(*p.on_map(280, 180))
+        p.until("document.querySelectorAll('[data-hit^=\"sugsize:\"]').length === 4")
+        p.drag([p.on_map(max(xs) / 2, max(ys) / 2), p.on_map(max(xs) / 2 + 30, max(ys) / 2 + 20)])      # its lower right corner; 1 px = 2 cm
+        p.until("[...document.querySelectorAll('[data-sug=\"56_40\"] button')].some(b => b.innerText === 'Reset size')")
+        self.keep("resized-" + name)
+        self.assertNotIn("Unsaved changes", p.text())
+        p.click("Add zone", "[data-sug='56_40']")
+        p.until("document.activeElement.className.includes('title')")
+        p.click("Save")
+        got = self.sent()["zones"][-1]["poly_cm"]
+        gx, gy = [q[0] for q in got], [q[1] for q in got]
+        self.assertAlmostEqual(min(gx), min(xs), delta=6)                                    # the opposite corner stayed
+        self.assertAlmostEqual(min(gy), min(ys), delta=6)
+        self.assertAlmostEqual(max(gx), max(xs) + 60, delta=6)
+        self.assertAlmostEqual(max(gy), max(ys) + 40, delta=6)
+
+    def test_resized_before_it_is_added(self):
+        self.resize(DESK, "desk")
+
+    def test_resized_before_it_is_added_phone(self):
+        self.resize(PHONE, "phone")
+
     def test_a_deleted_zone_is_a_suggestion_again_without_asking(self):
         p = self.open()
         self.sofa()

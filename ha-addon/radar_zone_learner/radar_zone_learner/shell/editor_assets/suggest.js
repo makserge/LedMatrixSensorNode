@@ -5,7 +5,7 @@ import { btn, clock, h, note } from "./ui.js";
 import { bbox, inPoly } from "./geom.js";
 import { copy } from "./docmodel.js";
 
-const FRESH = 600000, AGAIN = 60000, COVERED = 0.4;
+const FRESH = 600000, AGAIN = 60000, COVERED = 0.4, SMALLEST = 30;          // cm: a side of a resized outline
 
 // The share of an outline that lies in another one.
 function shareIn(poly, other) {
@@ -46,6 +46,7 @@ function ask(A) {
     }
     S.busy = false;
     if (S.seq !== seq) { A.render(); return; }                                    // a place was refused meanwhile: this answer is too old
+    if (S.q !== now) S.edits = {};                                                // another map or direction: the places lie elsewhere
     S.q = now; S.at = Date.now();
     S.err = r && r.status === 200 ? "" : (r && r.body.text) || "They cannot be read now.";
     if (!S.err) { S.data = r.body; S.spots = doc.sources.map((s, i) => ({ id: s.id, x: Math.round(s.pose.x_cm), y: Math.round(s.pose.y_cm), pose: r.body.poses[i] })); } else S.data = null;
@@ -63,6 +64,16 @@ function shown(A) {
   return memo.list;
 }
 
+// The outline of a place as the owner has it now: resized or moved by hand before it is added.
+const outline = (A, p) => (A.sug.edits && A.sug.edits[p.id]) || p.poly_cm;
+function reshape(A, id, poly) { A.sug.edits = { ...A.sug.edits, [id]: poly }; }
+// Corner i of the box around the outline is dragged to "to" (cm); the opposite corner stays where it is.
+function stretched(poly, i, to) {
+  const b = bbox(poly), at = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]], c = at[i], a = at[(i + 2) % 4];
+  const f = [0, 1].map((n) => { const was = c[n] - a[n]; return was ? Math.max(Math.min(1, SMALLEST / Math.abs(was)), (to[n] - a[n]) / was) : 1; });
+  return poly.map((p) => [a[0] + (p[0] - a[0]) * f[0], a[1] + (p[1] - a[1]) * f[1]]);
+}
+
 // The direction the app found for a sensor that is not saved yet: the same one it will have after the save.
 function foundPose(A, s) {
   const at = A.sug.spots && A.sug.spots.find((x) => x.id === s.id && x.x === Math.round(s.pose.x_cm) && x.y === Math.round(s.pose.y_cm));
@@ -74,6 +85,7 @@ async function refuse(A, p) {
   S.seq++;
   if (r.status !== 200) { A.say(r.body.text); return; }
   if (S.data) S.data = { ...S.data, places: S.data.places.filter((x) => x.id !== p.id), refused: [{ id: r.body.id, ms: A.now(), at_cm: middle(p.poly_cm) }, ...S.data.refused] };
+  if (S.edits) delete S.edits[p.id];
   A.say("It will not be suggested again.", () => again(A, r.body.id));
 }
 
@@ -97,11 +109,13 @@ function suggestPanel(A) {
   const body = !d ? h("p", { class: "small mut" }, S.err || "Looking where people stayed\u2026") : [
     list.length > 0 && h("p", { class: "small mut" }, "People stayed here for longer than it takes to walk through. Nothing is made of a place before you add it."),
     list.length > 0 && d.cautions.map((t) => note("held", t)),
+    list.length > 0 && h("p", { class: "small mut" }, "Tap a place to change its size before adding: drag a corner of its frame, or the place itself."),
     list.map((p) => {
-      const room = roomAt(A.doc, ...middle(p.poly_cm)), known = A.state.learned_places.find((x) => shareIn(p.poly_cm, x.poly_cm) >= COVERED);
-      return h("div", { class: "card" + (A.sugSel === p.id ? " sel" : ""), key: "sug" + p.id, "data-sug": p.id, ref: (el) => { if (A.sugShow === p.id) { A.sugShow = null; setTimeout(() => el.scrollIntoView({ block: "nearest" }), 0); } } },
+      const poly = outline(A, p), room = roomAt(A.doc, ...middle(poly)), known = A.state.learned_places.find((x) => shareIn(p.poly_cm, x.poly_cm) >= COVERED);
+      return h("div", { class: "card" + (A.sugSel === p.id ? " sel" : ""), key: "sug" + p.id, "data-sug": p.id, onclick: (e) => { if (!e.target.closest("button") && A.sugSel !== p.id) { A.sugSel = p.id; A.render(); } }, ref: (el) => { if (A.sugShow === p.id) { A.sugShow = null; setTimeout(() => el.scrollIntoView({ block: "nearest" }), 0); } } },
         h("h4", null, "Place " + p.n + (room ? " \u00b7 " + room : "")), h("p", { class: "small" }, p.why, known && " It is where the learned place \u201c" + known.name + "\u201d is."),
-        h("div", { class: "row wrap" }, btn("Add zone", () => { A.sugSel = null; A.addZone(copy(p.poly_cm)); }, "sm pri"), btn("Not a place", () => refuse(A, p), "sm")));
+        h("div", { class: "row wrap" }, btn("Add zone", () => { A.sugSel = null; A.addZone(copy(outline(A, p))); }, "sm pri"), btn("Not a place", () => refuse(A, p), "sm"),
+          poly !== p.poly_cm && btn("Reset size", () => { delete A.sug.edits[p.id]; A.render(); }, "sm ghost")));
     }),
     !list.length && h("p", { class: "small mut" }, d.text || "Every place where people stayed has a zone already."),
     d.left_out.map((t) => h("p", { class: "small mut" }, t)),
@@ -110,4 +124,4 @@ function suggestPanel(A) {
   return [h("h3", null, "Suggested zones"), body];
 }
 
-export { suggestPanel, shown, foundPose, uncovered, shareIn, question };
+export { suggestPanel, shown, outline, reshape, stretched, foundPose, uncovered, shareIn, question };

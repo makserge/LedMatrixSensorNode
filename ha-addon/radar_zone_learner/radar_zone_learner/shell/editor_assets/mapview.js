@@ -165,12 +165,16 @@ class MapView {
       scene.push(h("circle", { cx: p[0] * k, cy: p[1] * k, r: c.r_m * 100 * k, class: "ignore", ...wide(2), "stroke-dasharray": 5 * u + " " + 4 * u }, h("title", null, "Ignored: " + c.name)));
     });
     (o.places || []).forEach((z) => scene.push(h("polygon", { points: pts(z.poly_cm, k), class: "place", ...wide(2), "stroke-dasharray": 3 * u + " " + 4 * u, "data-hit": "place:" + z.id })));
-    const names = [];
+    const names = [], frame = [];
     (o.suggested || []).forEach((z) => {
       const p = pts(z.poly_cm, k), b = bbox(z.poly_cm), x = (b[0] + b[2]) / 2 * k, y = (b[1] + b[3]) / 2 * k;
       scene.push(h("polygon", { points: p, class: "zone halo", ...wide(5) }),
         h("polygon", { points: p, class: "sug" + (z.sel ? " sel" : ""), ...wide(z.sel ? 3.5 : 2.5), "stroke-dasharray": 8 * u + " " + 5 * u, "data-hit": "sug:" + z.id }, h("title", null, "Suggested place " + z.n)));
       names.push(circle(x, y, 11, "sugdot", wide(2)), text(x, y + 5 * u, 14, "sugno", String(z.n), { "text-anchor": "middle" }));
+      if (!z.sel) return;                                                        // the chosen one can be resized: a frame with four handles
+      const c = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
+      frame.push(h("polygon", { points: pts(c, k), class: "sugframe", ...wide(1.5), "stroke-dasharray": 3 * u + " " + 3 * u }));
+      c.forEach((q, i) => frame.push(circle(q[0] * k, q[1] * k, 8, "corner"), circle(q[0] * k, q[1] * k, 18, "grab", { "data-hit": "sugsize:" + i, ...wide(0) })));
     });
     (o.zones || []).forEach((z) => {
       const p = pts(z.poly_cm, k), c = labelPoint(z.poly_cm), b = bbox(z.poly_cm), room = (b[2] - b[0]) * k / u;
@@ -179,7 +183,7 @@ class MapView {
       names.push(text(c[0] * k, c[1] * k + 5 * u, room < 60 ? 11 : 14, "name", z.name, { "text-anchor": "middle" }));
     });
     (o.sources || []).forEach((s) => scene.push(this.sensor(s, o, u, text, wide, circle)));
-    scene.push(...names);
+    scene.push(...names, ...frame);
     (o.people || []).forEach((p) => scene.push(circle(p.x_cm * k, p.y_cm * k, 13, "person glow", wide(0)), circle(p.x_cm * k, p.y_cm * k, 7, "person", wide(2))));
     if (o.edit) {
       const poly = o.edit.poly_cm;
