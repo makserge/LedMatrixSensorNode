@@ -298,8 +298,9 @@ static void leaveOtaMode() {
 }
 
 void WebUi::begin() {
-    static const char *headerKeys[] = {"Origin", "Referer"};
-    _server.collectHeaders(headerKeys, 2);
+    // Content-Type: handleOtaUpload() needs it to tell an upload from a plain POST.
+    static const char *headerKeys[] = {"Origin", "Referer", "Content-Type"};
+    _server.collectHeaders(headerKeys, 3);
 
     auto get = [this](const char *path, std::function<void()> h) {
         _server.on(path, HTTP_GET, [this, h]() { if (requestAllowed(false)) h(); });
@@ -439,6 +440,11 @@ void WebUi::handleOtaDone() {
 }
 
 void WebUi::handleOtaUpload() {
+    // The core also calls this for the body of a POST that is not multipart (its "raw" path, the same callback).
+    // There is no upload object then: _server.upload() would dereference a null pointer and reboot the node.
+    // The core takes its multipart path exactly when Content-Type starts with "multipart/", and clears the
+    // collected headers before every request. handleOtaDone() then answers 500.
+    if (!_server.header("Content-Type").startsWith("multipart/")) return;
     HTTPUpload &upload = _server.upload();
     if (upload.status == UPLOAD_FILE_START) {
         if (!requestAllowed(true, false)) { // cross-site: never start writing an image
