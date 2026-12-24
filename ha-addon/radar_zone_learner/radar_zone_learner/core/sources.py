@@ -14,8 +14,13 @@ from .maptypes import SourceNow
 class Source(Protocol):
     TYPE: str                                    # "ld2454": the ``type`` in the document
     HAS_POSITIONS: bool                          # heading, mirroring, heat map and people on the map make sense
+    HEAT_CELL_CM: int                            # the cell size of ``heat``
 
     id: str
+
+    @staticmethod
+    def coverage(cfg: dict) -> list:
+        """The covered area of an entry of the document (pose as in ``configure``) as a map polygon: decides which zones it is given."""
 
     def configure(self, cfg: dict, zones: Sequence[dict], floor, delays: Mapping[str, int], ignore: tuple) -> None:
         """The source's entry of the document (pose resolved: what is in force, not what was drawn), the map zones it should judge
@@ -32,13 +37,26 @@ class Source(Protocol):
     def now(self, now_ms: int) -> SourceNow: ...
 
     def sector(self) -> list:
-        """The covered area as a map polygon."""
+        """``coverage`` of the present configuration."""
 
     def votes(self) -> Mapping[str, object]:
         """zone id -> ``ZoneVote`` for the zones of ``configure``."""
 
     def people(self) -> tuple:
         """Every ``PersonNow`` it sees, in map coordinates, after its filters."""
+
+    def note_unseen(self, tracks: Sequence[int], secs: int) -> None:
+        """Other live sensors cover these tracks and see nobody there; it ends in ``TrackSummary.unseen_by_other_s``."""
+
+    def explain(self, zid: str) -> dict:
+        """Numbers for the sentence under a zone: ``people``, ``since_s``, ``lost_s``, ``left_s``, ``missed`` (wall ms, "fast" | "brief") or
+        {} when there is nothing to say."""
+
+    def nightly(self, now_ms: int) -> None:
+        """Once a night: its own grids fade."""
+
+    def forget(self) -> None:
+        """'Forget all learned data': its own grids are emptied."""
 
     def drain(self) -> tuple:
         """([HiddenSpell], [TrackSummary]) since the last call."""

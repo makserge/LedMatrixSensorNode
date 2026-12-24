@@ -7,13 +7,44 @@ The calls to part B (``self.actions``, ``self.learning``) and their order are pa
 """
 from __future__ import annotations
 
+import hashlib
 import logging
+from collections import deque
+from dataclasses import replace
 
+from ..core import mapgeom, mapmodel, poseest
+from ..core.fusion import COVER_MIN, MERGE_M, Fusion, clusters
 from ..core.mapports import NullActions, NullLearning
-from ..core.maptypes import SourceMessage
+from ..core.maptypes import ExtraTopic, LogEntry, SourceMessage, ZoneNow
+from ..core.params import DEFAULT_PARAMS
+from ..core.sources import registry
+from . import topics_map as M
+from .discovery_map import entity_ids
 from .explain_layer import ExplainLayer
+from .mappub import MapPublisher
+from .mapstore import MapStore
 
 log = logging.getLogger("radar_zone_learner.map")
+
+SCAN_MS = 10_000
+NIGHT_S = 3 * 3600 + 40 * 60             # the nightly look at the directions: ten minutes after the learner's own nightly run
+CHECK_AGAIN_MS = 3_600_000               # a sensor without enough walking is looked at again this often
+PROBLEM_MS = 60_000                      # a sensor must be missing for this long to be called a problem
+MISSED_MS = 60_000                       # 'walked through' is told once a minute for a zone
+LOG_MAX = 60
+BAD = ("silent", "offline", "off")
+
+
+def span(s: float) -> str:
+    s = int(max(0, s))
+    if s < 90:
+        return "%d s" % s
+    m = (s + 30) // 60
+    return "%d min" % m if m < 90 else "%d h %d min" % (m // 60, m % 60) if m % 60 else "%d h" % (m // 60)
+
+
+def names_of(names: list) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1] if names else ""
 
 
 class MapLayer(ExplainLayer):
@@ -24,6 +55,32 @@ class MapLayer(ExplainLayer):
         self.mqtt = None
         self.doc = None                       # the validated document in force, or None
         self.view = None                      # part A's immutable snapshot for ``api_map``
+        self.store = MapStore(self.data_dir) if self.data_dir is not None else None
+        self.sources: dict = {}               # source id -> ``Source``
+        self.fusion = Fusion(self.time_model)
+        self.poses = poseest.PoseTracker()
+        self.mpub = MapPublisher(self.topics, self._publish)
+        self.node_prefix = self.topics.frames.rsplit("/radar/", 1)[0]
+        self._map_clear()
+        self._found: dict = {}                # topic prefix -> source type, seen by the search
+        self._scan_until = None
+        self._log: deque = deque(maxlen=LOG_MAX)
+        self._log_n = 0
+
+    def _map_clear(self) -> None:
+        self._zones: dict = {}                # zone id -> ZoneNow of the last step
+        self._floor = None
+        self._spot = ""
+        self._ov_version = None
+        self._covering: dict = {}
+        self._delays: dict = {}
+        self._src_state: dict = {}            # source id -> (state, since ms)
+        self._missed: dict = {}
+        self._state_part = None               # the slow half of the view; None = to be made again
+        self._places_of = None
+        self._night = None                    # the date of the last nightly look at the directions
+        self._checked_ms = None
+        self._step_ms = None
 
     def attach_map(self, actions, learning, mqtt) -> None:
         """Before ``start``: part B's objects and the ``MqttIO`` (for ``set_extra``)."""
@@ -45,14 +102,32 @@ class MapLayer(ExplainLayer):
         self._map_safe(self._load_map, now_ms)
         self._map_safe(self.actions.start)
 
+    def bind(self, core_call, learner) -> None:
+        super().bind(core_call, learner)
+        self._map_safe(self._attach)
+
+    def save(self, now_ms: int) -> None:
+        super().save(now_ms)
+        self._map_safe(self._save_sources)
+
     def shutdown(self, now_ms: int) -> None:
         self._map_safe(self.actions.stop)
+        self._map_safe(self.mpub.update, {}, self.actions.paused)          # nobody watches the zones any more
         super().shutdown(now_ms)
 
     def reset(self) -> None:
         """'Forget all learned data': the map stays, what was learned about it goes."""
         super().reset()
         self._map_safe(self.learning.reset)
+        self._map_safe(self._forget_map)
+
+    # ------------------------------------------------------------ announcements
+    def discovery(self) -> list:
+        return super().discovery() + (self._map_safe(self.mpub.discovery) or [])
+
+    def republish(self, now_ms: int) -> None:
+        super().republish(now_ms)
+        self._map_safe(self.mpub.update, self._zones, self.actions.paused, True)
 
     # ------------------------------------------------------------ time and messages
     def on_event(self, ev, now_ms: int) -> list:
@@ -83,28 +158,436 @@ class MapLayer(ExplainLayer):
         self._map_safe(self.learning.set_map, doc, now_ms)     # first: the sources are configured with its overrides
         self._map_safe(self.actions.set_map, doc, now_ms)
 
-    # ------------------------------------------------------------ part A's own work: stubs
+    # ------------------------------------------------------------ start
     def _load_map(self, now_ms: int) -> None:
         """``MapStore.load`` -> ``_set_doc``, sources, extra topics, entities."""
+        doc = self.store.load(self._check_stored) if self.store is not None else None
+        if doc is not None:
+            data = self.store.load_sources()
+            self.poses = poseest.PoseTracker(data.get("poses"))
+            self._bring(self._with_prefix(doc), now_ms, data.get("units"))
+        self._make_view(now_ms)
 
+    @staticmethod
+    def _check_stored(doc: dict):
+        """The stored map as it is valid today. The prefix of the app's own radar follows the options, so it is no reason to refuse a map."""
+        own = next((s.get("node_prefix") for s in doc.get("sources") or () if isinstance(s, dict) and s.get("attached") is True), "")
+        clean, issues = mapmodel.validate(doc, doc, own if isinstance(own, str) else "")
+        if clean is None:
+            log.warning("the stored map is not valid: %s", "; ".join("%s %s" % (i.path, i.code) for i in issues if i.level == "error")[:300])
+        return clean
+
+    def _with_prefix(self, doc: dict) -> dict:
+        return {**doc, "sources": [{**s, "node_prefix": self.node_prefix} if s["attached"] else s for s in doc["sources"]]}
+
+    # ------------------------------------------------------------ a document comes into force
+    def _bring(self, doc, now_ms: int, units=None) -> None:
+        self._set_doc(doc, now_ms)
+        self._configure(now_ms, units)
+        self.mpub.set_doc(doc)
+        self._set_topics()
+
+    def _configure(self, now_ms: int, units=None) -> None:
+        """Gives the sources and the fusion what is in force: drawn poses with the estimates, learned delays, ignore areas."""
+        doc = self.doc
+        self._state_part = None
+        if doc is None:
+            self.sources = {}
+            self._attach()
+            self._map_clear()
+            self.fusion.configure([], {}, {})
+            return
+        fl = doc["floor"]
+        self._floor = mapgeom.Floor(fl) if fl is not None else None
+        self._spot = hashlib.sha256(fl["bits_b64"].encode("ascii")).hexdigest()[:12] + "/%d" % fl["w"] if fl is not None else ""
+        ov = self.learning.overrides()
+        self._ov_version = ov.version
+        self._delays = {z["id"]: int(ov.delays.get(z["id"], z["leave"].get("after_s", mapmodel.NEW_LEAVE["after_s"]))) for z in doc["zones"]}
+        types, params = registry(), getattr(self.learner, "p", None) or DEFAULT_PARAMS
+        old, self.sources, fresh = self.sources, {}, []
+        for s in doc["sources"]:
+            src = old.get(s["id"])
+            if src is None or (src.TYPE, src.attached) != (s["type"], s["attached"]) or src.cfg["node_prefix"] != s["node_prefix"]:
+                src = types[s["type"]](s["id"], s["attached"], params, self.p6params, self.time_model)
+                fresh.append(src)
+            self.sources[s["id"]] = src
+        self.poses.keep(self.sources)
+        self._attach()
+        given: dict = {}
+        for s in doc["sources"]:
+            cfg = {**s, "pose": self.poses.in_force(s["id"], s["pose"])}
+            src = self.sources[s["id"]]
+            area = src.coverage(cfg)
+            zones = [z for z in doc["zones"] if s["enabled"] and (
+                s["id"] in z["sources"] if z["sources"] != "auto" else mapgeom.cover_share(z["poly_cm"], area) >= COVER_MIN)]
+            src.configure(cfg, zones, self._floor, self._delays, tuple(ov.ignore.get(s["id"], ())))
+            if src in fresh and units:
+                src.load(units.get(s["id"]))
+            for zid in src.votes():
+                given.setdefault(zid, []).append(s["id"])
+        self._covering = {z["id"]: tuple(given.get(z["id"], ())) for z in doc["zones"]}
+        self.fusion.configure(doc["zones"], self._covering, self._delays)
+        self._src_state = {k: v for k, v in self._src_state.items() if k in self.sources}
+        self._zones = {zid: self._zones.get(zid) or ZoneNow(zid, "starting" if by else "no_sensor", None, delay_s=self._delays[zid],
+                                                            why="The zone starts in a few seconds.") for zid, by in self._covering.items()}
+
+    def _attach(self) -> None:
+        """The learner's radar is read through a tap; 'Forget all' makes a new learner without taps."""
+        if self.learner is None or not hasattr(self.learner, "taps"):
+            return
+        own = [s for s in self.sources.values() if s.attached]
+        for s in own:
+            if s.learner is not self.learner:
+                s.attach(self.learner, self._source)
+        self.learner.taps = own
+
+    def _set_topics(self) -> None:
+        if self.mqtt is None:
+            return
+        taken = {t for t, _ in self.topics.subscriptions()}
+        extra = []
+        for s in self.sources.values():
+            topics = s.topics()
+            if any(t.topic in taken for t in topics):           # the option 'node_prefix' was changed to this node
+                log.warning("sensor %s uses the node of the app's own radar and gets no data", s.id)
+                continue
+            extra += topics
+        if self.doc is not None:
+            extra.append(ExtraTopic(M.ACTIONS_SET, "map", "actions", 1, 16))
+        if self._scan_until is not None:
+            extra.append(ExtraTopic(M.SCAN, "scan", "frames", 0, 4096))
+        self.mqtt.set_extra(extra)
+
+    def _save_sources(self) -> None:
+        if self.store is None or self.doc is None:
+            return
+        units = {sid: d for sid, s in self.sources.items() for d in (s.export(),) if d is not None}
+        self.store.save_sources({"schema": 1, "poses": self.poses.export(), "units": units})
+
+    def _forget_map(self) -> None:
+        self.poses = poseest.PoseTracker()
+        for s in self.sources.values():
+            s.forget()
+        if self.doc is not None:
+            self._configure(self._clock_ms())
+            self._save_sources()
+
+    # ------------------------------------------------------------ messages
     def _source_message(self, msg: SourceMessage, now_ms: int) -> None:
         """To the source ``msg.key``; key "scan": a prefix was seen; key "map": the switch 'Zone actions'."""
+        if msg.key == "scan":
+            prefix = msg.topic.rsplit("/radar/", 1)[0]
+            if self._scan_until is not None and prefix not in self._found and len(self._found) < 50:
+                self._found[prefix] = "ld2454"
+                self._state_part = None
+        elif msg.key == "map":
+            text = msg.payload.decode("utf-8", "replace").strip().upper()
+            if not msg.retain and text in ("ON", "OFF"):
+                self.actions.set_paused(text == "OFF")
+                self.mpub.update(self._zones, self.actions.paused)
+        elif msg.key in self.sources:
+            self.sources[msg.key].on_message(msg, now_ms)
 
+    # ------------------------------------------------------------ once a second
     def _map_step(self, now_ms: int) -> tuple:
         """([MapZoneEvent], {zone id: ZoneNow}, [HiddenSpell], [TrackSummary]) of this second; publishes, makes ``self.view``."""
-        return [], {}, [], []
+        if self._scan_until is not None and now_ms >= self._scan_until:
+            self._scan_until = None
+            self._state_part = None
+            self._set_topics()
+        if self.doc is None:
+            self.mpub.update({}, False)                      # removals that could not be sent yet
+            self._make_view(now_ms)
+            return [], {}, [], []
+        if self.learning.overrides().version != self._ov_version:
+            self._configure(now_ms)
+        self._look_at_directions(now_ms)
+        states = {}
+        for sid, s in self.sources.items():
+            s.tick(now_ms)
+            states[sid] = s.now(now_ms)
+            self._note_source(states[sid], now_ms)
+        self._note_unseen(states, now_ms)
+        events, zones = self.fusion.step(now_ms, {sid: s.votes() for sid, s in self.sources.items()})
+        spells, tracks = [], []
+        for s in self.sources.values():
+            a, b = s.drain()
+            spells += a
+            tracks += b
+        self._zones = {zid: replace(z, why=self._why(zid, z, states, now_ms)) for zid, z in zones.items()}
+        for ev in events:
+            self._note_event(ev)
+        self._note_missed(now_ms)
+        self.mpub.update(self._zones, self.actions.paused)
+        self._make_view(now_ms, states)
+        return events, self._zones, spells, tracks
 
+    def _note_unseen(self, states: dict, now_ms: int) -> None:
+        """Somebody one sensor sees where another live one covers the place and sees nobody: evidence for part B's ignore areas."""
+        secs, self._step_ms = 0 if self._step_ms is None else min(2, max(0, round((now_ms - self._step_ms) / 1000.0))), now_ms
+        live = {sid: s.people() for sid, s in self.sources.items() if states[sid].state == "live"}
+        if not secs or len(live) < 2:
+            return
+        for sid, people in live.items():
+            alone = [p.track for p in people if any(
+                mapgeom.point_in_poly(p.x_cm, p.y_cm, self.sources[o].sector())
+                and all((p.x_cm - q.x_cm) ** 2 + (p.y_cm - q.y_cm) ** 2 > (100 * MERGE_M) ** 2 for q in others)
+                for o, others in live.items() if o != sid)]
+            if alone:
+                self.sources[sid].note_unseen(alone, secs)
+
+    # ------------------------------------------------------------ directions
+    def _look_at_directions(self, now_ms: int) -> None:
+        t = self.time_model.local(now_ms)
+        due = t.sec_of_day >= NIGHT_S
+        if self._night is None:
+            self._night = t.date_ord if due else t.date_ord - 1
+        if due and t.date_ord > self._night:
+            self._night = t.date_ord
+            for s in self.sources.values():
+                s.nightly(now_ms)
+            self._estimate(list(self.sources), now_ms, True)
+            self._save_sources()
+        elif self._checked_ms is None or now_ms - self._checked_ms >= CHECK_AGAIN_MS:
+            self._checked_ms = now_ms
+            open_ = [sid for sid in self.sources for e in (self.poses.estimate_of(sid),) if e is None or e.status == "too_little"]
+            if open_:
+                self._estimate(open_, now_ms, False)
+
+    def _spot_of(self, s: dict) -> str:
+        return "%d,%d,%s" % (s["pose"]["x_cm"], s["pose"]["y_cm"], self._spot)
+
+    def _estimate(self, sids: list, now_ms: int, nightly: bool) -> None:
+        changed = False
+        for s in self.doc["sources"]:
+            src = self.sources.get(s["id"])
+            if s["id"] not in sids or src is None or not src.HAS_POSITIONS or not s["enabled"]:
+                continue
+            pose = s["pose"]
+            est = poseest.estimate(src.heat("walk"), self._floor, pose["x_cm"], pose["y_cm"], now_ms,
+                                   pose["mirror"] if pose["mirror_mode"] == "hand" else None)
+            adj = self.poses.update(s["id"], est, pose, now_ms, nightly, s["name"], self._spot_of(s))
+            if adj is not None:
+                changed = True
+                if self.poses.turned(adj.id):
+                    self._map_safe(self.learning.on_source_moved, s["id"], now_ms)
+        self._state_part = None
+        if changed:
+            self._configure(now_ms)
+            self._save_sources()
+
+    # ------------------------------------------------------------ words
+    def _name(self, sid: str) -> str:
+        return next((s["name"] for s in self.doc["sources"] if s["id"] == sid), sid)
+
+    def _zone_name(self, zid: str) -> str:
+        return next((z["name"] for z in self.doc["zones"] if z["id"] == zid), zid)
+
+    def _names(self, sids) -> str:
+        return names_of([self._name(s) for s in sids])
+
+    def _note(self, ms: int, kind: str, text: str, why: str = "", zone=None, source=None, level: str = "info") -> None:
+        self._log_n += 1
+        self._log.append(LogEntry("a%d" % self._log_n, ms, kind, text, why, zone, source, level))
+
+    def _why(self, zid: str, z, states: dict, now_ms: int) -> str:
+        cover = self._covering.get(zid, ())
+        infos = {sid: self.sources[sid].explain(zid) for sid in cover}
+        if z.state == "no_sensor":
+            out = "No sensor covers this zone. Its actions do not run."
+        elif not z.valid:
+            bad = [sid for sid in cover if states[sid].state != "live"]
+            if z.state == "starting" and not any(states[s].state in BAD for s in bad):
+                out = "Waiting for the first data from %s." % self._names(cover)
+            elif bad:
+                words = {"silent": "is silent", "offline": "is offline", "off": "is switched off", "warming_up": "is warming up"}
+                out = "%s and no other sensor covers this zone. Nothing is switched because of it." % names_of(
+                    ["%s %s" % (self._name(s), words.get(states[s].state, "has sent no data yet")) for s in bad])
+            else:
+                out = "The zone starts in a few seconds."
+        elif z.state == "occupied":
+            what = "Someone has" if z.people < 2 else "%d people; someone has" % z.people
+            out = "%s been inside for %s (seen by %s)." % (what, span((now_ms - z.since_ms) / 1000.0), self._names(z.sources))
+        elif z.state == "held":
+            gone = [s for s in z.sources if states[s].state != "live"]
+            left = span(z.left_s or 0)
+            if gone:
+                out = "%s went silent while someone was inside; the zone stays on for %s more." % (self._names(gone), left)
+            else:
+                lost = [infos[s]["lost_s"] for s in z.sources if s in infos and infos[s].get("lost_s") is not None]
+                out = "Nobody is visible now%s. People who sit still are often not seen, so the zone stays on for %s more." % (
+                    "; last seen %s ago" % span(min(lost)) if lost else "", left)
+        else:
+            out = "Nobody inside since %s." % self.hhmm(z.since_ms)
+        ran = self.actions.last_run_text(zid)
+        return "%s %s" % (out, ran) if ran else out
+
+    def _note_event(self, ev) -> None:
+        name, who = self._zone_name(ev.zone), self._names(ev.sources)
+        if ev.kind == "enter":
+            self._note(ev.at_ms, "entered", "%s: someone came in" % name, "Seen by %s." % who, ev.zone, ev.sources[0] if len(ev.sources) == 1 else None)
+            return
+        why = {"edge": "%s saw the last person walk out." % who, "door": "%s saw the last person leave through a door." % who,
+               "hold_expired": "Nobody was seen inside for %s (%s)." % (span(self._delays[ev.zone]), who)}.get(ev.via, "Nobody is inside any more.")
+        self._note(ev.at_ms, "left", "%s: empty" % name, why, ev.zone, ev.sources[0] if len(ev.sources) == 1 else None)
+
+    def _note_missed(self, now_ms: int) -> None:
+        for zid, z in self._zones.items():
+            for sid in self._covering[zid]:
+                miss = self.sources[sid].explain(zid).get("missed")
+                told = self._missed.get(zid)
+                if miss is None or (told is not None and miss[0] <= told[0]):
+                    continue
+                self._missed[zid] = (miss[0], miss[0] if told is None or miss[0] - told[1] >= MISSED_MS else told[1])
+                if z.state == "free" and self._missed[zid][1] == miss[0] and now_ms - miss[0] < MISSED_MS:
+                    fast = miss[1] == "fast"
+                    self._note(miss[0], "missed", "%s: %s, not counted" % (self._zone_name(zid), "walked through" if fast else "touched"),
+                               "Too fast to count: a zone needs someone who slows down." if fast else
+                               "Inside for a moment only: a zone needs 3 of 10 measurements in a row inside.", zid, sid)
+
+    def _note_source(self, n, now_ms: int) -> None:
+        old = self._src_state.get(n.id)
+        if old is None:
+            self._src_state[n.id] = (n.state, now_ms, False)
+            return
+        state, since, told = old
+        if n.state == state:
+            return
+        name = self._name(n.id)
+        if n.state in BAD:
+            what = {"silent": "%s went silent", "offline": "%s went offline", "off": "%s was switched off"}[n.state] % name
+            self._note(now_ms, "source", what, n.why, None, n.id, "info" if n.state == "off" else "warning")
+            told = True
+        elif n.state == "live" and told:
+            self._note(now_ms, "source", "%s is back" % name, "", None, n.id)
+            told = False
+        self._src_state[n.id] = (n.state, now_ms, told)
+
+    def _problems(self, states: dict, now_ms: int) -> list:
+        out = []
+        for sid, n in states.items():
+            since = self._src_state.get(sid, (n.state, now_ms))[1]
+            if n.state == "silent" and n.last_ms is not None:
+                since = min(since, n.last_ms)
+            if n.state not in ("silent", "offline", "waiting") or now_ms - since < PROBLEM_MS:
+                continue
+            what = {"silent": "%s has been silent for %s.", "offline": "The board of %s has been offline for %s.",
+                    "waiting": "%s has sent nothing for %s."}[n.state]
+            out.append({"id": "source-" + sid, "text": what % (self._name(sid), span((now_ms - since) / 1000.0)), "why": n.why, "zone": None,
+                        "source": sid, "level": "warning"})
+        for zid, z in self._zones.items():
+            if z.state == "no_sensor":
+                out.append({"id": "zone-" + zid, "text": "No sensor covers the zone %s." % self._zone_name(zid),
+                            "why": "Move the zone or a sensor, or choose the sensor by hand in the zone's settings.", "zone": zid, "source": None,
+                            "level": "warning"})
+        for sid in states:
+            e = self.poses.estimate_of(sid)
+            if e is not None and e.status == "no_fit":
+                out.append({"id": "pose-" + sid, "text": "The position or direction of %s does not fit the map." % self._name(sid), "why": e.text,
+                            "zone": None, "source": sid, "level": "warning"})
+        return out
+
+    # ------------------------------------------------------------ what the page's threads read
+    def _make_view(self, now_ms: int, states=None) -> None:
+        doc = self.doc
+        if self._state_part is None or self._places_of is not self._zviews:
+            self._state_part = self._slow_part()
+            self._places_of = self._zviews
+        live = {"rev": doc["rev"] if doc is not None else 0, "sources": [], "people": [], "zones": [], "activity": [e.json() for e in self._log],
+                "adjusted": [a.json() for a in self.poses.adjustments()], "problems": []}
+        if doc is not None:
+            states = states if states is not None else {sid: s.now(now_ms) for sid, s in self.sources.items()}
+            live["sources"] = [{"id": n.id, "state": n.state, "last_ms": n.last_ms, "why": n.why} for n in states.values()]
+            seen = [p for sid, s in self.sources.items() if states[sid].state == "live" for p in s.people()]
+            live["people"] = [{"x_cm": int(round(sum(p.x_cm for p in g) / len(g))), "y_cm": int(round(sum(p.y_cm for p in g) / len(g))),
+                               "sources": sorted({p.source for p in g})} for g in clusters(seen)]
+            live["zones"] = [{"id": z.zone, "state": z.state, "people": z.people, "since_ms": z.since_ms, "left_s": z.left_s,
+                              "sources": list(z.sources), "delay_s": z.delay_s, "why": z.why} for z in self._zones.values()]
+            live["problems"] = self._problems(states, now_ms)
+        self.view = {"doc": doc, "state": self._state_part, "live": live}
+
+    def _slow_part(self) -> dict:
+        doc = self.doc
+        used = {s["node_prefix"]: s["id"] for s in doc["sources"]} if doc is not None else {}
+        found = {self.node_prefix: "ld2454", **self._found}
+        out = {"rev": 0, "map": None, "picture": None, "sources": [], "scanning": self._scan_until is not None, "zones_info": {},
+               "learned_places": [], "found": [{"node_prefix": p, "type": t, "attached": p == self.node_prefix, "used_by": used.get(p)}
+                                               for p, t in found.items()]}
+        if doc is None:
+            return out
+        sha = doc["picture"]["sha"]
+        out.update({"rev": doc["rev"], "map": doc, "picture": {"sha": sha, "url": "./picture.png?v=" + sha}})
+        ids = entity_ids(doc)
+        for sid, s in self.sources.items():
+            est = self.poses.estimate_of(sid)
+            pose = s.cfg["pose"]
+            out["sources"].append({"id": sid, "pose": {k: pose[k] for k in ("x_cm", "y_cm", "heading_deg", "mirror")},
+                                   "estimate": est.json() if est is not None else None, "sector_cm": s.sector(), "has_positions": s.HAS_POSITIONS,
+                                   "ignore": [{"id": a.id, "x_m": a.x_m, "y_m": a.y_m, "r_m": a.r_m}
+                                              for a in self.learning.overrides().ignore.get(sid, ())]})
+        for z in doc["zones"]:
+            out["zones_info"][z["id"]] = {"entity_id": ids[z["id"]], "area_m2": round(mapgeom.poly_area_m2(z["poly_cm"]), 1),
+                                          "covered_by": list(self._covering.get(z["id"], ())), "delay_s": self._delays[z["id"]]}
+        own = next((s for s in self.sources.values() if s.attached), None)
+        if own is not None:
+            for v in self._zviews:
+                poly = [mapgeom.to_map(own.cfg["pose"], x / 100.0, y / 100.0) for x, y in v.poly_cm]
+                out["learned_places"].append({"id": v.id, "name": v.name, "poly_cm": [[int(round(x)), int(round(y))] for x, y in poly]})
+        return out
+
+    def heat(self, sid: str, kind: str):
+        """On the worker. None: no such sensor, or one without positions."""
+        s = self.sources.get(sid)
+        return {"cell_cm": s.HEAT_CELL_CM, "cells": s.heat(kind)} if s is not None and s.HAS_POSITIONS else None
+
+    # ------------------------------------------------------------ changes, called through ``workercall``
     def apply_map(self, doc: dict, base_rev: int, force: bool, now_ms: int) -> tuple:
-        """On the worker, called through ``workercall``: checks ``rev``, stores, brings into force. (True, stored document) or
-        (False, the document in force) at a conflict."""
-        raise NotImplementedError
+        """Checks ``rev``, stores, brings into force. (True, stored document) or (False, the document in force) at a conflict. OSError
+        when it cannot be stored: nothing has changed then."""
+        old = self.doc
+        rev = old["rev"] if old is not None else 0
+        if base_rev != rev and not force:
+            return False, old
+        new = {**doc, "rev": rev + 1}
+        for k in ("next_zone", "next_source"):
+            new[k] = max(doc[k], old[k] if old is not None else 1)
+        if self.store is None:
+            raise OSError("no data folder")
+        self.store.save(new)
+        spots = {s["id"]: self._spot_of(s) for s in old["sources"]} if old is not None else {}
+        self._bring(self._with_prefix(new), now_ms)
+        moved = [s["id"] for s in new["sources"] if spots.get(s["id"]) != self._spot_of(s) or self.poses.estimate_of(s["id"]) is None
+                 or s != next((o for o in old["sources"] if o["id"] == s["id"]), None)]
+        if moved:
+            self._map_safe(self._estimate, moved, now_ms, False)
+        self._map_safe(self._save_sources)
+        self._make_view(now_ms)
+        return True, self.doc
 
     def delete_map(self, base_rev: int, now_ms: int) -> bool:
-        raise NotImplementedError
+        """False: the map is another one by now."""
+        if self.doc is None:
+            return base_rev == 0
+        if base_rev != self.doc["rev"]:
+            return False
+        self.store.delete()
+        self.poses = poseest.PoseTracker()
+        self._bring(None, now_ms)
+        self._make_view(now_ms)
+        return True
 
     def undo_pose(self, adjustment_id: str, now_ms: int) -> bool:
-        raise NotImplementedError
+        if self.doc is None or not self.poses.undo(adjustment_id):
+            return False
+        self._configure(now_ms)
+        self._map_safe(self._save_sources)
+        self._make_view(now_ms)
+        return True
 
-    def scan(self, now_ms: int) -> None:
-        """Looks for other nodes for 10 s."""
-        raise NotImplementedError
+    def scan(self, now_ms: int) -> int:
+        """Looks for other nodes for 10 s; the time it ends."""
+        self._scan_until = now_ms + SCAN_MS
+        self._state_part = None
+        self._set_topics()
+        self._make_view(now_ms)
+        return self._scan_until

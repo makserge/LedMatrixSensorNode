@@ -1,0 +1,687 @@
+"""A made-up flat with two radars, end to end: HTTP answers, the real service, a fake broker, two simulated nodes.
+
+People walk in map centimetres; every node turns what is in its sector into its own coordinates (with its own mirroring) and sends real
+payloads. Nothing here comes from a real flat."""
+import json
+import math
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from unittest import mock
+
+from radar_zone_learner.core import Learner, mapgeom
+from radar_zone_learner.core.maptypes import IgnoreArea, Issue, Overrides, SourceMessage
+from radar_zone_learner.core.params import DEFAULT_PARAMS
+from radar_zone_learner.core.types import FixedOffsetTime
+from radar_zone_learner.shell import maplayer
+from radar_zone_learner.shell.editor_wiring import wire_editor
+from radar_zone_learner.shell.maplayer import MapLayer
+from radar_zone_learner.shell.webpage import PageServer
+from replay.batcher import Batcher, format_frames
+from tests import editor_fixtures as F
+from tests.p7s_harness import P7Harness
+
+
+class Node:
+    """A board with an LD2454: 10 frames a second, a payload twice a second."""
+
+    def __init__(self, rig, prefix, pose, boot="000000a1"):
+        self.rig, self.prefix, self.pose, self.boot = rig, prefix, dict(pose), boot
+        self.on = self.powered = True
+        self.send = rig.client.fire_message
+        self.t0, self.seq, self.b = rig.clock.mono - 60, 0, Batcher(60_000)
+        self.next = 60_000
+
+    def sees(self, x_cm, y_cm):
+        x, y = mapgeom.to_radar(self.pose, x_cm, y_cm)
+        return (x, y) if y > 0 and math.hypot(x, y) <= 6 and abs(math.degrees(math.atan2(x, y))) <= 60 else None
+
+    def step(self, people):
+        now = int((self.rig.clock.mono - self.t0) * 1000)
+        while self.next <= now:
+            t = self.rig.clock.mono - (now - self.next) / 1000.0 - self.rig.zero
+            targets = []
+            for i, p in enumerate(people):
+                at = p(t)
+                xy = self.sees(*at) if at is not None and self.powered else None
+                if xy is not None:
+                    targets.append((i, int(xy[0] * 1000), int(xy[1] * 1000), 0))
+            self.b.add(self.seq, self.next, tuple(targets), self.next)
+            self.seq += 1
+            self.next += 100
+        batch = self.b.close(now)
+        if self.on:
+            args = (1, 1 if any(p(self.rig.t) for p in people) else 0, 3, "A") if self.powered else (None, None, 0, "N")
+            payload = format_frames(batch, now, self.boot, *args)
+            self.send(self.prefix + "/radar/ld2454/frames", payload.encode())
+
+
+def walk(*points, speed=100.0, stay=0.0, start=0.0):
+    """A person: through ``points`` (cm) at ``speed`` cm/s from ``start``, then stays for ``stay`` s and is gone."""
+    legs, t = [], start
+    for a, b in zip(points, points[1:]):
+        d = math.dist(a, b) / speed
+        legs.append((t, t + d, a, b))
+        t += d
+    end = t + stay
+
+    def at(now):
+        if now < start or now > end:
+            return None
+        for t0, t1, a, b in legs:
+            if now <= t1:
+                f = (now - t0) / (t1 - t0)
+                return a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f
+        return points[-1]
+    at.end = end
+    return at
+
+
+class RecordingActions:
+    """Part B's runner, reduced to what it was told."""
+    def __init__(self):
+        self.paused, self.events, self.docs, self.zones = False, [], [], {}
+
+    def start(self): pass
+    def stop(self): pass
+    def set_map(self, doc, now_ms): self.docs.append(doc)
+    def on_events(self, events, now_ms): self.events += events
+    def tick(self, now_ms, zones): self.zones = zones
+    def set_paused(self, on): self.paused = on
+    def last_run_text(self, zone): return ""
+
+
+class RecordingLearning(RecordingActions):
+    def __init__(self):
+        super().__init__()
+        self.over, self.spells, self.tracks, self.moved, self.resets = Overrides(), [], [], [], 0
+
+    def on_spells(self, s): self.spells += s
+    def on_tracks(self, t): self.tracks += t
+    def on_source_moved(self, source, now_ms): self.moved.append(source)
+    def tick(self, now_ms): pass
+    def overrides(self): return self.over
+    def adjustments(self): return ()
+    def activity(self): return ()
+    def undo(self, i, now_ms): return False
+    def reset(self): self.resets += 1
+
+
+class CheckedActions:
+    """Part B's side of a save."""
+    def check_zones(self, doc, old): return doc, []
+
+
+class FlatRig(P7Harness):
+    layer_class = MapLayer
+
+    def make_learner(self):
+        return Learner(DEFAULT_PARAMS, FixedOffsetTime(0))
+
+    def wire(self):
+        self.http = wire_editor(self.layer, self.mqtt, self.events, self.settings, FixedOffsetTime(0),
+                                clock_ms=self.clock.clock_ms, monotonic=self.clock.monotonic)
+        self.api = self.http.map_api
+        self.worker_call = self.api.call
+        self.api.call = lambda fn, *a: fn(*a)                    # the tests are the worker thread
+        self.api.actions_api = CheckedActions()
+        self.act, self.learn = RecordingActions(), RecordingLearning()
+        self.layer.attach_map(self.act, self.learn, self.mqtt)
+
+    def setUp(self):
+        super().setUp()
+        self.clock.wall_ms = 1_767_571_200_000 + 12 * 3600 * 1000
+        self.wire()
+        errors = mock.patch.object(maplayer.log, "exception", side_effect=lambda *a: self.fail("contained error: %s" % (a,)))
+        errors.start()                                           # what ``_map_safe`` would only log
+        self.addCleanup(errors.stop)
+        self.zero = self.clock.mono
+        self.nodes, self.people = [], []
+
+    @property
+    def t(self):
+        return self.clock.mono - self.zero
+
+    def boot(self):
+        self.svc.start()
+        self.connect()
+
+    def run_s(self, seconds):
+        for _ in range(int(round(seconds * 2))):
+            self.clock.advance(0.5)
+            for n in self.nodes:
+                n.step(self.people)
+            self.svc.step(0)
+            self.pump()
+
+    def enter(self, *people):
+        """These people exist from now on (their times start at 0 = now)."""
+        t0 = self.t
+        self.people = [lambda t, p=p: p(t - t0) for p in people]
+
+    def flat(self):
+        """The living room has two radars that look at each other; the second one is mirrored."""
+        doc = F.example_map()
+        doc["sources"][0]["node_prefix"] = self.settings.node_prefix
+        doc["sources"][0]["pose"].update(heading_mode="hand", mirror_mode="hand")
+        doc["sources"][1].update(name="Window radar")
+        doc["sources"][1]["pose"].update(x_cm=640, y_cm=280, heading_deg=270, mirror=True, mirror_mode="hand")
+        doc["zones"] = [dict(doc["zones"][0], id="new1", name="Sofa", poly_cm=[[200, 150], [400, 150], [400, 280], [200, 280]]),
+                        dict(doc["zones"][0], id="new2", name="Desk", poly_cm=[[700, 600], [900, 600], [900, 700], [700, 700]])]
+        for z in doc["zones"]:
+            z["leave"] = dict(z["leave"], after_s=20)
+        return doc
+
+    def save(self, doc, rev=None, force=False):
+        doc = dict(doc)
+        up = self.api.put_picture(F.example_png())
+        self.assertEqual(up.status, 200)
+        doc["picture"] = dict(doc["picture"], sha=up.body["sha"])
+        return self.api.save({"rev": self.layer.doc["rev"] if rev is None and self.layer.doc else rev or 0, "force": force, "map": doc})
+
+    def start_flat(self, change=None):
+        self.boot()
+        doc = self.flat()
+        if change:
+            change(doc)
+        r = self.save(doc)
+        self.assertEqual((r.status, r.body.get("text")), (200, None))
+        self.nodes = [Node(self, s["node_prefix"], s["pose"], "000000a%d" % i) for i, s in enumerate(doc["sources"])]
+        for n in self.nodes:
+            self.client.fire_message(n.prefix + "/sensors/status", b"online", retain=True)
+        self.run_s(8)
+
+    def zone(self, zid="m0001"):
+        return next(z for z in self.api.live()["zones"] if z["id"] == zid)
+
+    def kinds(self, zid="m0001"):
+        return [e.kind for e in self.act.events if e.zone == zid]
+
+    def mqtt_last(self, topic):
+        pubs = self.client.published_to(topic)
+        v = pubs[-1][1] if pubs else None
+        return v.decode() if isinstance(v, bytes) else v
+
+
+SIT = ((60, 215), (300, 215))
+
+
+class FlatTest(FlatRig, unittest.TestCase):
+    def tearDown(self):
+        self.assertEqual((self.svc.shell_errors, self.svc.core_errors, getattr(self.learner, "tap_errors", 0)), (0, 0, 0))
+
+    def test_overlap_is_one_person_and_two_are_two(self):
+        self.start_flat()
+        self.assertEqual([s["state"] for s in self.api.live()["sources"]], ["live", "live"], self.api.live()["sources"])
+        self.assertEqual(self.zone()["state"], "free")
+        self.enter(walk(*SIT, stay=60))
+        self.run_s(12)
+        z = self.zone()
+        self.assertEqual((z["state"], z["people"], z["sources"]), ("occupied", 1, ["s1", "s2"]))
+        people = self.api.live()["people"]
+        self.assertEqual(len(people), 1)
+        self.assertEqual(people[0]["sources"], ["s1", "s2"])
+        self.assertLess(math.dist((people[0]["x_cm"], people[0]["y_cm"]), (300, 215)), 25)            # the mirrored one agrees
+        self.enter(walk((300, 215), (300, 215.1), stay=60), walk((60, 215), (390, 170), stay=60))
+        self.run_s(12)
+        self.assertEqual((self.zone()["people"], len(self.api.live()["people"])), (2, 2))
+        self.assertEqual(self.kinds(), ["enter"])
+        self.assertEqual(self.mqtt_last("radar_zones/map/m0001/people"), "2")
+
+    def test_a_radar_with_the_wrong_mirroring_would_show_two(self):
+        self.start_flat()
+        self.nodes[1].pose["mirror"] = False                         # the board is not mounted as drawn
+        self.enter(walk((60, 215), (300, 165), stay=60))
+        self.run_s(12)
+        self.assertEqual(len(self.api.live()["people"]), 2)
+
+    def test_leaving_runs_after_the_delay_and_the_event_carries_it(self):
+        self.start_flat()
+        self.enter(walk((60, 215), (300, 215), (300, 400), (300, 520), stay=300))
+        self.run_s(3)
+        self.assertEqual(self.kinds(), ["enter"])
+        self.run_s(40)
+        self.assertEqual(self.kinds(), ["enter", "leave"])
+        e = self.act.events[-1]
+        self.assertEqual((e.via, e.due_ms - e.at_ms), ("edge", 20_000))
+        self.assertEqual(self.zone()["state"], "free")
+
+    def test_somebody_who_vanishes_is_held_for_the_delay(self):
+        self.start_flat()
+        self.enter(walk(*SIT, stay=10))
+        self.run_s(18)
+        z = self.zone()
+        self.assertEqual(z["state"], "held")
+        self.assertLessEqual(z["left_s"], 20)
+        self.assertIn("Nobody is visible now", z["why"])
+        self.run_s(25)
+        self.assertEqual((self.zone()["state"], self.act.events[-1].via), ("free", "hold_expired"))
+        self.assertEqual(self.act.events[-1].due_ms, self.act.events[-1].at_ms)
+
+    def test_a_silent_radar_neither_clears_nor_holds(self):
+        self.start_flat()
+        self.enter(walk(*SIT, stay=60))
+        self.run_s(12)
+        self.nodes[1].on = False                                     # one goes silent while the other still sees the person
+        self.run_s(30)
+        z = self.zone()
+        self.assertEqual((z["state"], z["sources"], self.kinds()), ("occupied", ["s1"], ["enter"]))
+        self.assertEqual(self.api.live()["sources"][1]["state"], "silent")
+        self.run_s(70)                                               # gone at 60 s: the silent one must not hold the zone
+        self.assertEqual((self.zone()["state"], self.kinds()), ("free", ["enter", "leave"]))
+        self.assertIn("source-s2", [p["id"] for p in self.api.live()["problems"]])
+
+    def test_the_only_one_that_saw_it_goes_silent(self):
+        def narrow(doc):
+            doc["zones"][0]["sources"] = ["s1", "s2"]
+        self.start_flat(narrow)
+        self.nodes[0].sees = lambda x, y: None                       # it lives and sees nobody, ever
+        self.enter(walk(*SIT, stay=600))
+        self.run_s(12)
+        self.assertEqual(self.zone()["sources"], ["s2"])
+        self.nodes[1].on = False
+        self.run_s(17)
+        self.assertEqual(self.zone()["state"], "held")               # not cleared at once by the other one
+        self.assertIn("went silent while someone was inside", self.zone()["why"])
+        self.run_s(25)
+        self.assertEqual((self.zone()["state"], self.kinds()), ("free", ["enter", "leave"]))
+
+    def test_all_silent_is_unavailable_without_an_event(self):
+        self.start_flat()
+        self.enter(walk(*SIT, stay=600))
+        self.run_s(12)
+        for n in self.nodes:
+            n.on = False
+        self.run_s(60)
+        self.assertEqual((self.zone()["state"], self.kinds()), ("unavailable", ["enter"]))
+        self.assertEqual(self.mqtt_last("radar_zones/map/m0001/availability"), "offline")
+        self.assertIn("Nothing is switched because of it", self.zone()["why"])
+        for n in self.nodes:
+            n.on = True
+        self.run_s(12)
+        self.assertEqual((self.zone()["state"], self.kinds()), ("occupied", ["enter"]))               # taken as it is, silently
+        self.assertEqual(self.mqtt_last("radar_zones/map/m0001/availability"), "online")
+
+    def test_offline_and_switched_off(self):
+        self.start_flat()
+        self.client.fire_message("node_two/sensors/status", b"offline")
+        self.nodes[1].on = False
+        self.run_s(2)
+        self.assertEqual(self.api.live()["sources"][1]["state"], "offline")
+        self.client.fire_message("node_two/sensors/status", b"online")
+        self.nodes[1].on, self.nodes[1].powered = True, False
+        self.run_s(3)
+        self.assertEqual(self.api.live()["sources"][1]["state"], "off")
+        self.assertEqual(self.zone()["state"], "free")               # the other one watches it
+        self.run_s(120)
+        self.assertNotIn("source-s2", [p["id"] for p in self.api.live()["problems"]])                 # off is no fault
+
+    def test_a_zone_nobody_covers(self):
+        self.start_flat()
+        z = self.zone("m0002")
+        self.assertEqual((z["state"], self.api.state()["zones_info"]["m0002"]["covered_by"]), ("no_sensor", []))
+        self.assertIn("zone-m0002", [p["id"] for p in self.api.live()["problems"]])
+
+    def test_restart_with_somebody_inside_makes_no_event(self):
+        self.start_flat()
+        self.enter(walk(*SIT, stay=600))
+        self.run_s(12)
+        self.layer.save(self.clock.clock_ms())
+        self.svc.shutdown()
+        self.assertEqual(self.mqtt_last("radar_zones/map/m0001/availability"), "offline")
+        before = (self.dir / "map" / "map.json").read_bytes()
+        self.layer = MapLayer(self.topics, self.mqtt.publish, self.dir, monotonic=self.clock.monotonic, clock_ms=self.clock.clock_ms,
+                              p6params=self.p6, share_root=self.share_root)
+        self.wire()
+        self.layer.bind(lambda *a, **k: None, self.learner)
+        self.layer.start(self.clock.clock_ms())
+        self.assertEqual((self.zone()["state"], self.layer.doc["rev"]), ("starting", 1))
+        self.assertEqual((self.dir / "map" / "map.json").read_bytes(), before)
+        now, layer = self.clock.clock_ms, self.layer                 # the further radar alone; the old service is gone
+
+        def send(topic, payload):
+            layer.on_event(SourceMessage("s2", "frames", topic, payload, False, now()), now())
+        self.nodes[1].send = send
+        for _ in range(24):
+            self.clock.advance(0.5)
+            self.nodes[1].step(self.people)
+            layer.tick(now())
+        self.assertEqual((self.zone()["state"], self.act.events), ("occupied", []))
+
+    def test_what_is_outside_the_floor_or_in_an_ignore_area_is_not_there(self):
+        self.start_flat(lambda d: d["zones"][0].update(poly_cm=[[200, 150], [400, 150], [400, 500], [200, 500]]))
+        x, y = mapgeom.to_radar(self.nodes[0].pose, 300, 215)
+        x2, y2 = mapgeom.to_radar(self.nodes[1].pose, 300, 215)
+        self.learn.over = Overrides(1, {}, {"s1": (IgnoreArea("i1", x, y, 0.5),), "s2": (IgnoreArea("i2", x2, y2, 0.5),)})
+        self.run_s(1)
+        self.enter(walk((300, 215), (300, 215.1), stay=100))         # a fan
+        self.run_s(15)
+        self.assertEqual((self.zone()["state"], self.api.live()["people"]), ("free", []))
+        self.assertEqual([len(s["ignore"]) for s in self.api.state()["sources"]], [1, 1])
+        self.enter(walk((300, 420), (300, 420.1), stay=100))
+        self.run_s(12)
+        self.assertEqual(self.zone()["state"], "occupied")
+
+    def test_a_reflection_behind_the_wall_is_not_there(self):
+        self.start_flat(lambda d: d["zones"][0].update(poly_cm=[[200, 10], [500, 10], [500, 280], [200, 280]]))
+        fl = self.layer._floor
+        self.assertGreater(fl.distance_cm(400, -5), 40)
+        self.enter(walk((400, -5), (400, -5.1), stay=100))
+        self.run_s(12)
+        self.assertEqual((self.zone()["state"], self.api.live()["people"]), ("free", []))
+
+    def test_a_learned_delay_is_used_without_touching_the_map_file(self):
+        self.start_flat()
+        file = self.dir / "map" / "map.json"
+        before = file.read_bytes()
+        self.enter(walk(*SIT, stay=600))
+        self.run_s(12)
+        self.learn.over = Overrides(1, {"m0001": 55}, {})
+        self.run_s(3)
+        z = self.zone()
+        self.assertEqual((z["state"], z["delay_s"], self.api.state()["zones_info"]["m0001"]["delay_s"]), ("occupied", 55, 55))
+        self.layer.save(self.clock.clock_ms())
+        self.assertEqual(file.read_bytes(), before)
+
+    def test_moving_one_zone_starts_only_that_zone_again(self):
+        def two(doc):
+            doc["zones"][1]["poly_cm"] = [[420, 200], [520, 200], [520, 300], [420, 300]]
+        self.start_flat(two)
+        self.enter(walk((60, 215), (300, 215), stay=600), walk((470, 330), (470, 250), stay=600))
+        self.run_s(12)
+        since = self.zone("m0002")["since_ms"]
+        doc = json.loads(json.dumps(self.layer.doc))
+        doc["zones"][0]["poly_cm"] = [[190, 150], [410, 150], [410, 280], [190, 280]]
+        self.assertEqual(self.save(doc).status, 200)
+        self.run_s(1)
+        self.assertEqual((self.zone()["state"], self.zone("m0002")["since_ms"]), ("starting", since))
+        self.run_s(8)
+        self.assertEqual((self.zone()["state"], self.kinds(), self.kinds("m0002")), ("occupied", ["enter"], ["enter"]))
+
+    def test_tracks_and_hidden_spells_reach_the_learning(self):
+        self.start_flat()
+        self.enter(walk((60, 280), (300, 215), stay=20))
+        self.run_s(40)
+        mine = [t for t in self.learn.tracks if t.source == "s2" and t.final]
+        self.assertTrue(mine)
+        self.assertTrue(any(t.walked_in for t in mine))
+        self.assertFalse(mine[-1].walked_out)
+        self.assertEqual(max(t.unseen_by_other_s for t in mine), 0)
+        x, y = mapgeom.to_radar(self.nodes[1].pose, 300, 215)
+        self.assertLess(math.dist((mine[0].x_m, mine[0].y_m), (x, y)), 1.2)
+
+    def test_a_fan_only_one_radar_sees_is_evidence(self):
+        self.start_flat()
+        self.nodes[0].sees = lambda x, y: None
+        self.enter(walk((300, 215), (300, 215.1), stay=30))
+        self.run_s(40)
+        t = [t for t in self.learn.tracks if t.source == "s2"][-1]
+        self.assertFalse(t.walked_in)
+        self.assertGreater(t.unseen_by_other_s, 20)
+        self.assertLess(t.span_m, 0.1)
+
+    def test_the_hidden_time_between_two_sightings_is_measured(self):
+        self.start_flat()
+        first, again = walk(*SIT, stay=10), walk((300, 215), (300, 215.1), stay=20, start=24.4)
+        self.enter(lambda t: first(t) or again(t))
+        self.run_s(35)
+        got = [s for s in self.learn.spells if s.zone == "m0001"]
+        self.assertTrue(got)
+        self.assertTrue(all(8 <= s.secs <= 20 for s in got), got)
+        self.assertEqual(self.kinds(), ["enter"])
+
+
+class HttpSideTest(FlatRig, unittest.TestCase):
+    def test_shapes_of_the_answers(self):
+        self.start_flat()
+        self.enter(walk(*SIT, stay=60))
+        self.run_s(12)
+        want, got = F.example_state(), self.api.state()
+        self.assertEqual(set(got), set(want) - {"token", "version", "now_ms", "actions"})
+        for key in ("sources", "found", "learned_places"):
+            if got[key]:
+                self.assertEqual(set(got[key][0]), set(want[key][0]), key)
+        self.assertEqual(set(got["sources"][0]["estimate"]), set(want["sources"][0]["estimate"]))
+        self.assertEqual(set(got["zones_info"]["m0001"]), set(want["zones_info"]["m0001"]))
+        want, got = F.example_live(), self.api.live()
+        self.assertEqual(set(got), set(want) - {"now_ms", "paused", "runs"})
+        for key in ("sources", "people", "zones", "activity"):
+            self.assertEqual(set(got[key][0]), set(want[key][0]), key)
+        json.dumps([self.http.get("api/state", {}).body, self.http.get("api/live", {}).body], allow_nan=False, default=str)
+
+    def test_conflict_force_and_a_bad_map(self):
+        self.start_flat()
+        doc = dict(self.layer.doc)
+        self.assertEqual(self.save(doc, rev=1).body["rev"], 2)
+        r = self.save(doc, rev=1)
+        self.assertEqual((r.status, r.body["error"], r.body["rev"], r.body["map"]["rev"]), (409, "conflict", 2, 2))
+        self.assertEqual(self.save(doc, rev=1, force=True).body["rev"], 3)
+        bad = dict(doc, zones=[dict(doc["zones"][0], name="")])
+        r = self.save(bad, rev=3)
+        self.assertEqual((r.status, r.body["issues"][0]["path"], self.layer.doc["rev"]), (422, "zones/0/name", 3))
+        r = self.api.save({"rev": 3, "map": dict(doc, picture=dict(doc["picture"], sha="ffffffffffff"))})
+        self.assertEqual((r.status, r.body["issues"][0]["code"]), (422, "no_picture"))
+        self.assertEqual(self.api.save({"map": doc}).status, 400)
+        self.assertEqual(self.api.save({"rev": 3, "map": None}).status, 422)
+
+    def test_two_saves_at_the_same_moment(self):
+        self.start_flat()
+        real, doc = self.api.actions_api.check_zones, dict(self.layer.doc)
+        for force, status, rev in ((False, 409, 2), (True, 200, 4)):
+            def meanwhile(d, old):                                   # between the check and the worker somebody else saves
+                self.api.actions_api.check_zones = real
+                self.layer.apply_map(dict(old), old["rev"], False, self.clock.clock_ms())
+                return d, []
+            self.api.actions_api.check_zones = meanwhile
+            self.assertEqual((self.save(doc, force=force).status, self.layer.doc["rev"]), (status, rev))
+
+    def test_part_bs_objection_stops_the_save(self):
+        self.start_flat()
+        self.api.actions_api.check_zones = lambda doc, old: (None, [Issue("zones/0/enter", "no_target", "Choose a device.")])
+        r = self.save(self.layer.doc)
+        self.assertEqual((r.status, r.body["text"], self.layer.doc["rev"]), (422, "Choose a device.", 1))
+
+    def test_a_full_disk_changes_nothing(self):
+        self.start_flat()
+        with mock.patch.object(self.layer.store, "save", side_effect=OSError("full")):
+            self.assertEqual(self.save(self.layer.doc).status, 500)
+        self.assertEqual((self.layer.doc["rev"], len(self.act.docs)), (1, 1))
+
+    def test_entities_come_and_go(self):
+        self.start_flat()
+        cfg = json.loads(self.mqtt_last("homeassistant/binary_sensor/radar_zones_map_m0001/config"))
+        self.assertEqual((cfg["device_class"], cfg["default_entity_id"], cfg["device"]["name"]), ("occupancy", "binary_sensor.radar_zone_sofa", "Sofa"))
+        self.assertTrue(self.mqtt_last("homeassistant/switch/radar_zones_map_actions/config"))
+        self.assertFalse([p for p in self.client.published if p[0].endswith("/config") and "zones_map" in p[0] and p[3]])       # not retained
+        doc = json.loads(json.dumps(self.layer.doc))
+        doc["zones"].pop(0)
+        self.save(doc)
+        self.assertIn(self.mqtt_last("homeassistant/binary_sensor/radar_zones_map_m0001/config"), ("",))
+        self.assertIn(self.mqtt_last("radar_zones/map/m0001/occupancy"), ("", None))
+        self.assertIn(self.mqtt_last("radar_zones/map/m0001/availability"), ("",))
+        self.assertEqual(self.api.delete({"rev": 1}).status, 409)
+        self.assertEqual(self.api.delete({"rev": 2}).status, 200)
+        self.assertIn(self.mqtt_last("homeassistant/switch/radar_zones_map_actions/config"), ("",))
+        self.assertFalse((self.dir / "map" / "map.json").exists())
+        self.assertEqual((self.api.state()["map"], self.act.docs[-1], self.layer.sources), (None, None, {}))
+        self.assertNotIn(("node_two/radar/ld2454/frames", 0), self.client.subscriptions)
+        n = len(self.client.published)
+        self.run_s(5)
+        self.assertEqual([p for p in self.client.published[n:] if "zones/map" in p[0] or "zones_map" in p[0]], [])
+
+    def test_the_switch(self):
+        self.start_flat()
+        self.assertEqual(self.mqtt_last("radar_zones/map/actions"), "ON")
+        self.client.fire_message("radar_zones/map/actions/set", b"OFF")
+        self.run_s(1)
+        self.assertEqual((self.act.paused, self.mqtt_last("radar_zones/map/actions")), (True, "OFF"))
+        self.client.fire_message("radar_zones/map/actions/set", b"ON", retain=True)
+        self.run_s(1)
+        self.assertTrue(self.act.paused)                             # an old command says nothing about now
+
+    def test_states_are_said_again_after_a_reconnect_and_only_changes_otherwise(self):
+        self.start_flat()
+        n = len(self.client.published_to("radar_zones/map/m0001/occupancy"))
+        self.run_s(20)
+        self.assertEqual(len(self.client.published_to("radar_zones/map/m0001/occupancy")), n)
+        self.client.fire_connect(0)
+        self.run_s(2)
+        self.assertGreater(len(self.client.published_to("radar_zones/map/m0001/occupancy")), n)
+
+    def test_the_search_finds_other_nodes(self):
+        self.boot()
+        r = self.api.scan()
+        self.assertEqual(r.status, 202)
+        self.client.fire_message("hall_node/radar/ld2454/frames", b"{}")
+        self.run_s(1)
+        s = self.api.state()
+        self.assertTrue(s["scanning"])
+        self.assertEqual([(f["node_prefix"], f["attached"]) for f in s["found"]], [(self.settings.node_prefix, True), ("hall_node", False)])
+        self.run_s(12)
+        self.assertFalse(self.api.state()["scanning"])
+        self.assertNotIn(("+/radar/ld2454/frames", 0), self.client.subscriptions)
+        self.assertEqual(self.api.state()["map"], None)
+
+    def test_a_search_does_not_take_the_data_of_a_known_node(self):
+        self.start_flat()
+        self.api.scan()
+        self.enter(walk(*SIT, stay=60))
+        self.run_s(8)
+        self.assertTrue(self.api.state()["scanning"])
+        self.assertEqual([f["used_by"] for f in self.api.state()["found"]], ["s1", "s2"])
+        self.assertEqual(self.zone()["sources"], ["s1", "s2"])
+        self.run_s(5)
+        self.assertEqual([s["state"] for s in self.api.live()["sources"]], ["live", "live"])
+
+    def test_a_sensor_turned_on_the_wall_is_followed_after_two_nights(self):
+        from tests.test_edmap_geometry import FLAT, walk_on
+        doc = self.flat()
+        doc["sources"][1]["pose"].update(x_cm=55, y_cm=200, heading_deg=90, heading_mode="auto", mirror=False, mirror_mode="auto")
+        self.boot()
+        self.assertEqual(self.save(doc).status, 200)
+        floor = self.layer._configure
+        self.layer._configure = lambda *a, **k: (floor(*a, **k), setattr(self.layer, "_floor", FLAT))
+        self.layer._floor, src = FLAT, self.layer.sources["s2"]
+        file = (self.dir / "map" / "map.json").read_bytes()
+        day, night = 86_400_000, self.clock.clock_ms() // 86_400_000 * 86_400_000 + (3 * 3600 + 45 * 60) * 1000
+        self.layer._look_at_directions(night - 3_600_000)            # before it is due
+        turned = []
+        for n, heading in enumerate((90, 60, 60, 60)):
+            src.heat = lambda kind, h=heading: walk_on(FLAT, {"x_cm": 55, "y_cm": 200, "heading_deg": h, "mirror": False})
+            self.layer._look_at_directions(night + n * day)
+            self.layer._look_at_directions(night + n * day + 60_000)                         # once a night
+            turned.append((src.cfg["pose"]["heading_deg"], list(self.learn.moved)))
+        self.assertEqual([m for _, m in turned], [[], [], ["s2"], ["s2"]])
+        self.assertEqual(turned[1][0], turned[0][0])
+        self.assertLessEqual(abs(turned[2][0] - 60), 6)
+        self.assertEqual((self.dir / "map" / "map.json").read_bytes(), file)
+
+    def test_heat_picture_and_undo(self):
+        self.start_flat()
+        self.enter(walk((60, 280), (600, 280), (60, 280), (600, 280), stay=1))
+        self.run_s(20)
+        for sid in ("s1", "s2"):
+            r = self.api.heat(sid, "walk")
+            self.assertEqual((r.status, r.body["cell_cm"]), (200, 20))
+            self.assertGreater(sum(c[2] for c in r.body["cells"]), 8, sid)
+            self.assertGreaterEqual(sum(c[2] for c in self.api.heat(sid, "presence").body["cells"]), sum(c[2] for c in r.body["cells"]) - 1)
+        self.assertEqual(self.api.heat("s9", "walk").status, 404)
+        self.assertEqual(self.api.picture(None).body[:4], b"\x89PNG")
+        self.assertEqual(self.api.put_picture(b"GIF89a").status, 422)
+        self.assertEqual(self.api.undo_pose("pose:s1:9").status, 404)
+
+    def test_the_direction_is_found_applied_and_can_be_undone(self):
+        from tests.test_edmap_geometry import FLAT, walk_on
+        self.start_flat()
+        doc = json.loads(json.dumps(self.layer.doc))
+        doc["floor"] = None
+        doc["sources"][1]["pose"].update(x_cm=55, y_cm=200, heading_deg=40, heading_mode="auto", mirror=False, mirror_mode="auto")
+        self.assertEqual(self.save(doc).status, 200)
+        true = {"x_cm": 55, "y_cm": 200, "heading_deg": 90, "mirror": True}
+        src = self.layer.sources["s2"]
+        src.heat = lambda kind: walk_on(FLAT, true)
+        self.layer._floor = FLAT
+        before = (self.dir / "map" / "map.json").read_bytes()
+        self.layer._configure = (lambda real: lambda *a, **k: (real(*a, **k), setattr(self.layer, "_floor", FLAT))[0])(self.layer._configure)
+        self.layer._estimate(["s2"], self.clock.clock_ms(), False)
+        self.run_s(1)
+        s2 = self.api.state()["sources"][1]
+        self.assertLessEqual(abs(s2["pose"]["heading_deg"] - 90), 6)
+        self.assertTrue(s2["pose"]["mirror"])
+        self.assertEqual(s2["estimate"]["status"], "found")
+        self.assertEqual((self.dir / "map" / "map.json").read_bytes(), before)               # the owner's file is his
+        self.assertTrue((self.dir / "map" / "sources.json").exists())
+        adj = self.api.live()["adjusted"][0]
+        self.assertEqual(self.api.undo_pose(adj["id"]).status, 200)
+        self.assertEqual(self.api.state()["sources"][1]["pose"]["heading_deg"], 40)
+
+    def test_forget_all_keeps_the_map_and_the_tap(self):
+        self.start_flat()
+        self.enter(walk((60, 280), (600, 280), (60, 280), stay=1))
+        self.run_s(15)
+        self.assertTrue(self.api.heat("s2", "walk").body["cells"])
+        before = (self.dir / "map" / "map.json").read_bytes()
+        self.svc.forget_all()
+        self.assertEqual((self.dir / "map" / "map.json").read_bytes(), before)
+        self.assertEqual((self.learn.resets, self.api.heat("s2", "walk").body["cells"]), (1, []))
+        self.assertEqual([t.id for t in self.svc.learner.taps], ["s1"])
+        self.enter(walk(*SIT, stay=60))
+        self.run_s(20)
+        self.assertEqual(self.zone()["sources"], ["s1", "s2"])
+
+
+class OverTheWireTest(FlatRig, unittest.TestCase):
+    """The page's way: a real socket, page threads, the service as the worker."""
+
+    def setUp(self):
+        super().setUp()
+        self.api.call = self.worker_call
+        self.srv = PageServer(self.layer, 0, "127.0.0.1")
+        self.srv.editor = self.http
+        self.assertTrue(self.srv.start())
+        self.addCleanup(self.srv.stop)
+
+    def ask(self, path, data=None):
+        out = []
+
+        def go():
+            body = data if data is None or isinstance(data, bytes) else json.dumps(data).encode()
+            req = urllib.request.Request("http://127.0.0.1:%d/%s" % (self.srv.port, path), data=body, headers={"X-RZL-Token": self.http.token})
+            try:
+                with urllib.request.urlopen(req, timeout=10) as a:
+                    out.append((a.status, a.read()))
+            except urllib.error.HTTPError as exc:
+                with exc:
+                    out.append((exc.code, exc.read()))
+        t = threading.Thread(target=go)
+        t.start()
+        while t.is_alive():
+            self.svc.step(0.02)
+        status, raw = out[0]
+        return status, json.loads(raw) if raw[:1] == b"{" else raw
+
+    def test_first_run_to_a_working_zone(self):
+        self.boot()
+        up = self.ask("api/picture", F.example_png())
+        self.assertEqual((up[0], up[1]["w"], up[1]["h"]), (200, 640, 440))
+        doc = self.flat()
+        doc["picture"]["sha"] = up[1]["sha"]
+        status, ans = self.ask("api/map", {"rev": 0, "force": False, "map": doc})
+        self.assertEqual((status, ans["rev"], [z["id"] for z in ans["map"]["zones"]]), (200, 1, ["m0001", "m0002"]))
+        self.assertEqual(self.ask("api/map", {"rev": 0, "force": False, "map": doc})[0], 409)
+        self.assertEqual(self.ask("picture.png?v=" + up[1]["sha"])[1][:4], b"\x89PNG")
+        self.nodes = [Node(self, s["node_prefix"], s["pose"], "000000a%d" % i) for i, s in enumerate(doc["sources"])]
+        self.run_s(8)
+        self.enter(walk(*SIT, stay=60))
+        self.run_s(12)
+        self.assertEqual((self.zone(ans["map"]["zones"][0]["id"])["state"], len(self.api.live()["people"])), ("occupied", 1))
+        status, heat = self.ask("api/heat?source=s2&kind=presence")
+        self.assertEqual((status, heat["source"], bool(heat["cells"])), (200, "s2", True))
+        self.assertEqual(self.ask("api/scan", {})[0], 202)
+        self.assertEqual(self.ask("api/learn/undo", {"id": "pose:s1:1"})[0], 404)
+        self.assertEqual(self.ask("api/map/delete", {"rev": 1})[0], 200)
+
+
+if __name__ == "__main__":
+    unittest.main()
