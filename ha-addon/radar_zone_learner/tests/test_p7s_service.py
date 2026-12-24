@@ -19,7 +19,7 @@ from radar_zone_learner.shell import service as service_mod
 from radar_zone_learner.shell.mqtt_io import MqttIO
 from radar_zone_learner.shell.p5 import P5Layer
 from radar_zone_learner.shell.p6 import P6Layer
-from radar_zone_learner.shell.explain_layer import ExplainLayer
+from radar_zone_learner.shell.maplayer import MapLayer
 from radar_zone_learner.shell.p7 import P7Layer
 from radar_zone_learner.shell.topics_p6 import TopicsP6
 from radar_zone_learner.shell.topics_p7 import TopicMapperP7, TopicsP7
@@ -257,7 +257,7 @@ class MainWiringTest(unittest.TestCase):
         seen, _ = self.run_main()
         kwargs = seen["kwargs"]
         layer, topics, mqtt = kwargs["p4"], kwargs["topics"], seen["mqtt"]
-        self.assertIs(type(layer), ExplainLayer)                 # 0.8.0: the P7 layer that also explains itself
+        self.assertIs(type(layer), MapLayer)                     # the 0.8.0 layer that explains itself, plus the map
         self.assertIsInstance(layer, P7Layer)
         self.assertIsInstance(layer, P6Layer)
         self.assertIsInstance(topics, TopicsP7)
@@ -307,7 +307,8 @@ class ManifestTest(unittest.TestCase):
         i = lines.index("options:")
         j = lines.index("schema:")
         self.assertEqual([ln.split(":")[0].strip() for ln in lines[i + 1:j]],
-                         ["log_level", "node_prefix", "discovery_prefix", "debug_map", "night_lux", "language"])
+                         ["log_level", "node_prefix", "discovery_prefix", "debug_map", "night_lux", "language",
+                          "allow_system_actions"])
 
     def test_backup_exclude_has_the_capture_and_the_tuning_entries(self):
         lines = self.lines()

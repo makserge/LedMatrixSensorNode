@@ -24,8 +24,9 @@ from typing import Callable, Optional
 from ..core.types import (APP_VERSION, DebugMapChanged, FixedOffsetTime, MarkResult, NameEcho, NightlyDone,
                           NightlyFailed, SaveRequested, StatusChanged)
 from .discovery import discovery_messages
-from .explain_layer import ExplainLayer
+from .editor_wiring import take_token, wire_editor
 from .health import HealthServer, StallWatchdog
+from .maplayer import MapLayer
 from .mqtt_io import MqttIO
 from .options import SettingsError, configure_logging, load_settings
 from .persistence import StateStore
@@ -36,6 +37,7 @@ from .timemodel import ZoneInfoTime
 from .topics import HaBirth, Republish, build_topics
 from .topics_p7 import build_topics_p7
 from .webpage import PAGE_PORT, PageServer
+from .workercall import WorkerCall
 
 QUEUE_SIZE = 2000                 # D28
 TICK_PERIOD_S = 1.0               # spec 4.2: at least once a second
@@ -213,6 +215,8 @@ class Service:
             delay = self.rng.uniform(0.0, REPUBLISH_DELAY_MAX_S)
             due = self.monotonic() + delay
             self._republish_at = due if self._republish_at is None else min(self._republish_at, due)
+        elif isinstance(ev, WorkerCall):
+            ev.run()                                 # the map editor: a page thread waits for the result
         elif ev is not None:
             for e in self._p4_events(ev):
                 outs.extend(self._core(self.learner.handle, e) or ())
@@ -515,6 +519,7 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--page-port", type=int, default=PAGE_PORT, help="port of the status page (default %(default)s)")
     args = parser.parse_args(argv)
     configure_logging("info")
+    token = take_token()                       # out of the environment before anything else can read or log it
     try:
         settings = load_settings(Path(args.options))
     except SettingsError as exc:
@@ -542,11 +547,12 @@ def main(argv: Optional[list] = None) -> int:
     events: queue.Queue = queue.Queue(maxsize=QUEUE_SIZE)
     mqtt = MqttIO(settings, topics, events)
     store = StateStore(settings.data_dir, validate=learner_factory)
-    # the one layer object (ExplainLayer is a P7Layer is a P6Layer is a P5Layer is a P4Layer); the zone day of its valve is the local day
-    p4 = ExplainLayer(topics, mqtt.publish, settings.data_dir, debug_map=settings.debug_map,
-                      day_of=lambda ms: time_model.local(ms).date_ord, p7params=p7params, time_model=time_model,
-                      language=settings.language)
+    # the one layer object (MapLayer is an ExplainLayer is a P7Layer is a P6Layer is a P5Layer is a P4Layer); the zone day of its valve is the local day
+    p4 = MapLayer(topics, mqtt.publish, settings.data_dir, debug_map=settings.debug_map,
+                  day_of=lambda ms: time_model.local(ms).date_ord, p7params=p7params, time_model=time_model,
+                  language=settings.language)
     p4.attach_mapper(mqtt.mapper)
+    editor = wire_editor(p4, mqtt, events, settings, time_model, token=token)
     service = Service(settings, learner_factory, mqtt, store, HealthServer(args.health_port), StallWatchdog(),
                       clock_ms=lambda: time.time_ns() // 1_000_000, monotonic=time.monotonic,
                       topics=topics, events=events, time_model=time_model, p4=p4)
@@ -560,6 +566,7 @@ def main(argv: Optional[list] = None) -> int:
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
     page = PageServer(p4, args.page_port)
+    page.editor = editor
     page.start()
     try:
         return service.run(stop_event)

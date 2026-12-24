@@ -14,8 +14,10 @@ services:
 watchdog: "tcp://[HOST]:[PORT:8099]"
 ingress: true
 ingress_port: 8098
+panel_admin: true
 panel_icon: mdi:radar
 panel_title: "Radar zones"
+homeassistant_api: true
 backup: hot
 backup_exclude:
   - "capture/*"
@@ -29,6 +31,7 @@ options:
   debug_map: true
   night_lux: 5.0
   language: en
+  allow_system_actions: false
 schema:
   log_level: "list(debug|info|warning|error)"
   node_prefix: 'match(^[A-Za-z0-9_/-]{1,64}$)'
@@ -36,6 +39,7 @@ schema:
   debug_map: bool
   night_lux: "float(0.1,500)"
   language: "list(en|ru)"
+  allow_system_actions: bool
   mqtt_host: "str?"
   mqtt_port: "port?"
   mqtt_username: "str?"

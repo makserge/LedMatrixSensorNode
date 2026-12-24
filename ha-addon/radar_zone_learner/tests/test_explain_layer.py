@@ -379,7 +379,7 @@ class MainTest(unittest.TestCase):
         with mock.patch.object(S, "MqttIO"), mock.patch.object(S.Service, "run", run), mock.patch.object(S, "PageServer", page), \
                 mock.patch.object(S.signal, "signal"), mock.patch.object(S, "configure_logging"):
             self.assertEqual(S.main(["--options", str(opts)]), 0)
-        self.assertEqual((type(seen["layer"]).__name__, seen["layer"].language, seen["port"], seen["open"]), ("ExplainLayer", "ru", 8098, True))
+        self.assertEqual((type(seen["layer"]).__name__, seen["layer"].language, seen["port"], seen["open"]), ("MapLayer", "ru", 8098, True))
         self.assertIsNone(pages[0]._server)
 
 

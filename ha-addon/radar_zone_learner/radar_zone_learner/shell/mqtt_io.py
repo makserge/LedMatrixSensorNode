@@ -16,6 +16,7 @@ import threading
 import time
 from typing import Callable, Optional
 
+from ..core.maptypes import SourceMessage
 from .topics import ClearRetained, HaBirth, Republish, TopicMapper, Topics
 
 __all__ = ["MqttIO", "Republish", "HaBirth", "make_client_id"]
@@ -43,6 +44,12 @@ def _is_failure(reason_code) -> bool:
         return True
 
 
+def topic_matches(pattern: str, topic: str) -> bool:
+    """``+`` wildcards only."""
+    p, t = pattern.split("/"), topic.split("/")
+    return len(p) == len(t) and all(a in ("+", b) for a, b in zip(p, t))
+
+
 class MqttIO:
     def __init__(self, settings, topics: Topics, events: "queue.Queue", client_factory=None, *,
                  clock_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000,
@@ -68,6 +75,8 @@ class MqttIO:
         self._stopping = False
         self._republish_pending = threading.Event()
         self._connect_failed_logged = False
+        self._extra: tuple = ()             # ExtraTopic (map editor); replaced as a whole, read by the paho thread
+        self._own_topics = frozenset(t for t, _ in topics.subscriptions())
         self.connect_put_timeout_s = 1.0    # how long on_connect may wait for room for the Republish marker
 
     # ------------------------------------------------------------ lifecycle
@@ -134,6 +143,28 @@ class MqttIO:
             return False
         return True
 
+    def set_extra(self, extra) -> None:
+        """Replaces the list of additional subscriptions (``core.maptypes.ExtraTopic``): further nodes, the 10 s search for nodes,
+        the commands of the map. Worker thread; also before the connection. Their messages arrive as ``SourceMessage``. A topic
+        of the learner's own list is refused with ValueError: it would be taken away from the learner by a later unsubscribe."""
+        extra = tuple(extra)
+        taken = sorted({e.topic for e in extra} & self._own_topics)
+        if taken:
+            raise ValueError("topic already used by the learner: " + ", ".join(taken))
+        old, self._extra = self._extra, extra
+        c = self.client
+        if c is None or not self.connected:
+            return
+        was, now = {(e.topic, e.qos) for e in old}, {(e.topic, e.qos) for e in extra}
+        gone = sorted({t for t, _ in was} - {t for t, _ in now})
+        try:
+            if gone:
+                c.unsubscribe(gone)
+            if now - was:
+                c.subscribe(sorted(now - was))
+        except Exception as exc:
+            log.warning("changing the subscriptions failed: %s", exc.__class__.__name__)      # done again at the next connect
+
     @property
     def oversize(self) -> int:
         """Messages dropped for their size (see TopicMapper.map)."""
@@ -175,7 +206,10 @@ class MqttIO:
         log.info("connected to %s:%d", self.settings.mqtt_host, self.settings.mqtt_port)
         subs = self.topics.subscriptions()
         client.subscribe(subs)
-        log.info("subscribed (%d topics)", len(subs))
+        extra = sorted({(e.topic, e.qos) for e in self._extra})
+        if extra:
+            client.subscribe(extra)
+        log.info("subscribed (%d topics)", len(subs) + len(extra))
         self.publish(self.topics.learner_status, "online", qos=1, retain=True)
         try:
             self.events.put(Republish(), timeout=self.connect_put_timeout_s)
@@ -200,6 +234,9 @@ class MqttIO:
     def _on_message(self, client, userdata, msg) -> None:
         recv_ms = self.clock_ms()
         payload = msg.payload if msg.payload is not None else b""
+        extra = self._extra
+        if extra and self._map_extra(extra, msg, payload, recv_ms):
+            return
         for item in self.mapper.map(msg.topic, payload, bool(msg.retain), recv_ms):
             if isinstance(item, ClearRetained):
                 log.info("retained message on %s ignored and cleared", item.topic)
@@ -211,3 +248,17 @@ class MqttIO:
                 self.events.put_nowait(item)
             except queue.Full:
                 self.queue_dropped += 1
+
+    def _map_extra(self, extra: tuple, msg, payload: bytes, recv_ms: int) -> bool:
+        """Puts the message in the queue once per ``ExtraTopic`` it matches. True: it is none of the learner's business."""
+        topic = msg.topic
+        found = [e for e in extra if e.topic == topic or ("+" in e.topic and topic_matches(e.topic, topic))]
+        for e in found:
+            if len(payload) > e.max_bytes:
+                self.mapper.oversize += 1
+                continue
+            try:
+                self.events.put_nowait(SourceMessage(e.key, e.channel, topic, bytes(payload), bool(msg.retain), recv_ms))
+            except queue.Full:
+                self.queue_dropped += 1
+        return bool(found) and topic not in self._own_topics

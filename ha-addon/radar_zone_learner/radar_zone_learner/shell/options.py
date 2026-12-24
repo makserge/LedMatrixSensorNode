@@ -24,6 +24,7 @@ DEFAULTS = {
     "debug_map": True,
     "night_lux": 5.0,
     "language": "en",
+    "allow_system_actions": False,
 }
 LANGUAGES = ("en", "ru")
 DEFAULT_MQTT_HOST = "core-mosquitto"
@@ -57,6 +58,7 @@ class Settings:
     data_dir: Path
     night_lux: float = DEFAULTS["night_lux"]
     language: str = DEFAULTS["language"]       # of the text sensors; the page follows the browser (0.8.0)
+    allow_system_actions: bool = DEFAULTS["allow_system_actions"]     # map editor: ``actionmodel.BLOCKED`` services may be saved
 
 
 def _port(value, what: str) -> int:
@@ -138,6 +140,9 @@ def load_settings(options_path: Path = Path("/data/options.json"), environ: Opti
     language = opts.get("language", DEFAULTS["language"])
     if language not in LANGUAGES:
         raise SettingsError("language must be en or ru")
+    allow_system_actions = opts.get("allow_system_actions", DEFAULTS["allow_system_actions"])
+    if not isinstance(allow_system_actions, bool):
+        raise SettingsError("allow_system_actions must be true or false")
 
     if ENV_PREFIX + "HOST" in mqtt_env:
         # run.sh decided between the option override and the Supervisor service.
@@ -158,7 +163,7 @@ def load_settings(options_path: Path = Path("/data/options.json"), environ: Opti
     return Settings(log_level=log_level.lower(), node_prefix=node_prefix, discovery_prefix=discovery_prefix,
                     debug_map=debug_map, mqtt_host=host, mqtt_port=port, mqtt_username=username,
                     mqtt_password=password, mqtt_ssl=ssl, data_dir=options_path.parent,
-                    night_lux=float(night_lux), language=language)
+                    night_lux=float(night_lux), language=language, allow_system_actions=allow_system_actions)
 
 
 def configure_logging(level: str) -> None:

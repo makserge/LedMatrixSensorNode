@@ -1,7 +1,9 @@
 """The status page of the app (0.8.0): what it does, what it learned, why a zone is on or off, what to do next.
 
 Opened from Home Assistant's side panel through the Supervisor's ingress proxy. **Read-only**: there is no form and no command on
-it, only GET (and HEAD) of the page itself; every answer stays on the entities. The proxy authenticates the user, so the server
+it, only GET (and HEAD) of the page itself; every answer stays on the entities. With the map editor (``PageServer.editor``, an
+``editor_http.EditorHttp``) the side panel opens on the editor, this page is at ``./status``, and the server also takes the editor's POST
+requests: with an exact Content-Length below the route's limit and the token of the running app. The proxy authenticates the user, so the server
 accepts connections from the proxy (``172.30.32.2``) and from loopback only; everybody else gets 403. The page needs no other
 host: styles, script and the drawing are inline, links are relative (the ingress path is not known to the app).
 
@@ -19,12 +21,17 @@ from typing import Callable, Optional
 from urllib.parse import parse_qs, urlsplit
 
 from . import explain as X
+from .editor_http import CSP as EDITOR_CSP
+from .editor_http import error
 
 log = logging.getLogger("radar_zone_learner.page")
 
 PAGE_PORT = 8098
 ALLOWED = ("172.30.32.2", "127.0.0.1", "::1", "::ffff:127.0.0.1", "::ffff:172.30.32.2")
 STALE_MS = 30_000
+MAX_REQUESTS = 8                         # at the same time; more are answered 503
+STATUS_CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; "
+              "form-action 'none'")
 
 _W = {
     "title": ("Radar zones", "Зоны радара"), "now": ("Now", "Сейчас"), "next": ("What to do", "Что сделать"),
@@ -247,6 +254,8 @@ class PageServer:
         self.host = host
         self.clock_ms = clock_ms
         self.monotonic = monotonic
+        self.editor = None                       # set by ``service.main``; None: the status page only, as in 0.8.0
+        self._slots = threading.BoundedSemaphore(MAX_REQUESTS)
         self._server: Optional[_Server] = None
         self._thread: Optional[threading.Thread] = None
 
@@ -272,20 +281,81 @@ class PageServer:
             sys_version = ""
 
             def do_GET(self, head: bool = False) -> None:
+                self._guarded(lambda: self._get(head))
+
+            def _guarded(self, fn) -> None:
+                if not page._slots.acquire(blocking=False):
+                    self.close_connection = True
+                    self._send(503, "text/plain; charset=utf-8", b"Busy")
+                    return
                 try:
-                    status, body = page.respond(self.client_address[0], self.path, self.headers.get("Accept-Language"))
+                    fn()
+                finally:
+                    page._slots.release()
+
+            def _get(self, head: bool) -> None:
+                client, target = self.client_address[0], self.path
+                try:
+                    if page.editor is not None and client in ALLOWED:
+                        url = urlsplit(target)
+                        path = url.path.lstrip("/")
+                        reply = page.editor.get(path, parse_qs(url.query))
+                        if reply is not None:
+                            self._reply(reply, head)
+                            return
+                        target = "/?" + url.query if path.rstrip("/") == "status" else "/" + path
+                    status, body = page.respond(client, target, self.headers.get("Accept-Language"))
                 except Exception:
                     log.exception("the page could not be made")
                     status, body = 500, "Internal error"
-                data = body.encode("utf-8")
+                self._send(status, "text/html; charset=utf-8" if status == 200 else "text/plain; charset=utf-8", body.encode("utf-8"),
+                           head=head)
+
+            def do_POST(self) -> None:
+                if page.editor is None:
+                    self.send_error(501, "Unsupported method ('POST')")
+                    return
+                self._guarded(self._post)
+
+            def _post(self) -> None:
+                editor = page.editor
+                self.close_connection = True              # an unread body must not be taken for the next request
+                if self.client_address[0] not in ALLOWED:
+                    self._send(403, "text/plain; charset=utf-8", b"Forbidden")
+                    return
+                path = urlsplit(self.path).path.lstrip("/")
+                limit = editor.body_limit(path)
+                length = self.headers.get("Content-Length") or ""
+                try:
+                    if limit is None:
+                        reply = error(404, "not_found", "Not found")
+                    elif self.headers.get("Transfer-Encoding") or not (length.isascii() and length.isdigit()):
+                        reply = error(411, "no_length", "The request has no length.")
+                    elif int(length) > limit:
+                        reply = error(413, "too_large", "This is too large to be stored.")
+                    else:
+                        data = self.rfile.read(int(length))      # also before a refusal: closing on an unread body loses the answer
+                        reply = editor.refuse(self.headers)
+                        if reply is None:
+                            reply = editor.post(path, data) if len(data) == int(length) else error(400, "cut_off", "The request was cut off.")
+                except Exception as exc:                  # its text may hold what the owner typed: the log gets the traceback only
+                    log.error("request %s failed: %s", path, exc.__class__.__name__, exc_info=True)
+                    reply = error(500, "internal", "Something went wrong in the app; see its log.")
+                self._reply(reply)
+
+            def _reply(self, reply, head: bool = False) -> None:
+                self._send(reply.status, reply.ctype, reply.data(), EDITOR_CSP, reply.headers, head)
+
+            def _send(self, status: int, ctype: str, data: bytes, csp: str = STATUS_CSP, headers=None, head: bool = False) -> None:
                 self.send_response(status)
-                self.send_header("Content-Type", "text/html; charset=utf-8" if status == 200 else "text/plain; charset=utf-8")
+                self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Referrer-Policy", "no-referrer")
-                self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-                                                            "connect-src 'self'; base-uri 'none'; form-action 'none'")
+                self.send_header("Content-Security-Policy", csp)
+                for name, value in (headers or {}).items():
+                    self.send_header(name, value)
                 self.end_headers()
                 if not head:
                     self.wfile.write(data)

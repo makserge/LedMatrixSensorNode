@@ -17,6 +17,9 @@ configuration:
   language:
     name: "Language of the text sensors"
     description: "Language of the sensors 'What it is doing', 'Next step', 'Last zone change' and 'Last action': en or ru. The app's page follows the language of your browser."
+  allow_system_actions:
+    name: "Allow system actions"
+    description: "Let the zones of the map also call actions that can stop or change the system itself: restarting Home Assistant, backups, shell commands, Python scripts, add-on control. Default off."
   mqtt_host:
     name: "MQTT host"
     description: "Optional: own MQTT broker login instead of the Mosquitto app service. Used only when an MQTT user name is set; default core-mosquitto."

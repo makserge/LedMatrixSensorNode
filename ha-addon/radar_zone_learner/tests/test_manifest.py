@@ -24,8 +24,10 @@ CONFIG_LINES = [
     'watchdog: "tcp://[HOST]:[PORT:8099]"',
     "ingress: true",
     "ingress_port: 8098",
+    "panel_admin: true",
     "panel_icon: mdi:radar",
     'panel_title: "Radar zones"',
+    "homeassistant_api: true",
     "backup: hot",
     "backup_exclude:",
     '  - "capture/*"',
@@ -39,6 +41,7 @@ CONFIG_LINES = [
     "  debug_map: true",
     "  night_lux: 5.0",
     "  language: en",
+    "  allow_system_actions: false",
     "schema:",
     '  log_level: "list(debug|info|warning|error)"',
     "  node_prefix: 'match(^[A-Za-z0-9_/-]{1,64}$)'",
@@ -46,12 +49,13 @@ CONFIG_LINES = [
     "  debug_map: bool",
     '  night_lux: "float(0.1,500)"',
     '  language: "list(en|ru)"',
+    "  allow_system_actions: bool",
     '  mqtt_host: "str?"',
     '  mqtt_port: "port?"',
     '  mqtt_username: "str?"',
     '  mqtt_password: "password?"',
 ]
-FORBIDDEN_KEYS = ("ports", "host_network", "hassio_api", "homeassistant_api", "privileged", "image")
+FORBIDDEN_KEYS = ("ports", "host_network", "hassio_api", "privileged", "image")
 
 
 def addon_files():
@@ -99,10 +103,10 @@ class ManifestTest(unittest.TestCase):
         for lang in ("en", "ru"):
             text = (ADDON / "translations" / (lang + ".yaml")).read_text(encoding="utf-8")
             keys = re.findall(r"^  ([a-z_]+):$", text, re.M)
-            self.assertEqual(keys, ["log_level", "node_prefix", "discovery_prefix", "debug_map", "night_lux", "language",
+            self.assertEqual(keys, ["log_level", "node_prefix", "discovery_prefix", "debug_map", "night_lux", "language", "allow_system_actions",
                                     "mqtt_host", "mqtt_port", "mqtt_username", "mqtt_password"])
-            self.assertEqual(text.count("    name: "), 10)
-            self.assertEqual(text.count("    description: "), 10)
+            self.assertEqual(text.count("    name: "), 11)
+            self.assertEqual(text.count("    description: "), 11)
 
     def test_the_page_port_is_the_ingress_port_and_not_the_health_port(self):
         from radar_zone_learner.shell.webpage import PAGE_PORT

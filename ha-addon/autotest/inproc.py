@@ -29,11 +29,18 @@ def _make_rig_class():
     from radar_zone_learner.core import Learner
     from radar_zone_learner.core.params import DEFAULT_P7, DEFAULT_PARAMS
     from radar_zone_learner.core.types import FixedOffsetTime
-    from radar_zone_learner.shell.explain_layer import ExplainLayer
+    from radar_zone_learner.shell.editor_wiring import wire_editor
+    from radar_zone_learner.shell.maplayer import MapLayer
     from tests.p7s_harness import P7Harness
 
     class Rig(P7Harness, unittest.TestCase):
-        layer_class = ExplainLayer      # what the app runs
+        layer_class = MapLayer          # what the app runs
+        editor = None
+
+        def setUp(self):
+            super().setUp()
+            self.editor = wire_editor(self.layer, self.mqtt, self.events, self.settings, FixedOffsetTime(0),
+                                      clock_ms=self.clock.clock_ms, monotonic=self.clock.monotonic)
 
         def runTest(self):              # pragma: no cover
             pass
@@ -73,12 +80,17 @@ class InProcBus(Bus):
         self.retained: dict = {}                 # the broker's store: topic -> payload bytes
         self._cursor = 0
         self.tickers: list = []                  # called before every step of a sleep (e.g. a SimNode's step)
-        self._app_subs = [t for t, _q in self.topics.subscriptions()]
+        self._known_subs: set = {t for t, _q in self.topics.subscriptions()}
         self.rig.svc.start()
         self.rig.client.fire_connect(0)
         self._flush()
         self.rig.pump()
         self._flush()
+
+    @property
+    def _app_subs(self) -> list:
+        """What the app is subscribed to now: the map adds and removes the topics of further nodes while it runs."""
+        return list(dict.fromkeys(t for t, _q in self.rig.client.subscriptions))
 
     def close(self) -> None:
         try:
@@ -123,6 +135,12 @@ class InProcBus(Bus):
 
     def _flush(self) -> None:
         """What the app published since the last call goes to the broker store and to the subscribers of this bus."""
+        for pattern in set(self._app_subs) - self._known_subs:         # a new subscription gets the retained messages
+            self._known_subs.add(pattern)
+            for topic, payload in sorted(self.retained.items()):
+                if topic_matches(pattern, topic):
+                    self.rig.client.fire_message(topic, payload, retain=True)
+        self._known_subs &= set(self._app_subs)
         pub = self.rig.client.published
         if len(pub) < self._cursor:
             self._cursor = 0

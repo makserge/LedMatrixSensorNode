@@ -153,6 +153,9 @@ class Learner:
         self._zones_seen = False                     # a sync has seen at least one zone (orphan pruning, spec 6.2)
         self.zone6_pruned = 0
         self.zone_cmds_rejected = 0
+        self.taps: list = []                         # map editor: objects that see what ``zone_eval`` sees (``source_ld2454.Tap``)
+        self.tap_errors = 0
+        self.tap_last_error = ""
 
     # ------------------------------------------------------------ helpers
     def _date_of_s(self, t_s: float) -> int:
@@ -291,6 +294,8 @@ class Learner:
         self._run(self.obs.tick(now))
         self._zone_sync_check()
         self.zone_eval.on_tick(now)
+        if self.taps:
+            self._tap("on_tick", now)
         force = self._p4_step(outs, now, False) or force
         self._status(outs, force, periodic=True)
         self._zone_outputs(outs, True)
@@ -686,9 +691,21 @@ class Learner:
         for tr in self.tracker.censor_all():
             bh.finish(tr, censored=True)
         if c is not None:
-            self.zone_eval.on_censor(self.censor_class(c, nxt), c.at_dev)
+            cls = self.censor_class(c, nxt)
+            self.zone_eval.on_censor(cls, c.at_dev)
+            if self.taps:
+                self._tap("on_censor", cls, c.at_dev)
         bh.flush_censored()
         bh.hold_times = []
+
+    def _tap(self, name: str, *args) -> None:
+        """Tells every tap; learning and the learner's own zones do not depend on them, so an exception ends here."""
+        for tap in tuple(self.taps):
+            try:
+                getattr(tap, name)(*args)
+            except Exception as exc:
+                self.tap_errors += 1
+                self.tap_last_error = "%s: %s" % (name, _where(exc))
 
     def _track(self, a) -> None:
         tracker = self.tracker
@@ -698,18 +715,24 @@ class Learner:
         samples: list = []
         self._zone_sync_check()
         ze.begin_batch(a.start_dev, a.end_dev)
+        if self.taps:
+            self._tap("begin_batch", a.start_dev, a.end_dev)
         for dev, targets in a.frames:
             dets = [(t.x_mm / 1000.0, t.y_mm / 1000.0) for t in targets]
             tracker.step(dev, dets, off, a.start_dev, samples)
             if dets:
                 self.last_det_ms = dev + off              # 0.7.1: only for the diagnostics of a refused press
             ze.on_frame(dev, tracker.live)
+            if self.taps:
+                self._tap("on_frame", dev, tracker.live)
             if samples:
                 for tr, t, x, y in samples:
                     bh.on_sample(tr, t, x, y)
                 samples.clear()
         tracker.expire(a.end_dev)
         ze.on_time(a.end_dev, self.now)
+        if self.taps:
+            self._tap("on_time", a.end_dev, self.now)
         for tr in tracker.ready(a.end_dev):
             bh.finish(tr, censored=False)
         holds = [((tr.born_dev + off) / 1000.0, tr.bx, tr.by) for tr in tracker.live if bh.can_open(tr)]

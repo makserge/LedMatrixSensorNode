@@ -99,6 +99,11 @@ class FakeMqttClient:
             self.subscriptions.append((topic, qos))
         return (0, 1)
 
+    def unsubscribe(self, topic, **kwargs):
+        gone = set(topic) if isinstance(topic, list) else {topic}
+        self.subscriptions = [s for s in self.subscriptions if s[0] not in gone]
+        return (0, 1)
+
     def publish(self, topic, payload=None, qos=0, retain=False, **kwargs) -> FakeMessageInfo:
         if self.publish_raises is not None:
             raise self.publish_raises
