@@ -4,7 +4,8 @@ Two modes. *attached*: the radar of the learner; the source is a **tap** of the 
 nothing runs twice and nothing of the learner changes. *own*: any further node; a ``RadarUnit`` with its own ``Observation``,
 ``Tracker`` and grids, fed by that node's topics. Both feed one private ``ZoneEval`` (own ``Zone6``, map zone ``m0007`` = ``z0007``).
 
-What the radar reports outside the floor of the map (more than ``OFF_FLOOR_CM``) and inside an ignore area does not reach the zones, the
+What the radar reports outside the floor of the map (more than ``OFF_FLOOR_CM``, and not in a zone the owner drew: under a sofa or a bed the
+vacuum's map often has no floor) and inside an ignore area does not reach the zones, the
 people on the map or the track summaries. The tracker and the learner see everything as before.
 """
 from __future__ import annotations
@@ -195,6 +196,7 @@ class Ld2454Source(Tap):
         self.floor = None
         self.ignore: tuple = ()
         self.zones: dict = {}                # map zone id -> (cells, margin, kind)
+        self._polys: list = []               # their outlines on the map
         self._sector: list = []
         self._ready: dict = {}               # map zone id -> wall ms from which it may speak
         self._via: dict = {}
@@ -242,6 +244,7 @@ class Ld2454Source(Tap):
         else:
             self.ev.refresh()
         self.zones = new
+        self._polys = [z["poly_cm"] for z in zones if z["id"] in new]
         self._ready = {zid: self._now + SETTLE_MS if zid in changed else self._ready.get(zid, 0) for zid in new}
         self._via = {zid: v for zid, v in self._via.items() if zid in new and zid not in changed}
         self._vote()
@@ -303,8 +306,10 @@ class Ld2454Source(Tap):
         for a in self.ignore:
             if math.hypot(t.rx - a.x_m, t.ry - a.y_m) <= a.r_m:
                 return False
-        if self.floor is not None and self.floor.distance_cm(*mapgeom.to_map(self.pose, t.rx, t.ry)) > OFF_FLOOR_CM:
-            return False
+        if self.floor is not None:
+            at = mapgeom.to_map(self.pose, t.rx, t.ry)
+            if self.floor.distance_cm(*at) > OFF_FLOOR_CM and not any(mapgeom.point_in_poly(*at, p) for p in self._polys):
+                return False
         dev = t.last_dev
         self._last_people[t.id] = (dev, t.x, t.y)
         p = self._paths.get(t.id)

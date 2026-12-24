@@ -2,6 +2,9 @@
 
 A zone is occupied while any of its live sensors says so. A sensor that goes silent while it held a zone leaves a *carry*: the zone stays
 on until that sensor's last sighting plus the leave delay, so a silent sensor neither clears a zone nor holds it for ever.
+
+A sector on the map knows no walls. A sensor that has never seen anybody in a zone where others have (``sure``) cannot say on its own that
+the zone is empty: when all of those are silent the zone is "unavailable", as if that sensor did not cover it.
 """
 from __future__ import annotations
 
@@ -16,7 +19,7 @@ START_MS = 30_000                    # a zone nobody has said anything about yet
 
 
 class _Zone:
-    __slots__ = ("key", "since", "state", "occ", "votes", "carry", "born", "delay", "covering")
+    __slots__ = ("key", "since", "state", "occ", "votes", "carry", "born", "delay", "covering", "sure")
 
     def __init__(self, key) -> None:
         self.key = key
@@ -28,6 +31,7 @@ class _Zone:
         self.born = None
         self.delay = 0
         self.covering: tuple = ()
+        self.sure: set = set()               # source ids that have seen somebody in this zone, or were chosen for it by hand
 
 
 class Fusion:
@@ -35,8 +39,10 @@ class Fusion:
         self.tm = time_model
         self.zones: dict = {}
 
-    def configure(self, zones: Sequence[dict], covering: Mapping[str, tuple], delays: Mapping[str, int]) -> None:
-        """``covering``: zone id -> source ids. A zone that did not change keeps its state."""
+    def configure(self, zones: Sequence[dict], covering: Mapping[str, tuple], delays: Mapping[str, int],
+                  seen: Mapping[str, Sequence] = {}) -> None:
+        """``covering``: zone id -> source ids. A zone that did not change keeps its state. ``seen``: what ``seen()`` said before a
+        restart."""
         out = {}
         for z in zones:
             key = (tuple(map(tuple, z["poly_cm"])), z["margin_cm"], z["count_passers"])
@@ -44,7 +50,17 @@ class Fusion:
             n = out[z["id"]] = old if old is not None and old.key == key else _Zone(key)
             n.delay = int(delays[z["id"]])
             n.covering = tuple(covering.get(z["id"], ()))
+            n.sure = (n.sure | set(seen.get(z["id"], ())) | (set(z["sources"]) if z.get("sources", "auto") != "auto" else set())) & set(n.covering)
         self.zones = out
+
+    def seen(self) -> dict:
+        """zone id -> the sources that have proved to see it."""
+        return {zid: sorted(z.sure) for zid, z in self.zones.items() if z.sure}
+
+    def forget(self, source: str) -> None:
+        """It hangs somewhere else now."""
+        for z in self.zones.values():
+            z.sure.discard(source)
 
     def step(self, now_ms: int, votes: Mapping[str, Mapping[str, object]]) -> tuple:
         """``votes``: source id -> zone id -> ZoneVote. Returns ([MapZoneEvent], {zone id: ZoneNow}). No event is ever made from
@@ -76,11 +92,13 @@ class Fusion:
         for s, v in valid.items():
             if v.occ:                                         # it sees for itself again
                 z.carry.pop(s, None)
+                z.sure.add(s)
         z.votes = valid
         if not z.covering:
             z.carry, z.occ, z.since, z.state = {}, None, None, "no_sensor"
             return None, ZoneNow(zid, "no_sensor", None, delay_s=z.delay)
-        if not valid and not z.carry:
+        blind = z.sure and not z.sure & set(valid) and not any(v.occ for v in valid.values())       # only sensors that never saw anybody here
+        if (not valid or blind) and not z.carry:
             if not (z.state == "starting" and now - z.born < START_MS):
                 z.state = "unavailable"
             z.occ = z.since = None

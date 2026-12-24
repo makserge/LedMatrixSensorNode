@@ -2,6 +2,7 @@
 
 People walk in map centimetres; every node turns what is in its sector into its own coordinates (with its own mirroring) and sends real
 payloads. Nothing here comes from a real flat."""
+import base64
 import json
 import math
 import threading
@@ -286,6 +287,37 @@ class FlatTest(FlatRig, unittest.TestCase):
         self.assertIn("went silent while someone was inside", self.zone()["why"])
         self.run_s(25)
         self.assertEqual((self.zone()["state"], self.kinds()), ("free", ["enter", "leave"]))
+
+    def test_a_radar_in_the_next_room_does_not_clear_the_zone(self):
+        def through_the_wall(doc):
+            doc["zones"] = [dict(doc["zones"][0], poly_cm=[[480, 200], [660, 200], [660, 360], [480, 360]])]
+            doc["sources"][1]["pose"].update(x_cm=1100, y_cm=280, heading_deg=270, mirror=False)
+        self.start_flat(through_the_wall)
+        self.assertEqual(self.api.state()["zones_info"]["m0001"]["covered_by"], ["s1", "s2"])
+        sees = self.nodes[1].sees
+        self.nodes[1].sees = lambda x, y: sees(x, y) if x > 680 else None
+        self.enter(walk((100, 280), (560, 280), stay=3600))
+        self.run_s(15)
+        self.nodes[0].on = False
+        self.run_s(90)
+        self.assertEqual((self.zone()["state"], self.kinds()), ("unavailable", ["enter"]))
+        self.assertIn("Window radar has never seen anybody here, perhaps there is a wall between", self.zone()["why"])
+        self.layer._save_sources()
+        self.assertEqual(self.layer.store.load_sources()["seen"], {"m0001": ["s1"]})
+
+    def test_somebody_on_a_sofa_without_floor_under_it(self):
+        def hole(doc):
+            f = doc["floor"] = dict(doc["floor"])
+            bits = bytearray(base64.b64decode(f["bits_b64"]))
+            for k in (j * f["w"] + i for j in range(4, 14) for i in range(20, 40)):
+                bits[k >> 3] &= ~(1 << (k & 7))
+            f["bits_b64"] = base64.b64encode(bytes(bits)).decode()
+            doc["sources"].pop(1)
+            doc["zones"] = [dict(doc["zones"][0], poly_cm=[[200, 40], [400, 40], [400, 140], [200, 140]])]
+        self.start_flat(hole)
+        self.enter(walk((100, 280), (300, 170), (300, 80), stay=3600))
+        self.run_s(120)
+        self.assertEqual((self.zone()["state"], self.kinds(), len(self.api.live()["people"])), ("occupied", ["enter"], 1))
 
     def test_the_own_radar_going_silent_is_not_called_switched_off(self):
         """The learner's 'not observing' of a node without ``radar/state`` may mean both; the frames say which."""

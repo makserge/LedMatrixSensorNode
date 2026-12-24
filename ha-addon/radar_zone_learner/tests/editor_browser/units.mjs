@@ -150,6 +150,23 @@ T.rescaling_keeps_the_place_on_the_picture = () => {
   px(doc).forEach((v, i) => near(v, before[i], 1e-6));
   assert.deepEqual(D.cleaned(doc, facts.map.floor), D.cleaned(facts.map, facts.map.floor));
 };
+T.sizes_that_contradict_each_other = () => {
+  const room = (w, h, w_m, h_m) => ({ box_px: [0, 0, w, h], w_m, h_m }), s = D.scaleOf([room(360, 280, 6.4, 3.6)]);
+  assert.ok(s.clash); assert.deepEqual(s.off.map((e) => [Math.round(e.ppm), Math.round(e.other)]), [[56, 78], [78, 56]]);
+  assert.ok(!D.scaleOf([room(360, 280, 6.4, 4.9)]).clash);
+  assert.ok(!D.scaleOf([room(360, 280, 6.4, null)]).clash);
+  const three = D.scaleOf([room(360, 280, 6.4, 5), room(360, 100, 9, null)]);
+  assert.ok(!three.clash); assert.deepEqual(three.off.map((e) => [e.room, Math.round(e.other)]), [[1, 56]]);
+  assert.ok(D.scaleOf([room(100, 100, 1, 1), room(100, 100, 2, 2)]).clash, "two against two");
+};
+T.a_turned_map_turns_everything = () => {
+  const m = facts.map, one = D.turnDoc(m), c = m.picture, back = D.turnDoc(D.turnDoc(D.turnDoc(one)));
+  assert.deepEqual([one.picture.w, one.picture.h], [c.h, c.w]);
+  assert.equal(one.sources[0].pose.heading_deg, (m.sources[0].pose.heading_deg + 90) % 360);
+  assert.deepEqual([one.rooms[0].w_m, one.rooms[0].h_m], [m.rooms[0].h_m, m.rooms[0].w_m]);
+  assert.deepEqual(D.cleaned(back, null), D.cleaned(m, null));
+  m.zones.forEach((z, i) => assert.deepEqual(D.covering(one.zones[i], one.sources, (s) => s.pose).map((s) => s.id), D.covering(z, m.sources, (s) => s.pose).map((s) => s.id)));
+};
 T.what_is_sent_is_the_contracts_form = () => {
   const sent = D.cleaned(D.copy(facts.map), facts.map.floor), want = D.copy(facts.map);
   delete want.rev; delete want.next_zone; delete want.next_source;

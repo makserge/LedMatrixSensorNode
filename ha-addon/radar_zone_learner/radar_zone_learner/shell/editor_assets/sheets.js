@@ -8,7 +8,19 @@ import { dumpYaml, parseAny } from "./yaml_lite.js";
 const EVENT = { enter: "when someone enters ", leave: "when everyone has left " };
 const close = (A) => { A.sheet = null; A.render(); };
 
+// Escape: first the open list, then the sheet; something typed is not thrown away without a question.
+const typed = (S) => JSON.stringify({ action: [S.service, S.query, S.target, S.texts, S.rest, S.yaml], cond: [S.list], wait: [S.h, S.m, S.s] }[S.type] || null);
+function leaveSheet(A) {
+  const S = A.sheet;
+  if (S.leaving) S.leaving = false;
+  else if (S.open) S.open = null;
+  else if (S.base !== undefined && typed(S) !== S.base) S.leaving = true;
+  else A.sheet = null;
+}
+
 function frame(A, S, title, body, foot, head) {
+  if (S.base === undefined && !S.start) S.base = typed(S);                       // as it was opened
+  if (S.leaving) foot = [h("span", { class: "bad small grow", role: "alert" }, "Drop what you entered?"), btn("Keep editing", () => { S.leaving = false; A.render(); }, "", { key: "keep" }), btn("Drop it", () => close(A), "red", { key: "drop" })];
   return h("div", { class: "sheetwrap", key: "sheet" + S.type }, h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-label": title },
     h("div", { class: "row wrap" }, h("h2", { class: "grow" }, title), head), body, h("div", { class: "row end" }, foot)));
 }
@@ -139,7 +151,7 @@ function flip(A, S, mode) {
 
 // A text field with a list under it. items: {items, more}; each item {id, title, sub}.
 function finder(A, S, key, text, onput, found, onpick, props = {}) {
-  const open = S.open === key;
+  const open = S.open === key && !S.leaving;
   return h("div", { class: "finder" }, input(text, (t) => { S.open = key; onput(t); A.render(); }, { ...props, role: "combobox", "aria-expanded": String(open), onfocus: () => { S.open = key; A.render(); },
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); if (open && found.items.length) onpick(found.items[0]); } if (e.key === "Tab") { S.open = null; A.render(); } } }),
   open && h("div", { class: "found", role: "listbox" }, found.items.map((x) => h("button", { type: "button", role: "option", class: "plain", key: x.id, onclick: () => onpick(x) }, h("b", null, x.title), h("small", null, x.sub))),
@@ -210,7 +222,7 @@ function formBody(A, S) {
 
 function actionSheet(A, S) {
   const cat = A.catalog(), title = (S.index === null ? "New action \u00b7 " : "Action \u00b7 ") + EVENT[S.ev] + A.zone(S.zone).name;
-  if (!A.cat) return frame(A, S, title, h("p", { class: "mut" }, "Reading the actions of Home Assistant\u2026"), btn("Cancel", () => close(A)));
+  if (!A.cat) return frame(A, { type: S.type, start: true }, title, h("p", { class: "mut" }, "Reading the actions of Home Assistant\u2026"), btn("Cancel", () => close(A)));
   if (S.start) begin(A, S);
   if (!cat && S.mode === "form") { S.mode = "yaml"; if (S.index !== null) S.yaml = stepYaml(A.zone(S.zone)[S.ev].steps[S.index]); }
   const body = [!cat && note("warn", h("b", null, "The actions of Home Assistant cannot be read. "), A.cat.text, " ", btn("Try again", async () => { await A.loadCat(true); if (A.catalog() && !S.yaml.trim()) S.mode = "form"; A.render(); }, "sm")),
@@ -284,4 +296,4 @@ function testSheet(A, S) {
   [btn("Cancel", () => close(A)), btn(A.dirty() ? "Save and run" : "Run now", S.run, "pri", { disabled: !l.length })]);
 }
 
-export { sheet };
+export { leaveSheet, sheet };

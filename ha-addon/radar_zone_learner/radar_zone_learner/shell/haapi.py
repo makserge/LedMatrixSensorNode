@@ -42,12 +42,14 @@ _AREA_TEMPLATE = "{% for a in areas() %}{{ [a, area_name(a)] | to_json }}\n{% en
 class HaError(Exception):
     """``text`` is English and fit for the page. ``kind``: "no_access" (no token, 401, 403), "unreachable" (nothing was done, worth
     another try), "refused" (Home Assistant answered with an error), "unsure" (the call was sent and the connection broke: it may have
-    been done, so it is not repeated)."""
+    been done, so it is not repeated). ``not_done``: refused before anything was done, for example an action whose integration is still
+    starting."""
 
-    def __init__(self, kind: str, text: str) -> None:
+    def __init__(self, kind: str, text: str, *, not_done: bool = False) -> None:
         super().__init__(text)
         self.kind = kind
         self.text = text
+        self.not_done = not_done
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -118,7 +120,8 @@ class HaApi:
         except (ValueError, RecursionError):
             said = raw.decode("utf-8", "replace")
         said = _text(said).replace(self._token, "***")
-        return HaError("refused", f"Home Assistant refused it: {said}" if said else f"Home Assistant refused it (error {exc.code}).")
+        return HaError("refused", f"Home Assistant refused it: {said}" if said else f"Home Assistant refused it (error {exc.code}).",
+                       not_done=exc.code in (400, 404))
 
     def _json(self, path: str, timeout: float) -> object:
         try:

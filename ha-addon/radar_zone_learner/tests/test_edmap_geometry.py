@@ -105,12 +105,26 @@ class ShapeTest(unittest.TestCase):
 
 class EstimateTest(unittest.TestCase):
     def test_found_with_and_without_mirroring(self):
-        for heading, mirror in ((90, False), (90, True), (62, True)):
+        for heading, mirror in ((90, False), (90, True), (105, True)):
             pose = {"x_cm": 55, "y_cm": 200, "heading_deg": heading, "mirror": mirror}
             e = E.estimate(walk_on(FLAT, pose), FLAT, 55, 200, 7)
             self.assertEqual((e.status, e.mirror, e.at_ms), ("found", mirror, 7), e)
             self.assertLessEqual(E.turn(e.heading_deg, heading), 6, e)
             self.assertGreater(e.share, 0.95)
+
+    def test_a_spot_tapped_beside_the_sensor_never_swaps_left_and_right(self):
+        """Up to a metre beside: the answer may be "not sure" or "does not fit", but not the wrong side."""
+        wide = floor_of(["............", ".########...", ".########...", ".########...", ".########...", ".########...", "............"], 5)
+        bend = floor_of(["............", ".##########.", ".##########.", ".##########.", ".####.......", ".####.......", ".####.......", "............"], 5)
+        right = 0
+        for fl, x, y, heading in ((FLAT, 55, 200, 90), (FLAT, 55, 120, 100), (FLAT, 55, 330, 60), (wide, 55, 80, 110), (bend, 55, 150, 90), (bend, 540, 120, 270)):
+            for mirror in (False, True):
+                walked = walk_on(fl, {"x_cm": x, "y_cm": y, "heading_deg": heading, "mirror": mirror})
+                for off, a in ((0, 0), *((d, a) for d in (70, 100) for a in range(0, 360, 45))):
+                    e = E.estimate(walked, fl, x + off * math.cos(math.radians(a)), y + off * math.sin(math.radians(a)), 0)
+                    self.assertIn(e.mirror, (None, mirror), (x, y, heading, off, a, e))
+                    right += e.status == "found"
+        self.assertGreater(right, 40)
 
     def test_too_little_says_how_much(self):
         pose = {"x_cm": 55, "y_cm": 200, "heading_deg": 90, "mirror": False}
@@ -196,6 +210,16 @@ class PoseTrackerTest(unittest.TestCase):
         a = t.update("s1", found(150), self.AUTO, 2, False, "R", "b")
         self.assertIsNotNone(a)
         self.assertFalse(t.turned(a.id))
+
+    def test_the_side_judged_from_the_old_spot_does_not_stay(self):
+        for status in ("mirror_unclear", "two_fit", "no_fit", "too_little"):
+            t = E.PoseTracker()
+            t.update("s1", found(91, True), self.AUTO, 1, True, "R", "a")
+            self.assertEqual(self.heading(t), (91, True))
+            t.update("s1", found(91, status=status), self.AUTO, 2, False, "R", "a")
+            self.assertEqual(self.heading(t), (91, True))                         # the same spot: once clear is clear
+            t.update("s1", found(91, status=status), self.AUTO, 3, False, "R", "b")
+            self.assertEqual(self.heading(t), (91, False), status)
 
     def test_undo_is_remembered(self):
         t = E.PoseTracker()

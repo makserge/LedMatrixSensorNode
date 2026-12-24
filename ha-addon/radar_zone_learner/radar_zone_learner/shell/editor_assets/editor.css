@@ -107,6 +107,7 @@ pre.yaml{margin:6px 0;background:#f6f7f9;border:1px solid var(--line);border-rad
  .side{width:auto;flex:1;min-height:0;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding:14px 14px 20px;box-shadow:0 -3px 10px #0001}
  .bottabs{display:flex;background:var(--card);border-top:1px solid var(--line);flex:none;padding-bottom:env(safe-area-inset-bottom)}
  .bottabs .tab{flex:1;padding:0;min-height:50px;font-size:13px;border-top:3px solid transparent}.bottabs .tab.sel{border-color:var(--acc);font-weight:600}
+ .toast.up{bottom:132px}
  .btn{min-height:44px}.inp{height:44px;font-size:16px}.btn.sm{min-height:44px}.seg button{min-height:42px}.x{min-width:44px;min-height:44px}.chip .x{min-width:36px;min-height:32px}.zoom .btn{width:44px}
  .code{font-size:16px}.link{min-height:44px}
  .sheetwrap{align-items:flex-end}.sheet{border-radius:16px 16px 0 0;width:100%;max-height:90%}

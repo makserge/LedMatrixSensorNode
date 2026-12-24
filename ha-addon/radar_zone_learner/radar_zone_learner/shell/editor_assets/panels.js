@@ -72,14 +72,15 @@ function scene(A) {
 }
 
 function sizeShapes(A) {
-  const m = (v, key, word) => A.raw[key] || (v > 0 ? v : null) ? (v > 0 ? Math.round(v * 100) / 100 + " m" : "?") : word;
-  return A.doc.rooms.map((r, i) => ({ i, box: r.box_px, name: r.name, outline: true, dims: true, sel: r.id === A.roomSel, wText: m(r.w_m, r.id + "w_m", "width ?"), hText: m(r.h_m, r.id + "h_m", "length ?") }));
+  const pic = A.doc.picture, known = pic.scale_from !== "guess";
+  const m = (v, key, word, px) => A.raw[key] || (v > 0 ? v : null) ? (v > 0 ? Math.round(v * 100) / 100 + " m" : "?") : known ? "\u2248 " + (px / pic.px_per_m).toFixed(1) + " m" : word;
+  return A.doc.rooms.map((r, i) => ({ i, box: r.box_px, name: r.name, outline: true, dims: true, sel: r.id === A.roomSel, wText: m(r.w_m, r.id + "w_m", "width ?", r.box_px[2] - r.box_px[0]), hText: m(r.h_m, r.id + "h_m", "length ?", r.box_px[3] - r.box_px[1]) }));
 }
 
 function tools(A) {
   const tab = A.wiz ? { 3: "map", 4: "sensors", 5: "zones" }[A.wiz.step] : A.tab, hint = (t) => h("span", { class: "mut small" }, t);
   const heat = (t) => A.doc.sources.some((s) => /^s\d/.test(s.id)) && btn(t, () => { A.heatOn = !A.heatOn; A.render(); }, "sm" + (A.heatOn ? " sel" : ""), { "aria-pressed": String(A.heatOn) });
-  const cancel = btn("Cancel", () => { A.cancelTool(); A.render(); }, "sm ghost");
+  const cancel = btn("Cancel", () => { A.leaveTool(); A.render(); }, "sm ghost");
   if (tab === "zones") {
     if (A.tool === "draw") {
       return [btn("Undo point", () => { A.draft = A.draft.slice(0, -1); A.render(); }, "sm", { disabled: !A.draft.length }),
@@ -158,7 +159,7 @@ function activityPanel(A) {
     problems(A), L.runs.length > 0 && [h("h3", null, "Lists of actions"), L.runs.map((r) => runCard(A, r))],
     h("h3", null, "What happened"), log(A, L.activity, "Nothing yet."),
     h("h3", null, "Adjusted by itself"), adjusted(A, L.adjusted),
-    h("p", { class: "small mut" }, "Only leave delays, ignored spots and the direction of a sensor left on \u201cAuto\u201d are adjusted. Zones and actions are never moved, added or deleted."),
+    h("p", { class: "small mut" }, "Only leave delays (never below what you typed), ignored spots and the direction of a sensor left on \u201cAuto\u201d are adjusted. Zones and actions are never moved, added or deleted."),
     h("p", { class: "small" }, h("a", { href: "./status" }, "Status of the learner")), h("p", { class: "small mut" }, "Version " + A.state.version)];
 }
 
@@ -204,7 +205,7 @@ function sensorsPanel(A) {
 }
 
 // ---------------------------------------------------------------- Map: sizes of the rooms
-function sizesPanel(A) {
+function sizesPanel(A, drawn) {
   const pic = A.doc.picture, s = scaleOf(A.doc.rooms), points = pic.scale_from === "points";
   const set = (id, key, v) => A.rooms(A.doc.rooms.map((r) => (r.id === id ? { ...r, [key]: v } : r)));
   const out = [];
@@ -218,18 +219,19 @@ function sizesPanel(A) {
   A.doc.rooms.forEach((r) => {
     const w = bad(r.id, "w_m"), l = bad(r.id, "h_m"), x = w || l, sel = r.id === A.roomSel;
     const est = (key) => (pic.scale_from !== "guess" ? ((r.box_px[key === "w_m" ? 2 : 3] - r.box_px[key === "w_m" ? 0 : 1]) / pic.px_per_m).toFixed(1) : "?");
-    const size = (key, label, wrong) => field(label, number(A, r.id + key, r[key], (n) => set(r.id, key, n > 0 ? n : n === null ? null : NaN), { placeholder: est(key), class: wrong || Number.isNaN(r[key]) ? "err" : "" }));
+    const size = (key, label, wrong) => field(label, number(A, r.id + key, r[key], (n) => set(r.id, key, n > 0 ? n : n === null ? null : NaN), { placeholder: est(key), disabled: !!drawn, class: wrong || Number.isNaN(r[key]) ? "err" : "" }));
     out.push(h("div", { class: "card" + (sel ? " sel" : ""), key: r.id, ref: sel && A.roomShown !== r.id ? (el) => { A.roomShown = r.id; el.scrollIntoView({ block: "nearest" }); } : null },
       h("div", { class: "row" }, input(r.name, (t) => A.set({ ...A.doc, rooms: A.doc.rooms.map((q) => (q.id === r.id ? { ...q, name: t } : q)) }), { maxlength: LIMITS.name, "aria-label": "Name of the room", class: "bare grow", onfocus: () => { A.roomSel = A.roomShown = r.id; A.render(); } }),
         btn("\u2715", () => { if (A.floorSrc && A.floorSrc.keep && r.part) { A.floorSrc.keep[r.part] = 0; A.floorSrc.ver = (A.floorSrc.ver || 0) + 1; } const before = A.doc;
           A.rooms(A.doc.rooms.filter((q) => q.id !== r.id)); A.say("\u201c" + r.name + "\u201d removed.", () => { if (r.part && A.floorSrc && A.floorSrc.keep) { A.floorSrc.keep[r.part] = 1; A.floorSrc.ver++; } A.set(before); }); }, "sm ghost x", { "aria-label": "Remove " + r.name, title: "This is not a room" })),
       h("div", { class: "row" }, size("w_m", "Width, m (left to right)", w), size("h_m", "Length, m (top to bottom)", l)),
-      x && h("p", { class: "bad small" }, "This gives " + x.ppm.toFixed(0) + " pixels per metre, the other numbers give " + s.ppm.toFixed(0) + ". Check it, or leave it empty."),
+      x && h("p", { class: "bad small" }, "This gives " + x.ppm.toFixed(0) + " pixels per metre" + (s.clash ? ", another number gives " : ", the other numbers give ") + x.other.toFixed(0) + ". Check it, or leave it empty."),
       (Number.isNaN(r.w_m) || Number.isNaN(r.h_m)) && h("p", { class: "bad small" }, "Type a number of metres, for example 4.2.")));
   });
   if (!A.doc.rooms.length) out.push(h("p", { class: "mut" }, "No rooms were found in this picture. Use \u201cTwo points\u201d, or \u201cMark a room\u201d and type its size."));
   out.push(A.tooWide() ? note("warn", "With these numbers the map would be more than 50 m wide. Check them.")
     : pic.scale_from === "guess" ? note("held", "Type at least one number. Until then the scale is not known.")
+      : !points && s && s.clash ? note("warn", "These numbers do not fit each other, so the scale is not known for sure. Correct one of them, or leave it empty.")
       : note("info", h("b", null, "Scale: " + pic.px_per_m.toFixed(0) + " pixels per metre"), points ? ", from two points" : ", from " + s.used + (s.used === 1 ? " number" : " numbers") + (s.used - s.off.length > 1 ? " that agree within " + Math.max(1, Math.ceil(s.agree)) + " %" : ""),
         ". The whole map is " + (pic.w / pic.px_per_m).toFixed(1) + " \u00d7 " + (pic.h / pic.px_per_m).toFixed(1) + " m. The other sizes, the range of each sensor and the size of every zone follow from this.",
         points && s && btn("Use the room sizes instead", () => A.set({ ...A.doc, picture: { ...pic, scale_from: "guess" } }) || A.rooms(A.doc.rooms), "sm")));

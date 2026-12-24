@@ -6,8 +6,8 @@ their entities are in sections 4 to 12.
 
 ## Start here: draw your home, get zones that do something
 
-Open 'Radar zones' in the side panel of Home Assistant (Settings → Apps → Radar Zone Learner → *Show in sidebar*, or *Open web UI*; you must be an
-administrator). The first time it leads you through five steps:
+Open 'Radar zones' in the side panel of Home Assistant (Settings → Apps → Radar Zone Learner → *Show in sidebar*, or *Open web UI*; the
+panel is shown to administrators). The first time it leads you through five steps:
 
 1. **Picture.** Choose a screenshot of your vacuum app's map, or a picture of a floor plan. No picture? Draw the rooms as rectangles.
 2. **Area.** The frame is put around the rooms by itself and the cleaning path is painted over. Drag the frame if it is wrong.
@@ -20,6 +20,11 @@ action* offers everything your Home Assistant can do: lights, scenes, scripts, n
 day or to the state of an entity, or paste YAML. *Test now* runs a list at once. Nothing runs until you press *Save*. For if / choose / repeat, write a
 script in Home Assistant and call it from the list.
 
+**What happens when something goes wrong.** Once everybody was seen leaving, the *left* list runs, also when the radar is switched off a moment
+later. If Home Assistant does not answer, the *left* list is tried again for up to 12 hours, as long as the zone stays empty; an *entered* list is dropped
+after 20 seconds. When the two lists of a zone ran 60 times within an hour (30 visits), its actions stop for 10 minutes: usually the zone lies
+on a way through the room. The *Live* tab says so, and afterwards the lists are brought in line with who is there.
+
 Every zone is also a device in Home Assistant with an occupancy sensor (`binary_sensor.radar_zone_<name>`) and a people counter: use it as a
 trigger in Home Assistant's own editor when you need more.
 
@@ -27,8 +32,12 @@ trigger in Home Assistant's own editor when you need more.
 its own, because today every board uses the same names: change `MQTT_CLIENT_ID` and the prefix `led_matrix_node/` of all topics in
 `include/constants.h` and `include/radar_constants.h`, build it and flash the **second** board once. The first board stays as it is.
 
-**What it does by itself.** It adjusts the leave delay, ignores spots where something is seen that never walks, and checks the direction of the
-radar after about 30 minutes of walking. *Activity* lists every change with the reason and an *Undo*. What you drew is never changed. In one large
+A sector on the map goes through walls, a radar mostly does not. When the radar of a room goes silent, one that has never seen anybody in that
+zone does not switch it off: the zone becomes 'unavailable'.
+
+**What it does by itself.** It makes the leave delay longer when people are back shortly after it (up to three times what you typed, never
+shorter than that), ignores spots where something is seen that never walks, and checks the direction of the
+radar after about 30 minutes of walking, as long as you do not turn the ring again or type a number: then yours stays. *Activity* lists every change with the reason and an *Undo*. What you drew is never changed. In one large
 open room several directions can fit; the page says so, and you set the direction by hand.
 
 | What you see | Why | What to do |
@@ -37,6 +46,7 @@ open room several directions can fit; the page says so, and you set the directio
 | The dot is not where I am | Position or direction of the radar, or left and right are swapped | *Sensors*: drag the dot and the ring, or choose *Mirrored* |
 | The light goes off while I sit there | The radar loses people who keep still | Type a longer time after leaving |
 | The zone is 'unavailable' or 'no sensor' | No radar that covers it is sending data, or none covers it | Nothing is switched then, unless you chose so under *More* |
+| 'Actions stopped for 10 min' | The two lists ran 60 times within an hour | Make the zone larger, move it off the way, or type a longer time |
 | An action failed | The reason is in *Activity*; the rest of the list ran | Correct the action |
 | 'Actions are off' | The app has no access to Home Assistant's API | Restart the app after the update; zones work as sensors meanwhile |
 
@@ -120,8 +130,9 @@ offers an update only when `version` in `config.yaml` is higher than the install
 ### Privacy changes (read before you update)
 
 - **0.9.0: access to Home Assistant's API, and a map of your home.** The app can now call any action of Home Assistant (needed for the actions of
-  the zones); it calls only what you saved, and refuses system actions unless `allow_system_actions` is on. The page is for administrators
-  only. The map you draw (picture, rooms, zones, actions) is stored in `/data/map`, which is part of the app's backups. Nothing of it is
+  the zones); it calls only what you saved, and refuses system actions unless `allow_system_actions` is on. Home Assistant shows
+  the page to administrators only; do not take that for a lock: whether other users of your Home Assistant who know the address are kept out
+  depends on its version, and this app cannot tell who is asking. The map you draw (picture, rooms, zones, actions) is stored in `/data/map`, which is part of the app's backups. Nothing of it is
   sent to the internet. The outline of each zone and its people count are published over MQTT like those of learned zones. Whoever can write to
   your MQTT broker can send false radar frames and so make a zone act; keep the broker behind a password.
 

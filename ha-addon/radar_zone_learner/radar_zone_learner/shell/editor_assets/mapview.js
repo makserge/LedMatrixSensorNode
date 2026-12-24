@@ -226,6 +226,7 @@ class MapView {
 
   room(r, o, u, text, wide, circle) {
     const b = r.box, w = (b[2] - b[0]) / u, hh = (b[3] - b[1]) / u, out = [];
+    const upright = (x, y) => text(x, y, 12, "roomname", r.name, { "text-anchor": "middle", transform: "rotate(-90 " + x.toFixed(1) + " " + y.toFixed(1) + ")" });     // a narrow room
     if (r.outline) out.push(h("rect", { x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1], class: "room" + (r.sel ? " sel" : ""), ...wide(r.sel ? 3 : 1.5), "data-hit": "room:" + r.i }));
     if (r.dims) {
       const y = b[1] + 14 * u, x = b[0] + 14 * u;
@@ -236,7 +237,9 @@ class MapView {
           text(x, cy, 12, "dimtext", r.hText, { "text-anchor": "middle", transform: "rotate(-90 " + x.toFixed(1) + " " + cy.toFixed(1) + ")" }));
       }
       if (w > 70 && hh > 40) out.push(text((b[0] + b[2]) / 2, (b[1] + b[3]) / 2 + 5 * u, 13, "roomname", r.name, { "text-anchor": "middle" }));
+      else if (w > 36 && hh > 60) out.push(upright((b[0] + b[2]) / 2 + 13 * u, (b[1] + b[3]) / 2));
     } else if (r.name && w > 60 && hh > 26) out.push(text(b[0] + 6 * u, b[1] + 17 * u, 12, "roomname", r.name));
+    else if (r.name && w > 18 && hh > 60) out.push(upright((b[0] + b[2]) / 2 + 4 * u, (b[1] + b[3]) / 2));
     if (r.handle) out.push(circle(b[2], b[3], 8, "corner"), circle(b[2], b[3], 20, "grab", { "data-hit": "size:" + r.i, ...wide(0) }));
     return h("g", null, out);
   }

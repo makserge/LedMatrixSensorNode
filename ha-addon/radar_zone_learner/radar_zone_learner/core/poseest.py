@@ -20,6 +20,8 @@ APPLY_DEG = 3
 JUMP_DEG = 20                        # a later change larger than this needs two nights in a row
 PLATEAU = 0.01                       # directions this close to the best one are the same answer: the middle of them is taken
 NEAR_CM = 15.0                       # half a grid cell and the noise of the radar: this close to the floor counts as on it
+TAP_OFF_CM = 80.0                    # a finger on the map is this wrong at times: left and right must still be told apart then
+TAP_LEAD, TAP_STEP, TAP_CELLS = 0.03, 3, 200
 MAX_CELLS = 400                      # the busiest cells; more change nothing and cost time on a small computer
 MIN_CELL_S = 2.0
 HEADINGS = tuple(range(0, 360, STEP_DEG))
@@ -71,15 +73,15 @@ def _near_mask(floor) -> tuple:
     return out, floor.cell, w, floor.h + 2 * k, k
 
 
-def _shares(cells: list, floor, x_cm: float, y_cm: float, mirrors: tuple) -> dict:
-    """mirror -> the share for every direction of ``HEADINGS``."""
-    mask, size, w, h, k = _near_mask(floor)
+def _shares(cells: list, near: tuple, x_cm: float, y_cm: float, mirrors: tuple, headings: Sequence = HEADINGS) -> dict:
+    """mirror -> the share for every direction of ``headings``. ``near``: ``_near_mask(floor)``."""
+    mask, size, w, h, k = near
     total = sum(c[2] for c in cells)
     out = {}
     for m in mirrors:
         pts = [((-x if m else x), y, v) for x, y, v in cells]
         res = []
-        for a in HEADINGS:
+        for a in headings:
             s, c = math.sin(math.radians(a)) / size, math.cos(math.radians(a)) / size
             ox, oy = x_cm / size + k, y_cm / size + k
             hit = 0.0
@@ -105,6 +107,17 @@ def _top(shares: list) -> tuple:
     return shares[k], int(round(HEADINGS[k] + (hi - lo) / 2.0 * STEP_DEG)) % 360
 
 
+def _side_is_sure(cells: list, near: tuple, x_cm: float, y_cm: float, mirror: bool) -> bool:
+    """Does ``mirror`` fit clearly better than its opposite, also when the sensor hangs a little beside the tapped spot? From a wrong
+    spot the wrong side can fit best."""
+    best = {False: 0.0, True: 0.0}
+    for k in range(-1, 8):
+        r, a = (0.0, 0.0) if k < 0 else (TAP_OFF_CM, math.radians(45 * k))
+        for m, v in _shares(cells[:TAP_CELLS], near, x_cm + r * math.cos(a), y_cm + r * math.sin(a), (False, True), HEADINGS[::TAP_STEP]).items():
+            best[m] = max(best[m], max(v))
+    return best[mirror] - best[not mirror] >= TAP_LEAD
+
+
 def _hours(s: float) -> str:
     m = int(round(s / 60.0))
     return "%d minute%s" % (m, "" if m == 1 else "s") if m < 120 else "%d h" % int(round(m / 60.0))
@@ -126,7 +139,8 @@ def estimate(walk: Sequence, floor, x_cm: float, y_cm: float, now_ms: int, mirro
                 "Walking was seen in %d places only; %d are needed." % (len(cells), MIN_CELLS))
         return out("too_little", what + " It will be checked by itself, nothing to do.")
     use = [(x, y, math.log1p(s)) for x, y, s in cells[:MAX_CELLS]]
-    shares = _shares(use, floor, x_cm, y_cm, (mirror,) if mirror is not None else (False, True))
+    near = _near_mask(floor)
+    shares = _shares(use, near, x_cm, y_cm, (mirror,) if mirror is not None else (False, True))
     tops = {m: _top(v) for m, v in shares.items()}
     m = max(sorted(tops), key=lambda q: tops[q][0])
     share, deg = tops[m]
@@ -145,6 +159,10 @@ def estimate(walk: Sequence, floor, x_cm: float, y_cm: float, now_ms: int, mirro
         return out("mirror_unclear", "The direction is %d\u00b0, but left and right look the same so far: the walking is symmetric about "
                                      "the sensor's axis. If people appear on the wrong side, swap left and right by hand." % deg,
                    heading_deg=deg, **kw)
+    if mirror is None and not _side_is_sure(use, near, x_cm, y_cm, m):
+        return out("mirror_unclear", "The direction is %d\u00b0. Left and right cannot be told apart for sure: if the sensor hangs a little "
+                                     "beside the spot on the map, the other side fits as well. If people appear on the wrong side, swap left "
+                                     "and right by hand." % deg, heading_deg=deg, **kw)
     return out("found", "%d %% of %s of walking falls on the floor of the map; the next best direction gives %d %%."
                % (pct, _hours(walk_s), int(round(100 * nxt))), heading_deg=deg, mirror=m, **kw)
 
@@ -217,6 +235,8 @@ class PoseTracker:
         e["est"] = est.json() | {"share": est.share, "next_share": est.next_share}
         same_spot = e["spot"] == spot
         e["spot"] = spot
+        if not same_spot and e["applied"] is not None:       # left and right were judged from the old spot
+            e["applied"] = {**e["applied"], "mirror": None} if e["applied"]["heading_deg"] is not None else None
         if est.status not in ("found", "mirror_unclear"):
             e["pending"] = None
             return None

@@ -186,6 +186,119 @@ class FirstRunTest(PageCase):
         self.assertAlmostEqual(doc["rooms"][0]["box_px"][0], 95, delta=2)
         self.assertAlmostEqual(doc["sources"][0]["pose"]["x_cm"], 100 / 0.5625, delta=5)
 
+    SIZE = ".side .card:nth-of-type(%d) .f:nth-of-type(%d) .inp.num"
+
+    def placed(self, size=DESK):
+        """Up to step 4: one size, one sensor."""
+        p = self.open(size, empty=True)
+        p.files("#file", self.shot)
+        p.click("Use this area")
+        p.type(self.SIZE % (1, 1), "6.4")
+        p.click("Next: sensors")
+        self.tap_map((50, 185))
+        p.see("This is a first guess")
+        return p
+
+    def finish(self):
+        self.p.click("Next: sensors")
+        self.p.click("Next: zones")
+        self.p.click("Save and finish")
+        return self.sent()
+
+    def test_find_again_and_rotate_drop_nothing(self):
+        p = self.placed()
+        p.click("Next: zones")
+        p.click("Rectangle")
+        p.drag([p.on_map(120, 80), p.on_map(250, 170)])
+        p.until("document.activeElement.className.includes('title')")
+        for _ in range(3):
+            p.click("Back")
+        p.click("Find again")
+        p.see("Found 4 rooms.")
+        p.until("![...document.querySelectorAll('button')].some(b => b.innerText === 'Finding the rooms\u2026')")
+        p.click("Rotate 90\u00b0")
+        p.until("(() => { const v = document.querySelector('.scene').viewBox.baseVal; return v.width > v.height; })()")
+        p.click("Use this area")
+        p.see("from 1 number")
+        doc = self.finish()
+        first = next(r for r in doc["rooms"] if r["h_m"] == 6.4)            # the width became the length
+        self.assertEqual(sum(v is not None for r in doc["rooms"] for v in (r["w_m"], r["h_m"])), 1)
+        self.assertAlmostEqual(first["box_px"][3] - first["box_px"][1], 360, delta=3)
+        s, z = doc["sources"][0]["pose"], doc["zones"][0]["poly_cm"]
+        self.assertAlmostEqual(s["y_cm"], 50 / 0.5625, delta=4)
+        self.assertIn(s["heading_deg"], (165, 180, 195))
+        self.assertAlmostEqual(max(y for _, y in z) - min(y for _, y in z), 130 / 0.5625, delta=5)
+
+    def test_a_frame_through_a_room_takes_its_size_along(self):
+        p = self.placed()
+        p.click("Back")
+        p.click("Back")
+        p.drag([p.on_map(95, 700), p.on_map(240, 700)])                     # the left edge 100 px into the rooms on the left
+        p.click("Use this area")
+        p.see("Part of your map is outside the frame")
+        p.see("The frame leaves this out: 1 sensor.")
+        p.click("Cancel")
+        p.see("Select the area")
+        p.click("Use this area")
+        p.click("Leave it out")
+        p.see("Scale: 56 pixels per metre")
+        p.click("Next: sensors")
+        self.tap_map((10, 185))
+        p.click("Next: zones")
+        p.click("Save and finish")
+        doc = self.sent()
+        self.assertAlmostEqual(doc["picture"]["px_per_m"], 56.25, delta=0.4)
+        self.assertLess(doc["rooms"][0]["w_m"] or doc["rooms"][1]["w_m"], 5)
+
+    def test_a_reload_in_the_set_up_and_back(self):
+        p = self.placed()
+        time.sleep(0.6)
+        p.go(self.srv.url)
+        p.see("Next: zones")
+        p.click("Back")
+        p.click("Back")
+        p.click("Go on with the map you began")
+        p.see("from 1 number")
+        p.click("Back")
+        p.files("#file", self.shot)
+        p.click("Use this area")
+        p.see("It drops what you placed on the old one: 1 sensor and the sizes you typed.")
+        p.click("Cancel")
+        p.click("Back")
+        p.click("Go on with the map you began")
+        doc = self.finish()
+        self.assertEqual((len(doc["sources"]), doc["rooms"][0]["w_m"]), (1, 6.4))
+
+    def test_two_sizes_that_contradict_each_other(self):
+        p = self.open(empty=True)
+        p.files("#file", self.shot)
+        p.click("Use this area")
+        p.type(self.SIZE % (1, 1), "6.4")
+        p.see("Scale: 56 pixels per metre")
+        p.type(self.SIZE % (1, 2), "3.5")
+        p.see("This gives 56 pixels per metre, another number gives 80.")
+        p.see("These numbers do not fit each other")
+        self.assertTrue(p.js("[...document.querySelectorAll('button')].find(b => b.innerText === 'Next: sensors').disabled"))
+        p.type(self.SIZE % (1, 2), "5")
+        p.see("Scale: 56 pixels per metre")
+        self.assertIn("\u2248", p.js("[...document.querySelectorAll('svg .dimtext')].map(e => e.textContent).join()"))        # the others follow
+
+    def test_exact_sizes_in_a_drawn_plan(self):
+        p = self.open(empty=True)
+        p.click("No picture: draw the rooms as rectangles")
+        p.drag([p.on_map(100, 100), p.on_map(400, 300)])
+        self.tap_map((250, 200))
+        p.type(".side .f:nth-of-type(1) .inp.num", "5.43")
+        p.click("Use this plan")
+        p.see("The sizes come from your drawing.")
+        self.assertTrue(p.js("document.querySelector(%r).disabled" % (self.SIZE % (1, 1))))
+        p.click("Next: sensors")
+        self.tap_map((30, 125))
+        p.click("Next: zones")
+        p.click("Save and finish")
+        doc = self.sent()
+        self.assertEqual([(r["w_m"], r["h_m"], r["box_px"]) for r in doc["rooms"]], [(5.43, 4, [25, 25, 297, 225])])
+
     def test_a_refused_picture(self):
         p = self.open(empty=True)
         self.srv.map.refuse_picture = "The cut-out is larger than 4000 x 4000 pixels."
@@ -325,6 +438,27 @@ class ActionsTest(PageCase):
         self.assertEqual(self.sent()["zones"][0]["enter"]["conditions"], [{"type": "time", "after": "18:30", "before": "01:00"},
                          {"type": "state", "entity_id": "sun.sun", "op": "is_not", "value": "above_horizon"}])
 
+    def test_escape_does_not_throw_an_action_away(self):
+        p = self.open()
+        self.sofa()
+        p.click("Add action", "[data-list=enter]")
+        p.type("[data-field=' service']", "notif pixel")
+        p.click_css(".found button")
+        p.type("[data-field=message]", "Hello")
+        p.key("Escape")
+        p.see("Drop what you entered?")
+        p.click("Keep editing")
+        self.assertEqual(p.js("document.querySelector('[data-field=message]').value"), "Hello")
+        p.key("Escape")
+        p.click("Drop it")
+        p.until("!document.querySelector('.sheet')")
+        p.click("Add action", "[data-list=enter]")                          # nothing entered: the list closes first, then the form
+        p.until("!!document.querySelector('.found')")
+        p.key("Escape")
+        p.until("!document.querySelector('.found') && !!document.querySelector('.sheet')")
+        p.key("Escape")
+        p.until("!document.querySelector('.sheet')")
+
     def test_test_now_asks_and_saves_first(self):
         p = self.open()
         self.sofa()
@@ -406,9 +540,50 @@ class ZonesTest(PageCase):
         p.click("Zoom out")
         p.click("Zoom out")
         p.drag([p.on_map(210, 125)], hold=0.8)
+        p.see("Corner removed.")
+        gap = "document.querySelector('.foot').getBoundingClientRect().top - document.querySelector('.toast').getBoundingClientRect().bottom"
+        p.until("!!document.querySelector('.foot') && " + gap + " >= 0")          # the message does not lie on the buttons
+        p.click("Undo", ".toast")
+        p.until("document.querySelectorAll('[data-hit^=corner]').length === 4")
+        p.drag([p.on_map(210, 125)], hold=0.8)
         p.see("Unsaved changes")
         p.click("Save")
         self.assertEqual(self.sent()["zones"][0]["poly_cm"], [[120, 100], [420, 100], [120, 250]])
+
+    def test_a_moved_zone_goes_back(self):
+        p = self.open()
+        self.sofa()
+        p.drag([p.on_map(100, 80), p.on_map(130, 90)])
+        p.see("Zone moved.")
+        p.click("Undo", ".toast")
+        p.until("!document.body.innerText.includes('Unsaved changes')")
+
+    def test_a_double_click_is_one_corner(self):
+        p = self.open()
+        self.tab("Zones")
+        p.click("Draw zone")
+        for x, y in ((300, 60), (380, 60), (380, 150)):
+            self.tap_map((x, y), (x, y))
+        p.see("3 corners so far.")
+        p.click("Close zone")
+        p.click("Save")
+        self.assertEqual(len(self.sent()["zones"][3]["poly_cm"]), 3)
+
+    def test_corners_are_not_lost_by_leaving(self):
+        p = self.open()
+        self.tab("Zones")
+        p.click("Draw zone")
+        self.tap_map((300, 60), (380, 60), (380, 150))
+        self.tab("Live")
+        p.see("The outline with 3 corners was dropped.")
+        p.click("Undo", ".toast")
+        p.see("3 corners so far.")
+        time.sleep(0.6)
+        p.go(self.srv.url)
+        p.see("3 corners so far.")
+        p.click("Close zone")
+        p.click("Save")
+        self.assertEqual(len(self.sent()["zones"]), 4)
 
     def test_rectangle_more_and_delete_with_undo(self):
         p = self.open()
@@ -498,6 +673,20 @@ class SensorsTest(PageCase):
         self.assertIn(s["pose"]["heading_deg"], (359, 0, 1))
         self.assertEqual((s["pose"]["mirror"], s["pose"]["mirror_mode"], s["pose"]["heading_mode"]), (True, "hand", "auto"))
         self.assertEqual([x["pose"] for x in self.srv.map.saved[0]["map"]["sources"][:2]], [x["pose"] for x in F.example_map()["sources"]])
+
+    def test_a_ring_turned_later_is_by_hand(self):
+        def auto(srv):
+            srv.map.doc["sources"][0]["pose"]["heading_mode"] = "auto"
+        p = self.open(prepare=auto)
+        self.tab("Sensors")
+        p.click("Living room radar")
+        ring = p.js("(() => { const c = document.querySelector('[data-hit=\"ring:s1\"]').getBoundingClientRect(); return [c.x + c.width / 2, c.y + c.height / 2]; })()")
+        x, y = p.on_map(24, 140)
+        p.drag([ring, (x + 5, y + 60)])
+        p.click("Save")
+        pose = self.sent()["sources"][0]["pose"]
+        self.assertEqual(pose["heading_mode"], "hand")
+        self.assertTrue(150 < pose["heading_deg"] < 200, pose)
 
     def test_search_and_a_typed_prefix(self):
         p = self.open(PHONE)
@@ -642,6 +831,32 @@ class SavingTest(PageCase):
         self.assertEqual(doc["zones"][0]["poly_cm"], [[60, 50], [210, 50], [210, 125], [60, 125]])
         self.assertEqual((doc["sources"][0]["pose"]["x_cm"], doc["picture"]["px_per_m"]), (24, 100))
         self.assertEqual((doc["floor"]["w"], doc["floor"]["h"]), (64, 44))
+
+    def test_other_picture_and_back_keeps_unsaved_changes(self):
+        p = self.open()
+        self.tab("Zones")
+        for left in (2, 1, 0):                                                # the picture can be changed only without zones
+            p.click_css(".card.pick")
+            p.click("Delete")
+            p.until("document.querySelectorAll('.card.pick').length === %d" % left)
+        self.tab("Sensors")
+        p.click("Living room radar")
+        p.type(".side .card.sel .f:nth-of-type(1) .inp", "My radar")
+        self.tab("Map")
+        p.click("Other picture")
+        p.files("#file", self.shot)
+        p.click("Use this area")
+        p.see("It drops what you placed on the old one: 2 sensors and the sizes you typed.")
+        p.click("Start again")
+        p.see("Type at least one number.")
+        p.click("Back")
+        p.click("Back")
+        p.click("Keep the map as it is")
+        self.tab("Sensors")
+        p.see("My radar")
+        p.click("Save")
+        self.assertEqual([s["name"] for s in self.sent()["sources"]], ["My radar", "Bedroom radar"])
+        self.assertEqual(self.srv.map.saved[0]["map"]["picture"], F.example_map()["picture"])
 
     def test_delete_the_map(self):
         p = self.open()

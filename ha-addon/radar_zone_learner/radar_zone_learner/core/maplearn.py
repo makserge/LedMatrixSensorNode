@@ -8,7 +8,9 @@ ignored. What the owner typed or undid wins.
 ``HiddenSpell``; a longer one is the time between a "left" and the next "entered" event. The delay is raised when 3 of the last 20
 absences longer than D / 2 (the short ones, when the radar lost
 somebody who sat still, say nothing about D and are many) ended between D and 2 D (the light went off shortly before somebody was back), and lowered by a fifth after 40 absences
-without one between 0.8 D and 2 D (0.8 D, because a return there would be missed by the shorter delay and it would be raised again).
+without one between 0.8 D and 2 D (0.8 D, because a return there would be missed by the shorter delay and it would be raised again), but never
+below what the owner typed: most short absences are somebody who sits still, and the light would go off on him. A delay that had to be raised
+again after it was lowered stays.
 
 **Ignore areas.** A spot where a track appears without walking in, stays within 0.5 m, for 2 h in all on 3 days, and near which nobody
 ever walked in or out. "Near" is generous on purpose: ignoring a real person is worse than keeping a ghost.
@@ -85,6 +87,8 @@ def _checked(data: object) -> dict:
                     or not (delay is None or (type(delay) is int and DELAY_LO_S <= delay <= DELAY_HI_S))
                     or not all(v is None or type(v) is int for v in (lo, hi)) or not _finite(*z["absences"])):
                 raise ValueError
+            if delay is not None and delay < z["typed"]:                      # made by an earlier rule
+                delay = None
             out["zones"][zid] = {"typed": z["typed"], "mode": z["mode"], "delay": delay, "min": lo, "max": hi,
                                  "absences": list(z["absences"])[-ABSENCES_KEPT:]}
         for sid, s in data["sources"].items():
@@ -227,7 +231,7 @@ class MapLearning(NullLearning):
         z["absences"] = (z["absences"] + [round(min(secs, 86400.0), 1)])[-ABSENCES_KEPT:]
         self._dirty = True
         d, typed, got = z["delay"] or z["typed"], z["typed"], z["absences"]
-        lo, hi = max(DELAY_LO_S, math.ceil(typed / 2)), min(DELAY_HI_S, 3 * typed)
+        lo, hi = max(DELAY_LO_S, typed), min(DELAY_HI_S, 3 * typed)
         if z["min"] is not None:
             lo = max(lo, z["min"])
         if z["max"] is not None:
@@ -238,6 +242,8 @@ class MapLearning(NullLearning):
             new = min(hi, nice(1.1 * max(soon)))
             why = f"In {len(soon)} of the last {len(recent)} longer absences the person was back within {span_text(max(soon))}."
             if new > d:
+                if any(a["zone"] == zid and not a["undone"] and a["can_undo"] and a["before"] > a["after"] for a in self._d["adjustments"]):
+                    z["min"] = new
                 self._set_delay(zid, z, d, new, why, now_ms)
         elif len(got) >= LOWER_N and not any(LOWER_BY * d < s <= 2 * d for s in got[-LOWER_N:]):
             new = max(lo, nice(LOWER_BY * d))

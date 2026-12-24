@@ -15,7 +15,8 @@ function num(text) {
 
 const median = (a) => { const s = [...a].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
 
-// Pixels per metre from the typed sizes: {ppm, used, off: [{room, key, ppm}], agree (largest difference, %)}, or null.
+// Pixels per metre from the typed sizes: {ppm, used, off: [{room, key, ppm, other}], agree (largest difference, %), clash}, or null. clash:
+// the numbers contradict each other and nothing says which is right; "other" is what a contradicting number gives.
 function scaleOf(rooms) {
   const all = [];
   rooms.forEach((r, i) => {
@@ -23,8 +24,11 @@ function scaleOf(rooms) {
     if (r.h_m > 0) all.push({ room: i, key: "h_m", ppm: (r.box_px[3] - r.box_px[1]) / r.h_m });
   });
   if (!all.length) return null;
-  const ppm = median(all.map((e) => e.ppm)), diff = (e) => Math.abs(e.ppm / ppm - 1);
-  return { ppm, used: all.length, off: all.filter((e) => diff(e) > 0.15), agree: 100 * Math.max(...all.filter((e) => diff(e) <= 0.15).map(diff), 0) };
+  const ppm = median(all.map((e) => e.ppm)), diff = (e) => Math.abs(e.ppm / ppm - 1), good = all.filter((e) => diff(e) <= 0.15).length;
+  const lo = Math.min(...all.map((e) => e.ppm)), hi = Math.max(...all.map((e) => e.ppm));
+  const clash = all.length > 1 && (good < all.length / 2 || (all.length === 2 && hi / lo > 1.15));
+  const off = (clash ? all : all.filter((e) => diff(e) > 0.15)).map((e) => ({ ...e, other: !clash ? ppm : hi - e.ppm > e.ppm - lo ? hi : lo }));
+  return { ppm, used: all.length, off, clash, agree: 100 * Math.max(...all.filter((e) => diff(e) <= 0.15).map(diff), 0) };
 }
 
 // A new scale: sensors and zones stay on the same spot of the picture.
@@ -34,6 +38,15 @@ function rescale(doc, ppm, from) {
     zones: doc.zones.map((z) => ({ ...z, poly_cm: z.poly_cm.map((p) => p.map(f)) })),
     sources: doc.sources.map((s) => ({ ...s, pose: { ...s.pose, x_cm: f(s.pose.x_cm), y_cm: f(s.pose.y_cm) } })) };
   return out;
+}
+
+// The picture turned by 90 degrees clockwise, with everything on it.
+function turnDoc(doc) {
+  const p = doc.picture, H = p.h * 100 / p.px_per_m, at = ([x, y]) => [H - y, x];
+  return { ...doc, picture: { ...p, w: p.h, h: p.w },
+    rooms: doc.rooms.map((r) => ({ ...r, box_px: [p.h - r.box_px[3], r.box_px[0], p.h - r.box_px[1], r.box_px[2]], w_m: r.h_m, h_m: r.w_m })),
+    zones: doc.zones.map((z) => ({ ...z, poly_cm: z.poly_cm.map(at) })),
+    sources: doc.sources.map((s) => { const [x, y] = at([s.pose.x_cm, s.pose.y_cm]); return { ...s, pose: { ...s.pose, x_cm: x, y_cm: y, heading_deg: (s.pose.heading_deg + 90) % 360 } }; }) };
 }
 
 function freshId(list) {
@@ -125,4 +138,4 @@ function dropSource(doc, id) {
   }) };
 }
 
-export { LIMITS, PREFIX, copy, num, scaleOf, rescale, freshId, freeName, newZone, newSource, cleaned, check, covering, dropSource };
+export { LIMITS, PREFIX, copy, num, scaleOf, rescale, turnDoc, freshId, freeName, newZone, newSource, cleaned, check, covering, dropSource };

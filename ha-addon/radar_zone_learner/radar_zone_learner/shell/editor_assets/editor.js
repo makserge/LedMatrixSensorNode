@@ -7,7 +7,7 @@ import { MapView } from "./mapview.js";
 import { btn, chip, draw, h } from "./ui.js";
 import { activityPanel, livePanel, mapPanel, scene, sensorsPanel, tools } from "./panels.js";
 import { zonesPanel } from "./zones.js";
-import { sheet } from "./sheets.js";
+import { leaveSheet, sheet } from "./sheets.js";
 import { startWizard, wizard, wizardStart, wizardMove, wizardEnd, wizardTap } from "./wizard.js";
 
 const DRAFT = "rzl-map-draft", TABS = [["live", "Live"], ["zones", "Zones"], ["sensors", "Sensors"], ["map", "Map"], ["activity", "Activity"]];
@@ -52,13 +52,13 @@ A.set = (doc) => {
   A.doc = doc;
   A.saveErr = "";
   if (A.toast && A.toast.undo) A.toast = null;                                  // it would take back this change too
-  clearTimeout(draftTimer);
-  draftTimer = setTimeout(keepDraft, 400);
+  keepSoon();
   A.render();
 };
+function keepSoon() { clearTimeout(draftTimer); draftTimer = setTimeout(keepDraft, 400); }
 function keepDraft() {
   try {
-    if (A.doc && A.dirty()) localStorage.setItem(DRAFT, JSON.stringify({ rev: A.rev, map: A.clean(), step: A.wiz ? A.wiz.step : null }));
+    if (A.doc && (A.dirty() || A.draft.length)) localStorage.setItem(DRAFT, JSON.stringify({ rev: A.rev, map: A.clean(), step: A.wiz ? A.wiz.step : null, corners: A.draft }));
     else localStorage.removeItem(DRAFT);
   } catch (e) { /* no storage: the changes live as long as the page */ }
 }
@@ -292,7 +292,17 @@ async function live() {
 
 // ---------------------------------------------------------------- zones and sensors on the map
 A.cancelTool = () => { A.tool = null; A.draft = []; A.rect = null; A.placing = null; };
-A.useTool = (t) => { const same = A.tool === t; A.cancelTool(); if (!same) A.tool = t; A.render(); };
+A.leaveTool = () => {                               // by the owner's hand: corners he has set can be brought back
+  const corners = A.tool === "draw" ? A.draft : [], tab = A.tab, step = A.wiz && A.wiz.step;
+  A.cancelTool();
+  if (!corners.length) return;
+  keepSoon();
+  A.say("The outline with " + corners.length + (corners.length === 1 ? " corner" : " corners") + " was dropped.", () => {
+    if (A.wiz) A.wiz.step = step; else A.tab = tab;
+    A.cancelTool(); A.sel = null; A.tool = "draw"; A.draft = corners; keepSoon(); A.render();
+  });
+};
+A.useTool = (t) => { const same = A.tool === t; A.leaveTool(); if (!same) A.tool = t; A.render(); };
 const k = () => A.doc.picture.px_per_m / 100;
 A.addZone = (polyCm, name) => {
   if (A.doc.zones.length >= LIMITS.zones) { A.say("There can be at most " + LIMITS.zones + " zones."); return; }
@@ -330,7 +340,7 @@ A.dropCorner = (i) => {
   const z = A.zone(A.sel);
   if (!z || z.poly_cm.length <= 3) return false;
   A.corner = null;
-  A.editZone(z.id, (x) => ({ ...x, poly_cm: x.poly_cm.filter((_, j) => j !== i) }));
+  A.dropUndo("Corner removed.", { ...A.doc, zones: A.doc.zones.map((x) => (x.id === z.id ? { ...x, poly_cm: x.poly_cm.filter((_, j) => j !== i) } : x)) });
   return true;
 };
 A.addCorner = () => {
@@ -356,7 +366,10 @@ const hooks = {
     if (A.tool === "draw") {
       if (hit === "first" && A.draft.length > 2) A.closeDraft();
       else if (A.draft.length >= LIMITS.corners) A.say("A zone has at most " + LIMITS.corners + " corners.");
-      else A.draft = [...A.draft, snap(p, [A.draft[A.draft.length - 1], A.draft[0]])];
+      else {
+        const last = A.draft[A.draft.length - 1], q = snap(p, [last, A.draft[0]]);
+        if (!last || Math.hypot(q[0] - last[0], q[1] - last[1]) > 6 * view.k) { A.draft = [...A.draft, q]; keepSoon(); }      // a double click is one corner
+      }
     } else if (A.tool === "place") putSensor(p);
     else if (A.tool === "measure") A.points = A.points.length > 1 ? [clamp(p)] : [...A.points, clamp(p)];
     else if (!A.tool && hit) {
@@ -407,7 +420,7 @@ const hooks = {
     } else if (d.kind === "dot") A.editSource(d.id, (s) => ({ ...s, pose: { ...s.pose, x_cm: q[0] / c, y_cm: q[1] / c } }));
     else if (d.kind === "ring") {
       const s = A.doc.sources.find((x) => x.id === d.id), x = s.pose.x_cm * c, y = s.pose.y_cm * c;
-      if (Math.hypot(p[0] - x, p[1] - y) > 12 * view.k) A.editSource(d.id, (o) => ({ ...o, pose: { ...o.pose, heading_deg: headingTo(x, y, p[0], p[1]) } }));
+      if (Math.hypot(p[0] - x, p[1] - y) > 12 * view.k) A.editSource(d.id, (o) => ({ ...o, pose: { ...o.pose, heading_deg: headingTo(x, y, p[0], p[1]), heading_mode: d.placing ? o.pose.heading_mode : "hand" } }));      // corrected by the owner: it stays
     }
     A.render();
   },
@@ -423,6 +436,7 @@ const hooks = {
       else if (d.tool === "room") { A.cancelTool(); A.addRoom(box); }
       else A.addZone([[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]].map((p) => [p[0] / c, p[1] / c]));
     }
+    if ((d.kind === "zone" || d.kind === "dot") && A.doc !== d.before) A.say(d.kind === "zone" ? "Zone moved." : "Sensor moved.", () => { A.set(d.before); });
     A.render();
   },
   cancel() {
@@ -453,9 +467,11 @@ A.key = (e) => {
 };
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (A.sheet) { if (!A.sheet.busy) A.sheet = null; } else if (A.tool) A.cancelTool(); else A.menu = null;
+  if (A.sheet) { if (!A.sheet.busy) leaveSheet(A); } else if (A.tool) A.leaveTool(); else A.menu = null;
   A.render();
 });
+
+document.addEventListener("input", () => { if (A.sheet && A.sheet.leaving) { A.sheet.leaving = false; A.render(); } });      // he goes on typing
 
 document.addEventListener("focusin", (e) => {                                   // the open list of a search closes when another field is used
   if (A.sheet && A.sheet.open && e.target.matches("input,textarea,select") && e.target.getAttribute("role") !== "combobox") { A.sheet.open = null; A.render(); }
@@ -483,7 +499,7 @@ function saveBar() {
 
 function tabBar(cls) {
   return h("nav", { class: cls }, TABS.map(([id, t]) => h("button", { type: "button", class: "tab" + (A.tab === id ? " sel" : ""), "data-tab": id, "aria-current": A.tab === id ? "page" : null,
-    onclick: () => { if (A.tab !== id) { A.cancelTool(); A.menu = null; } else if (id === "zones") A.sel = null; A.tab = id; side.top = true; A.render(); } }, t)));
+    onclick: () => { if (A.tab !== id) { A.leaveTool(); A.menu = null; } else if (id === "zones") A.sel = null; A.tab = id; side.top = true; A.render(); } }, t)));
 }
 
 const side = { el: null, top: false, ref: (el) => { side.el = el; } };
@@ -494,7 +510,7 @@ function paint() {
     return;
   }
   if (!A.doc && !A.wiz) startWizard(A);
-  const over = [A.sheet && sheet(A), A.toast && h("div", { class: "toast", role: "status", key: "toast" }, h("span", null, A.toast.text), A.toast.undo && btn("Undo", () => { const t = A.toast; A.toast = null; t.undo(); }, "sm")),
+  const over = () => [A.sheet && sheet(A), A.toast && h("div", { class: "toast" + (barShown && !A.wiz ? " up" : ""), role: "status", key: "toast" }, h("span", null, A.toast.text), A.toast.undo && btn("Undo", () => { const t = A.toast; A.toast = null; t.undo(); }, "sm")),
     A.busy && h("div", { class: "busy", key: "busy" })];
   let body, now;
   if (A.wiz) { body = wizard(A, side.ref, (s) => view.draw(s)); now = "wiz" + A.wiz.step + A.sel; } else {
@@ -505,7 +521,7 @@ function paint() {
   }
   draw(root, [h("div", { class: "app" + (A.tool || (A.drag && A.drag.tool) ? " drawing" : ""), key: "app" }, h("header", { class: "top" }, h("b", null, "Radar zones"), A.wiz ? h("span", { class: "mut hide-ph" }, "Set-up") : tabBar("tabs"), h("span", { class: "sp" }), topChip()),
     A.lost && h("div", { class: "strip", role: "alert", key: "lost" }, "Connection to the app lost, trying again; your changes are kept in this browser."),
-    body, over)]);
+    body, over())]);
   if ((place !== now || side.top) && side.el) side.el.scrollTop = 0;
   place = now; side.top = false;
 }
@@ -520,9 +536,11 @@ function restore() {
   if (!A.state.map && !d.map.picture.sha) return;
   A.floorSrc = d.map.floor ? { floor: d.map.floor, ppm: ppmOf(d.map) } : null;
   A.doc = copy(d.map); A.rev = d.rev;
-  if (!A.dirty()) { keepDraft(); return; }
+  const corners = Array.isArray(d.corners) ? d.corners.filter((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)) : [];
+  if (!A.dirty() && !corners.length) { keepDraft(); return; }
   A.restored = true; A.theirs = d.rev !== A.state.rev;
   if (!A.state.map) startWizard(A, Math.max(3, d.step || 3));
+  if (corners.length) { A.cancelTool(); A.sel = null; A.tool = "draw"; A.draft = corners; if (!A.wiz) A.tab = "zones"; }
 }
 
 async function begin() {

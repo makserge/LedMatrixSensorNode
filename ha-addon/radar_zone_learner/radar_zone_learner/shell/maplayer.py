@@ -77,6 +77,7 @@ class MapLayer(ExplainLayer):
         self._delays: dict = {}
         self._src_state: dict = {}            # source id -> (state, since ms)
         self._missed: dict = {}
+        self._seen: dict = {}                 # at the start: what sensor has seen somebody in what zone
         self._state_part = None               # the slow half of the view; None = to be made again
         self._places_of = None
         self._night = None                    # the date of the last nightly look at the directions
@@ -173,8 +174,14 @@ class MapLayer(ExplainLayer):
             self.poses = poseest.PoseTracker(data.get("poses"))
             ids = data.get("entities")
             self.mpub.ids = {k: v for k, v in ids.items() if isinstance(v, str) and ENTITY_RE.match(v)} if isinstance(ids, dict) else {}
+            self._seen = self._clean_seen(data.get("seen"))
             self._bring(self._with_prefix(doc), now_ms, data.get("units"))
+            self._seen = {}
         self._make_view(now_ms)
+
+    @staticmethod
+    def _clean_seen(data) -> dict:
+        return {k: [s for s in v if isinstance(s, str)] for k, v in data.items() if isinstance(v, list)} if isinstance(data, dict) else {}
 
     @staticmethod
     def _check_stored(doc: dict):
@@ -234,7 +241,7 @@ class MapLayer(ExplainLayer):
             for zid in src.votes():
                 given.setdefault(zid, []).append(s["id"])
         self._covering = {z["id"]: tuple(given.get(z["id"], ())) for z in doc["zones"]}
-        self.fusion.configure(doc["zones"], self._covering, self._delays)
+        self.fusion.configure(doc["zones"], self._covering, self._delays, self._seen)
         self._src_state = {k: v for k, v in self._src_state.items() if k in self.sources}
         self._zones = {zid: self._zones.get(zid) or ZoneNow(zid, "starting" if by else "no_sensor", None, delay_s=self._delays[zid],
                                                             why="The zone starts in a few seconds.") for zid, by in self._covering.items()}
@@ -276,7 +283,8 @@ class MapLayer(ExplainLayer):
         if self.store is None or self.doc is None:
             return
         units = {sid: d for sid, s in self.sources.items() for d in (s.export(),) if d is not None}
-        self.store.save_sources({"schema": 1, "poses": self.poses.export(), "units": units, "entities": self.mpub.ids})
+        self.store.save_sources({"schema": 1, "poses": self.poses.export(), "units": units, "entities": self.mpub.ids,
+                                 "seen": self.fusion.seen()})
 
     def _forget_map(self) -> None:
         self.poses = poseest.PoseTracker()
@@ -380,7 +388,9 @@ class MapLayer(ExplainLayer):
             pose = s["pose"]
             est = poseest.estimate(src.heat("walk"), self._floor, pose["x_cm"], pose["y_cm"], now_ms,
                                    pose["mirror"] if pose["mirror_mode"] == "hand" else None)
+            before = self.poses.in_force(s["id"], pose)
             adj = self.poses.update(s["id"], est, pose, now_ms, nightly, s["name"], self._spot_of(s))
+            changed = changed or self.poses.in_force(s["id"], pose) != before
             if adj is not None:
                 changed = True
                 if self.poses.turned(adj.id):
@@ -415,8 +425,11 @@ class MapLayer(ExplainLayer):
                 out = "Waiting for the first data from %s." % self._names(cover)
             elif bad:
                 words = {"silent": "is silent", "offline": "is offline", "off": "is switched off", "warming_up": "is warming up"}
-                out = "%s and no other sensor covers this zone. Nothing is switched because of it." % names_of(
-                    ["%s %s" % (self._name(s), words.get(states[s].state, "has sent no data yet")) for s in bad])
+                blind = [sid for sid in cover if sid not in bad]
+                rest = "no other sensor covers this zone" if not blind else (
+                    "%s has never seen anybody here, perhaps there is a wall between" % self._names(blind))
+                out = "%s and %s. Nothing is switched because of it." % (names_of(
+                    ["%s %s" % (self._name(s), words.get(states[s].state, "has sent no data yet")) for s in bad]), rest)
             else:
                 out = "The zone starts in a few seconds."
         elif z.state == "occupied":
@@ -572,6 +585,9 @@ class MapLayer(ExplainLayer):
         self._bring(self._with_prefix(new), now_ms)
         moved = [s["id"] for s in new["sources"] if spots.get(s["id"]) != self._spot_of(s) or self.poses.estimate_of(s["id"]) is None
                  or s != next((o for o in old["sources"] if o["id"] == s["id"]), None)]
+        for sid, spot in spots.items():
+            if spot != next((self._spot_of(s) for s in new["sources"] if s["id"] == sid), spot):
+                self.fusion.forget(sid)
         if moved:
             self._map_safe(self._estimate, moved, now_ms, False)
         self._map_safe(self._save_sources)

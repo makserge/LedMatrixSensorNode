@@ -62,6 +62,7 @@ class FusionTest(unittest.TestCase):
     def test_a_carry_ends_at_the_last_sighting_plus_the_delay(self):
         r = Rig()
         r.step(a=no(), b=no())
+        r.step(a=yes(r.now), b=no())                                                     # a does see this zone
         seen = r.now
         r.step(a=no(), b=yes(seen))
         z = r.step(15, a=no(), b=GONE)
@@ -84,6 +85,28 @@ class FusionTest(unittest.TestCase):
         r.step(b=yes(r.now))
         self.assertEqual(r.step(b=GONE).state, "held")
         self.assertEqual((r.step(30, b=GONE).state, r.events), ("unavailable", []))
+
+    def test_a_sensor_behind_a_wall_does_not_clear_the_zone(self):
+        r = Rig()
+        r.step(a=no(), b=no())
+        r.step(a=yes(r.now), b=no())
+        self.assertEqual(r.step(a=GONE, b=no()).state, "held")
+        self.assertEqual(r.step(30, a=GONE, b=no()).state, "unavailable")               # b has never seen anybody here
+        self.assertEqual(r.kinds(), [("enter", "")])
+        self.assertEqual(r.f.seen(), {"m0001": ["a"]})
+        again = Rig()                                                                    # the same after a restart
+        again.f.configure([Z], {"m0001": ("a", "b")}, {"m0001": 20}, r.f.seen())
+        self.assertFalse(again.step(a=GONE, b=no()).valid)
+        self.assertEqual(again.step(a=no(), b=no()).state, "free")
+        self.assertEqual(again.step(a=GONE, b=yes(again.now)).state, "occupied")         # so it does see it
+        self.assertEqual((again.step(a=GONE, b=no("edge")).state, again.kinds()[-1]), ("free", ("leave", "edge")))
+        again.f.forget("b")
+        self.assertEqual(again.f.seen(), {"m0001": ["a"]})
+        chosen = Rig()                                                                   # the owner says that b sees it
+        chosen.f.configure([dict(Z, sources=["a", "b"])], {"m0001": ("a", "b")}, {"m0001": 20})
+        chosen.step(a=yes(chosen.now), b=no())
+        chosen.step(a=GONE, b=no())
+        self.assertEqual(chosen.step(30, a=GONE, b=no()).state, "free")
 
     def test_no_sensor(self):
         r = Rig(())

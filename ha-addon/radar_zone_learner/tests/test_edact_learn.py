@@ -1,6 +1,7 @@
 """Map editor, part B: what adjusts itself (``core/maplearn.py``), with made-up absences and tracks."""
 import copy
 import json
+import random
 import unittest
 from pathlib import Path
 
@@ -82,15 +83,39 @@ class DelayTest(Rig):
             self.absence(250)
         self.assertEqual(self.delay(), 285)
 
-    def test_lowered_after_forty_absences_and_never_below_half(self):
+    def test_lowered_after_forty_absences_and_never_below_what_was_typed(self):
+        for _ in range(3):
+            self.absence(250)
+        up = self.delay()
+        self.assertGreater(up, 180)
         for _ in range(39):
             self.absence(4000)
-        self.assertIsNone(self.delay())
+        self.assertEqual(self.delay(), up)
         self.absence(4000)
-        self.assertEqual(self.delay(), 150)
+        self.assertTrue(180 <= self.delay() < up)
         for _ in range(400):
             self.absence(4000)
-        self.assertEqual(self.delay(), 90)
+        self.assertIn(self.delay(), (None, 180))
+
+    def test_somebody_who_sits_still_keeps_the_light(self):
+        """The radar loses him for 10 to 40 s again and again, and now and then for longer, but never for the time that was typed."""
+        r = random.Random(1)
+        for _ in range(1500):
+            self.spell(r.uniform(105, 140) if r.random() < 0.03 else r.uniform(10, 40))
+        self.assertIsNone(self.delay())
+
+    def test_raised_again_after_it_was_lowered_it_stays(self):
+        for _ in range(3):
+            self.absence(250)
+        for _ in range(40):
+            self.absence(4000)
+        for _ in range(3):
+            self.absence(250)
+        up, n = self.delay(), len(self.learn.adjustments())
+        self.assertGreater(up, 180)
+        for _ in range(400):
+            self.absence(4000)
+        self.assertEqual((self.delay(), len(self.learn.adjustments())), (up, n))
 
     def test_not_lowered_when_the_shorter_delay_would_miss_returns(self):
         for k in range(100):
@@ -140,9 +165,6 @@ class DelayTest(Rig):
         for _ in range(30):
             self.absence(250)
         self.assertIsNone(self.delay())
-        for _ in range(40):
-            self.absence(4000)
-        self.assertEqual(self.delay(), 150)                                     # lower is another matter
 
 
 class IgnoreTest(Rig):

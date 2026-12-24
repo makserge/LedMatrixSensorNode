@@ -306,6 +306,41 @@ class NoAnswerTest(Rig):
         self.run_for(10)
         self.assertEqual(self.took(), ["c"])
 
+    def test_a_left_list_waits_for_home_assistant_as_long_as_the_zone_is_empty(self):
+        self.use(zone())
+        self.event("enter")
+        self.took()
+        self.api.down = True
+        self.event("leave")
+        self.run_for(D + 3000)
+        self.assertIn("wait for Home Assistant", self.runner.view()["problems"][0]["text"])
+        self.assertEqual(sum("wait for" in t for t in self.said()), 1)
+        self.api.down = False
+        self.run_for(301)
+        self.assertEqual((self.took(), self.runner.view()["problems"]), (["off"], []))
+
+    def test_what_home_assistant_does_not_know_yet_is_tried_again_by_a_left_list(self):
+        self.use(zone(leave=("a", "off", "b")))
+        self.event("enter")
+        self.took()
+        self.api.errors["off"] = HaError("refused", "Action not found", not_done=True)
+        self.event("leave", delay=0)
+        self.assertEqual(self.took(), ["a", "off", "b"])
+        self.api.errors.clear()
+        self.run_for(1000)
+        self.assertEqual((self.took(), self.runner.view()["problems"]), (["off"], []))          # only this one
+        self.event("enter")
+        self.api.errors["off"] = HaError("refused", "Action not found", not_done=True)
+        self.event("leave", delay=0)
+        self.run_for(3600)
+        self.assertEqual(self.took(), ["on", "a", "off", "b", "off", "off"])                    # and not for ever
+        self.event("enter")
+        self.event("leave", delay=0)
+        self.took()
+        self.event("enter")                                                                     # somebody is back: no more tries
+        self.run_for(1000)
+        self.assertEqual(self.took(), ["on"])
+
     def test_no_access_is_not_tried_again(self):
         self.use(zone())
         self.api.errors["on"] = HaError("no_access", "not allowed")
@@ -341,28 +376,73 @@ class SilenceTest(Rig):
         self.run_for(1)
         self.assertEqual(self.took(), ["on"])
 
-    def test_a_leave_delay_does_not_end_in_silence(self):
+    def test_a_leave_that_was_seen_ends_in_silence_too(self):
+        for loss in (None, 5):
+            self.setUp()
+            self.use(zone(loss=loss))
+            self.event("enter")
+            self.event("leave")
+            self.took()
+            self.run_for(10)
+            self.silence(8 * 3600)                                              # the night schedule switched the radar off
+            self.assertEqual(self.took(), ["off"])
+            self.state["m0001"] = "free"
+            self.run_for(200)
+            self.assertEqual(self.took(), [])
+            self.event("enter")
+            self.assertEqual(self.took(), ["on"])
+
+    def test_back_in_the_leave_delay_behind_a_short_silence(self):
         self.use(zone())
         self.event("enter")
         self.event("leave")
         self.took()
         self.run_for(10)
+        self.silence(20)
+        self.state["m0001"] = "occupied"
+        self.run_for(200)
+        self.assertEqual(self.took(), [])
+        self.event("leave")
+        self.run_for(10)
+        self.silence(20)
+        self.state["m0001"] = "free"
+        self.run_for(D - 32)
+        self.assertEqual(self.took(), [])
+        self.run_for(3)
+        self.assertEqual(self.took(), ["off"])                                  # and the delay did not begin again
+
+    def test_a_wait_of_a_left_list_ends_in_silence_too(self):
+        for loss in (None, 1):
+            self.setUp()
+            self.use(zone(leave=("a", 100, "b"), loss=loss))
+            self.event("enter")
+            self.event("leave", delay=0)
+            self.took()
+            self.silence(300)
+            self.assertEqual(self.took(), ["b"])
+            self.state["m0001"] = "free"
+            self.run_for(200)
+            self.assertEqual(self.took(), [])
+
+    def test_the_wait_of_an_entered_list_stands_still(self):
+        self.use(zone(enter=("a", 300, "b")))
+        self.event("enter")
+        self.took()
         self.silence(500)
         self.assertEqual(self.took(), [])
         self.state["m0001"] = "occupied"
-        self.run_for(200)
-        self.assertEqual(self.took(), [])                                       # was there all the time
-
-    def test_a_wait_does_not_end_in_silence(self):
-        self.use(zone(leave=("a", 100, "b")))
-        self.event("enter")
-        self.event("leave", delay=0)
-        self.took()
-        self.silence(300)
-        self.assertEqual(self.took(), [])
-        self.state["m0001"] = "free"
         self.run_for(1)
         self.assertEqual(self.took(), ["b"])
+        self.event("leave", delay=0)
+        self.event("enter")
+        self.took()
+        self.silence(8 * 3600)
+        self.state["m0001"] = "occupied"
+        self.run_for(100)
+        self.assertEqual(self.took(), [])                                       # not hours later
+        self.assertIn("too old", self.said()[-1])
+        self.event("leave", delay=0)
+        self.assertEqual(self.took(), ["off"])
 
     def test_run_the_left_list_when_no_sensor_watches(self):
         self.use(zone(loss=15, leave=("off", 60, "tv")))
@@ -472,6 +552,15 @@ class RestartTest(Rig):
         self.restart(away=3600)
         self.assertEqual(self.took(), ["c", "d"])
 
+    def test_the_rest_of_a_left_list_does_not_wait_for_a_sensor_for_ever(self):
+        self.use(zone(leave=("a", 60, "b")))
+        self.event("enter")
+        self.event("leave", delay=0)
+        self.took()
+        self.restart(state="unavailable")
+        self.run_for(300)
+        self.assertEqual(self.took(), ["b"])
+
     def test_after_stop_nothing_is_called_and_a_call_in_flight_is_not_made_twice(self):
         self.use(zone(enter=("a", "b")))
         self.api.during = self.runner.stop
@@ -560,6 +649,27 @@ class PauseTest(Rig):
         self.run_for(D)
         self.assertEqual(self.took(), ["off"])
 
+    def test_a_pause_in_the_leave_delay_does_not_lose_the_left_list(self):
+        self.use(zone())
+        self.event("enter")
+        self.took()
+        self.event("leave")
+        self.run_for(5)
+        self.runner.set_paused(True)
+        self.run_for(D)
+        self.assertEqual(self.took(), [])
+        self.runner.set_paused(False)
+        self.run_for(1)
+        self.assertEqual(self.took(), ["off"])
+        self.event("enter")
+        self.event("leave")
+        self.runner.set_paused(True)
+        self.event("enter")
+        self.took()
+        self.runner.set_paused(False)
+        self.run_for(1000)
+        self.assertEqual(self.took(), [])                                       # came back in the pause
+
     def test_paused_and_no_sensor(self):
         self.use(zone(loss=1))
         self.event("enter")
@@ -596,19 +706,47 @@ class PauseTest(Rig):
 
     def test_flapping_zone(self):
         self.use(zone())
-        for _ in range(20):
+        for _ in range(35):
             self.event("enter")
             self.event("leave", delay=0)
             self.run_for(5)
-        self.assertEqual(self.took(), ["on", "off"] * 15)
+        self.assertEqual(self.took(), ["on", "off"] * 30)
         self.assertEqual(self.runner.view()["problems"][0]["id"], "flap-m0001")
         self.assertIn("Sofa: actions stopped for 10 min", self.said())
         self.event("enter")
-        self.run_for(570)
+        self.run_for(565)
         self.assertEqual(self.took(), [])
-        self.run_for(10)
+        self.run_for(15)
         self.assertEqual(self.took(), ["on"])                                   # somebody is there: brought in line after the brake
         self.assertEqual(self.runner.view()["problems"], [])
+
+
+    def test_a_busy_kitchen_is_not_flapping(self):
+        self.use(zone())
+        for _ in range(60):                                                     # 25 visits an hour
+            self.event("enter")
+            self.run_for(44)
+            self.event("leave", delay=10)
+            self.run_for(100)
+        self.assertEqual(self.took(), ["on", "off"] * 60)
+
+    def test_the_brake_does_not_forget_what_was_switched_on(self):
+        """Always back within the leave delay, and the list never complete: the "left" list never ran."""
+        for enter, gone in ((("on", 600, "dim"), True), (("on", "bad"), True), (("on", "bad"), False)):
+            self.setUp()
+            self.api.errors["bad"] = HaError("refused", "dead bulb")
+            self.use(zone(enter=enter))
+            for _ in range(61):
+                self.event("enter")
+                self.run_for(20)
+                self.event("leave")
+                self.run_for(10)
+            self.assertIn("Sofa: actions stopped for 10 min", self.said())
+            self.took()
+            if not gone:
+                self.event("enter")
+            self.run_for(1000)
+            self.assertEqual(self.took(), ["off"] if gone else ["on", "bad"])
 
 
 class HandTest(Rig):

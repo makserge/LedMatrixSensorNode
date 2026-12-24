@@ -12,6 +12,9 @@ thread does steps until the next wait and puts the run back. Nothing of a zone o
 begins, so a return within the leave delay finds "enter" there: the zone was never left as far as the actions go, and the "entered" list
 runs again only if it did not run completely the first time. The same comparison is made with the first valid state after a restart, a
 silence of the sensors or a brake of the flap guard.
+
+A "left" list whose departure was seen goes on when the sensors fall silent afterwards: the light must not burn all night because the radar
+was switched off a minute later. An "entered" list stands still meanwhile.
 """
 from __future__ import annotations
 
@@ -37,11 +40,14 @@ log = logging.getLogger("radar_zone_learner.actions")
 
 RUNTIME_FILE = "runtime.json"
 THREADS = 4
-START_LIMIT_S = {"enter": 20, "leave": 600}       # a list that cannot begin within this time after it was due is dropped
+START_LIMIT_S = {"enter": 20, "leave": 12 * 3600}  # a list that cannot begin within this time after it was due is dropped
+LEAVE_TELL_S, LEAVE_SLOW_S = 600, 300             # a "left" list without an answer: told after, then tried every
+AGAIN_S = (60, 300)                               # what Home Assistant did not know (it is still starting) is tried again by a "left" list
 STEP_RETRIES = 2
 RETRY_S = 2
-FLAP_RUNS, FLAP_WINDOW_S, FLAP_PAUSE_S = 30, 3600, 600
-RESUME_LATE_S = 600                               # the rest of an "entered" list that is overdue by more is dropped after a restart
+FLAP_RUNS, FLAP_WINDOW_S, FLAP_PAUSE_S = 60, 3600, 600    # 30 visits an hour: a kitchen has 20
+RESUME_LATE_S = 600                               # the rest of an "entered" list that is overdue by more is dropped after a restart or a silence
+DARK_REST_S = 120                                 # after a restart: the rest of a "left" list does not wait longer for a sensor
 KEEP_DONE_S = 120                                 # a finished run stays in ``view`` this long, for the page
 ACTIVITY_MAX = 60
 MAX_RENDERED = 16 * 1024
@@ -85,7 +91,6 @@ class _Run:
         self.conditions = part["conditions"]
         self.people = people
         self.test = test
-        self.unwatched = False                    # runs because no sensor watches the zone
         self.state = "waiting"                    # -> running -> ok | failed | cancelled | skipped
         self.begun = False                        # the conditions held and the list was begun
         self.busy = False                         # handed to the pool
@@ -95,6 +100,11 @@ class _Run:
         self.tries = 0
         self.i = 0
         self.was: Optional[str] = None            # ``last`` of the zone before this list began
+        self.before: Optional[str] = None         # "entered": ``last`` before the event
+        self.told = False                         # the page knows that Home Assistant does not answer
+        self.unknown: set = set()                 # steps Home Assistant did not know
+        self.only: Optional[set] = None           # another try: these steps and no others
+        self.round = 0
         self.marks = [["waiting", ""] for _ in self.steps]
         self.texts = [""] * len(self.steps)
         self.started_ms = at_ms
@@ -117,7 +127,7 @@ class _Run:
     def rest(self, now_ms: int) -> Optional[dict]:
         """For ``runtime.json``. A call that is going on counts as done: after a crash it is not made twice."""
         i = self.i + 1 if self.in_call else self.i
-        if i >= len(self.steps):
+        if self.only is not None or i >= len(self.steps):
             return None
         return {"event": self.event, "i": i, "wait": self.in_wait, "at_ms": self.at_ms if self.in_wait else now_ms,
                 "fp": _fingerprint(self.steps)}
@@ -136,6 +146,8 @@ class _Zone:
         self.run: Optional[_Run] = None
         self.busy: Optional[_Run] = None          # in the pool now; perhaps a cancelled one whose call is still going on
         self.hand: Optional[_Run] = None
+        self.owed = False                         # somebody was there before, and the new "entered" list could not begin
+        self.held_leave: Optional[tuple] = None   # (at, at_ms, people) of a leave delay that the pause interrupted
         self.sync = True                          # compare the next valid state with ``last``
         self.valid = False
         self.dark: Optional[float] = None         # monotonic, since when nobody watches
@@ -345,7 +357,7 @@ class ActionRunner(NullActions):
                 z = self._zones.get(ev.zone)
                 if z is None:
                     continue
-                z.valid, z.sync, z.dark, z.dark_done, z.rest = True, False, None, False, None
+                z.valid, z.sync, z.dark, z.dark_done, z.rest, z.held_leave = True, False, None, False, None, None
                 due = mono + max(0, ev.due_ms - now_ms) / 1000.0
                 self._entered(z, due, ev.due_ms, ev.people) if ev.kind == "enter" else self._left(z, due, ev.due_ms, ev.people)
             self._pump(mono)
@@ -360,13 +372,21 @@ class ActionRunner(NullActions):
         back = z.last == "enter" and z.complete and not self._paused
         if r is not None:
             self._cancel(r)
+        z.owed = False
         if back:
             if any(z.doc[e]["steps"] for e in ("enter", "leave")):
                 self._say(z, "back within the leave delay, nothing to do")
             return
-        z.last, z.complete = "enter", False
+        before, z.last, z.complete = z.last, "enter", False
         if not self._paused:
-            self._new_run(z, "enter", due, due_ms, people)
+            self._new_run(z, "enter", due, due_ms, people).before = before
+
+    @staticmethod
+    def _not_entered(r: _Run) -> None:
+        """The "entered" list could not begin. If an earlier one ran and its "left" list did not, that one is still to come."""
+        z = r.zone
+        z.owed = r.before == "enter"
+        z.last = "enter" if z.owed else "leave"
 
     def _left(self, z: _Zone, due: float, due_ms: int, people: int) -> None:
         r = z.run if z.run is not None and not z.run.over else None
@@ -394,6 +414,8 @@ class ActionRunner(NullActions):
             return
         sent = r.in_call                                      # its end is still written into the mark
         r.state = "cancelled"
+        if r.told:
+            r.zone.trouble.pop(r.event, None)
         r.done_at = self.monotonic()
         left = [k for k in range(len(r.steps)) if r.marks[k][0] == "waiting" or (r.marks[k][0] == "running" and not (sent and k == r.i))]
         for k in left:
@@ -401,7 +423,7 @@ class ActionRunner(NullActions):
         if r.steps and (r.begun or r.test):
             self._done.append(r)
             self._ran(r)
-            if left:
+            if left and r.only is None:
                 self._say(r.zone, f"{WORD[r.event]}, the list was stopped before its end", "Not run: " + ", ".join(r.texts[k] for k in left))
 
     def _ran(self, r: _Run) -> None:
@@ -437,42 +459,64 @@ class ActionRunner(NullActions):
         if z.dark is None:
             z.dark = mono
             z.valid, z.sync = False, True
-            if z.run is not None and not z.run.begun and not z.run.over:
-                self._cancel(z.run)                              # asked again when the sensor is back: ``last`` was not changed
-                if z.run.event == "enter":
-                    z.last = "leave"
+            if z.run is not None and z.run.event == "enter" and not z.run.begun and not z.run.over:
+                self._cancel(z.run)                              # asked again when the sensor is back
+                self._not_entered(z.run)
+        leaving = z.run is not None and not z.run.over and z.run.event == "leave"
+        if not leaving and z.rest is not None and z.rest["event"] == "leave" and not self._paused and mono - z.dark >= DARK_REST_S:
+            self._resume(z, "leave", mono, self.clock_ms(), 0)
+            leaving = True
         loss = z.doc["on_sensor_loss"]
-        if (loss["mode"] == "run_leave" and z.last == "enter" and not z.dark_done and not self._paused and z.brake is None
+        if (not leaving and loss["mode"] == "run_leave" and z.last == "enter" and not z.dark_done and not self._paused and z.brake is None
                 and mono - z.dark >= 60 * loss["after_min"]):
             z.dark_done = True
             self._cancel(z.run)
             self._say(z, f"no sensor for {loss['after_min']} min, the 'left' list runs", now.why, "warning")
-            self._new_run(z, "leave", mono, self.clock_ms(), 0).unwatched = True
+            self._new_run(z, "leave", mono, self.clock_ms(), 0)
+
+    def _resume(self, z: _Zone, state: str, mono: float, now_ms: int, people: int) -> None:
+        """The waits of the last start go on."""
+        rest, z.rest = z.rest, None
+        late = (now_ms - rest["at_ms"]) / 1000.0
+        if state == "enter" and late > RESUME_LATE_S:
+            self._say(z, "entered, the rest of the list is too old and was dropped")
+            return
+        r = self._new_run(z, state, mono + max(0.0, -late), max(now_ms, rest["at_ms"]), people)
+        r.begun, r.i = True, rest["i"]
+        for k in range(r.i):
+            r.marks[k][0] = "ok"
+        if rest["wait"] and "delay_s" in r.steps[r.i]:
+            r.marks[r.i][0] = "running"
 
     def _reconcile(self, z: _Zone, state: str, mono: float, now_ms: int, now) -> None:
         """The first valid state after a start, a silence or a brake."""
         r = z.run if z.run is not None and not z.run.over else None
-        rest, z.rest = z.rest, None
+        rest, owed, z.owed = z.rest, z.owed, False
         if self._paused or z.last is None:
-            z.last = state
+            z.rest = None
+            if z.held_leave is None or state == "enter":
+                z.last, z.held_leave = state, None
             return
         if z.last == state:
-            if r is None and rest is not None:                   # the waits of the last start go on
-                late = (now_ms - rest["at_ms"]) / 1000.0
-                if state == "enter" and late > RESUME_LATE_S:
-                    self._say(z, "entered, the rest of the list is too old and was dropped")
-                    return
-                r = self._new_run(z, state, mono + max(0.0, -late), max(now_ms, rest["at_ms"]), now.people)
-                r.begun, r.i = True, rest["i"]
-                for k in range(r.i):
-                    r.marks[k][0] = "ok"
-                if rest["wait"] and "delay_s" in r.steps[r.i]:
-                    r.marks[r.i][0] = "running"
+            if r is None and rest is not None:
+                self._resume(z, state, mono, now_ms, now.people)
+            elif r is not None and r.event != state:             # a leave delay went on in the silence, and somebody is there
+                self._cancel(r)
+                if not z.complete:
+                    self._new_run(z, "enter", mono, now_ms, now.people).before = "enter"
+            elif r is not None and state == "enter" and r.begun and mono - r.at > RESUME_LATE_S:
+                self._cancel(r)
+                self._say(z, "entered, the rest of the list is too old and was dropped")
+            elif r is None and owed and state == "enter":
+                self._new_run(z, "enter", mono, now_ms, now.people).before = "enter"
+            return
+        z.rest = None
+        if r is not None and r.event == state:                   # the leave delay that went on in the silence
             return
         self._cancel(r)
         if state == "enter":
             z.last, z.complete = "enter", False
-            self._new_run(z, "enter", mono, now_ms, now.people)
+            self._new_run(z, "enter", mono, now_ms, now.people).before = "leave"
         else:
             self._new_run(z, "leave", mono + now.delay_s, now_ms + 1000 * now.delay_s, 0)
 
@@ -482,7 +526,7 @@ class ActionRunner(NullActions):
             return
         for z in self._zones.values():
             for r in (z.run, z.hand):
-                if r is None or r.over or z.busy is not None or r.at > mono or not (z.valid or r.unwatched or r.test):
+                if r is None or r.over or z.busy is not None or r.at > mono or not (z.valid or r.event == "leave" or r.test):
                     continue
                 z.busy = r
                 r.busy = True
@@ -572,12 +616,25 @@ class ActionRunner(NullActions):
 
     def _no_answer(self, r: _Run, exc: HaError) -> None:
         """The first question to Home Assistant had no answer."""
-        wait = min(30.0, RETRY_S * 2.0 ** r.tries)
+        wait = min(30.0, RETRY_S * 2.0 ** min(r.tries, 10))
         if exc.kind == "unreachable" and not r.test and self.monotonic() + wait <= r.limit:
             r.tries += 1
+            if r.event == "leave" and self.monotonic() + wait > r.limit - START_LIMIT_S["leave"] + LEAVE_TELL_S:
+                wait = LEAVE_SLOW_S                              # the zone is still empty: a light must not stay on for good
+                if not r.told:
+                    r.told = True
+                    text = f"left, the actions wait for Home Assistant, tried again every {LEAVE_SLOW_S // 60} min"
+                    self._say(r.zone, text, exc.text, "warning")
+                    self._trouble(r, text, exc.text)
             self._again(r, wait)
         else:
             self._drop(r, exc.text)
+
+    @staticmethod
+    def _trouble(r: _Run, text: str, why: str) -> None:
+        z = r.zone
+        z.trouble[r.event] = {"id": f"run-{z.id}-{r.event}", "text": f"{z.name}: {text}", "why": why, "zone": z.id, "source": None,
+                              "level": "warning"}
 
     def _flap_ok(self, r: _Run) -> bool:
         z, mono = r.zone, self.monotonic()
@@ -587,9 +644,9 @@ class ActionRunner(NullActions):
             z.starts.append(mono)
             return True
         z.brake = mono + FLAP_PAUSE_S
-        if r.event == "enter":
-            z.last = "leave"                                     # its list did not run: compared again after the brake
         self._cancel(r)
+        if r.event == "enter":
+            self._not_entered(r)                                 # compared again after the brake
         self._say(z, f"actions stopped for {FLAP_PAUSE_S // 60} min", f"Its lists ran {FLAP_RUNS} times within an hour. "
                   "Make the zone larger or the leave delay longer.", "warning")
         return False
@@ -603,6 +660,9 @@ class ActionRunner(NullActions):
             if r.i >= len(r.steps):
                 self._finish(r)
                 return False
+            if r.only is not None and r.i not in r.only:
+                r.i += 1
+                return True
             step, mark = r.steps[r.i], r.marks[r.i]
             if "delay_s" in step:
                 if r.test:
@@ -631,7 +691,7 @@ class ActionRunner(NullActions):
                 mark[0], mark[1] = ("failed", error.text) if error else ("ok", note)
                 return False
             if error is not None and error.kind == "unreachable" and not r.test:
-                if r.i == 0:                                     # as if it had not begun: the whole list waits for Home Assistant
+                if r.i == 0 and r.only is None:                  # as if it had not begun: the whole list waits for Home Assistant
                     mark[0] = "waiting"
                     r.begun = False
                     if r.event == "leave":
@@ -645,6 +705,8 @@ class ActionRunner(NullActions):
                     self._again(r, RETRY_S)
                     return False
             mark[0], mark[1] = ("failed", error.text) if error else ("ok", note)
+            if error is not None and error.not_done:
+                r.unknown.add(r.i)
             r.i += 1
             r.tries = 0
             return True
@@ -688,8 +750,14 @@ class ActionRunner(NullActions):
             self._say(z, text, why, "warning")
             if r.test:
                 return
-            z.trouble[r.event] = {"id": f"run-{z.id}-{r.event}", "text": f"{z.name}: {text}", "why": why, "zone": z.id, "source": None,
-                                  "level": "warning"}
+            self._trouble(r, text, why)
+            if r.event == "leave" and r.unknown and r.round < len(AGAIN_S) and z.run is r:
+                wait = AGAIN_S[r.round]
+                more = self._new_run(z, "leave", self.monotonic() + wait, self.clock_ms() + 1000 * wait, r.people)
+                more.begun, more.only, more.round = True, set(r.unknown), r.round + 1
+                for k, m in enumerate(more.marks):
+                    if k not in more.only:
+                        m[0] = "skipped"
 
     def _hhmm(self) -> str:
         sec = self.time_model.local(self.clock_ms()).sec_of_day
@@ -712,7 +780,15 @@ class ActionRunner(NullActions):
                     if r is not None and not r.over:
                         self._cancel(r)
                         if r.event == "leave":
-                            z.last = "leave"
+                            if r.begun:
+                                z.last = "leave"
+                            else:                                # still in the leave delay: it goes on after the pause
+                                z.held_leave = (r.at, r.at_ms, r.people)
+            else:
+                for z in self._zones.values():
+                    held, z.held_leave = z.held_leave, None
+                    if held is not None and z.last == "enter":
+                        self._new_run(z, "leave", max(held[0], self.monotonic()), max(held[1], self.clock_ms()), held[2])
             self._changed()
 
     def test(self, zone: str, event: str) -> str:
