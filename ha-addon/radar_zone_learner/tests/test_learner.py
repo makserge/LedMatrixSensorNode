@@ -141,7 +141,7 @@ class LearnerTest(unittest.TestCase):
         self.assertEqual(len(dm.dwell_rate), 2800)
         a = L.status().attributes
         self.assertEqual(a["suggestions"][0]["id"], s[0].id)
-        self.assertEqual(a["mode"], "shadow")
+        self.assertEqual(a["mode"], "live")
         json.dumps(a)
         json.dumps(L.export_state())
 

@@ -23,7 +23,9 @@ DEFAULTS = {
     "discovery_prefix": "homeassistant",
     "debug_map": True,
     "night_lux": 5.0,
+    "language": "en",
 }
+LANGUAGES = ("en", "ru")
 DEFAULT_MQTT_HOST = "core-mosquitto"
 DEFAULT_MQTT_PORT = 1883
 ENV_PREFIX = "RZL_MQTT_"
@@ -54,6 +56,7 @@ class Settings:
     mqtt_ssl: bool
     data_dir: Path
     night_lux: float = DEFAULTS["night_lux"]
+    language: str = DEFAULTS["language"]       # of the text sensors; the page follows the browser (0.8.0)
 
 
 def _port(value, what: str) -> int:
@@ -132,6 +135,10 @@ def load_settings(options_path: Path = Path("/data/options.json"), environ: Opti
             or not NIGHT_LUX_MIN <= night_lux <= NIGHT_LUX_MAX):
         raise SettingsError(f"night_lux must be a number from {NIGHT_LUX_MIN:g} to {NIGHT_LUX_MAX:g}")
 
+    language = opts.get("language", DEFAULTS["language"])
+    if language not in LANGUAGES:
+        raise SettingsError("language must be en or ru")
+
     if ENV_PREFIX + "HOST" in mqtt_env:
         # run.sh decided between the option override and the Supervisor service.
         host = mqtt_env.get(ENV_PREFIX + "HOST", "").strip() or DEFAULT_MQTT_HOST
@@ -151,7 +158,7 @@ def load_settings(options_path: Path = Path("/data/options.json"), environ: Opti
     return Settings(log_level=log_level.lower(), node_prefix=node_prefix, discovery_prefix=discovery_prefix,
                     debug_map=debug_map, mqtt_host=host, mqtt_port=port, mqtt_username=username,
                     mqtt_password=password, mqtt_ssl=ssl, data_dir=options_path.parent,
-                    night_lux=float(night_lux))
+                    night_lux=float(night_lux), language=language)
 
 
 def configure_logging(level: str) -> None:

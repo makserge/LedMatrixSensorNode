@@ -434,7 +434,8 @@ class MainWiringTest(unittest.TestCase):
                 pass
         with mock.patch.object(service_mod, "Service", FakeService), \
                 mock.patch.object(service_mod, "MqttIO") as mqtt_cls, \
-                mock.patch.object(service_mod, "HealthServer"), mock.patch.object(service_mod, "StallWatchdog"), \
+                mock.patch.object(service_mod, "HealthServer"), mock.patch.object(service_mod, "PageServer"), \
+                mock.patch.object(service_mod, "StallWatchdog"), \
                 mock.patch.object(service_mod, "configure_logging"), mock.patch.object(service_mod.signal, "signal"):
             code = service_mod.main(["--options", str(options), "--health-port", "0"])
         self.assertEqual(code, 0)

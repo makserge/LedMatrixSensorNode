@@ -24,10 +24,10 @@ from typing import Callable, Optional
 from ..core.types import (APP_VERSION, DebugMapChanged, FixedOffsetTime, MarkResult, NameEcho, NightlyDone,
                           NightlyFailed, SaveRequested, StatusChanged)
 from .discovery import discovery_messages
+from .explain_layer import ExplainLayer
 from .health import HealthServer, StallWatchdog
 from .mqtt_io import MqttIO
 from .options import SettingsError, configure_logging, load_settings
-from .p7 import P7Layer
 from .persistence import StateStore
 from .png import encode_png
 from .render import render
@@ -35,6 +35,7 @@ from .resources import CpuMeter, rss_mb
 from .timemodel import ZoneInfoTime
 from .topics import HaBirth, Republish, build_topics
 from .topics_p7 import build_topics_p7
+from .webpage import PAGE_PORT, PageServer
 
 QUEUE_SIZE = 2000                 # D28
 TICK_PERIOD_S = 1.0               # spec 4.2: at least once a second
@@ -163,7 +164,7 @@ class Service:
             log.exception("start failed")
             self._teardown()
             return EXIT_SETUP
-        log.info("learning in shadow mode (radar_zone_learner %s)", APP_VERSION)
+        log.info("learning; confirmed zones report their occupancy (radar_zone_learner %s)", APP_VERSION)
         code = EXIT_OK
         try:
             while not (stop_event.is_set() or self._stop.is_set()):
@@ -507,10 +508,11 @@ class Service:
 
 def main(argv: Optional[list] = None) -> int:
     parser = argparse.ArgumentParser(prog="radar_zone_learner",
-                                     description="Radar zone learner app (shadow mode).")
+                                     description="Radar zone learner app.")
     parser.add_argument("--options", default="/data/options.json",
                         help="options file; its folder holds the state (default /data/options.json)")
     parser.add_argument("--health-port", type=int, default=8099, help="TCP health port (default 8099)")
+    parser.add_argument("--page-port", type=int, default=PAGE_PORT, help="port of the status page (default %(default)s)")
     args = parser.parse_args(argv)
     configure_logging("info")
     try:
@@ -519,7 +521,7 @@ def main(argv: Optional[list] = None) -> int:
         log.error("invalid options: %s", exc)
         return EXIT_SETUP
     configure_logging(settings.log_level)
-    log.info("radar_zone_learner %s starting (shadow mode)", APP_VERSION)
+    log.info("radar_zone_learner %s starting", APP_VERSION)
 
     from ..core.learner import Learner
     from ..core.params import DEFAULT_P7, DEFAULT_PARAMS
@@ -540,9 +542,10 @@ def main(argv: Optional[list] = None) -> int:
     events: queue.Queue = queue.Queue(maxsize=QUEUE_SIZE)
     mqtt = MqttIO(settings, topics, events)
     store = StateStore(settings.data_dir, validate=learner_factory)
-    # the one layer object (P7Layer is a P6Layer is a P5Layer is a P4Layer); the zone day of its valve is the local day
-    p4 = P7Layer(topics, mqtt.publish, settings.data_dir, debug_map=settings.debug_map,
-                 day_of=lambda ms: time_model.local(ms).date_ord, p7params=p7params, time_model=time_model)
+    # the one layer object (ExplainLayer is a P7Layer is a P6Layer is a P5Layer is a P4Layer); the zone day of its valve is the local day
+    p4 = ExplainLayer(topics, mqtt.publish, settings.data_dir, debug_map=settings.debug_map,
+                      day_of=lambda ms: time_model.local(ms).date_ord, p7params=p7params, time_model=time_model,
+                      language=settings.language)
     p4.attach_mapper(mqtt.mapper)
     service = Service(settings, learner_factory, mqtt, store, HealthServer(args.health_port), StallWatchdog(),
                       clock_ms=lambda: time.time_ns() // 1_000_000, monotonic=time.monotonic,
@@ -556,4 +559,9 @@ def main(argv: Optional[list] = None) -> int:
 
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
-    return service.run(stop_event)
+    page = PageServer(p4, args.page_port)
+    page.start()
+    try:
+        return service.run(stop_event)
+    finally:
+        page.stop()

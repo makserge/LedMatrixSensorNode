@@ -103,6 +103,8 @@ class P7Harness(P6Harness):
     """setUp and helpers for tests of the service with the P7 layer (mix in with unittest.TestCase). Subclasses define
     ``make_learner()``."""
 
+    layer_class = P7Layer                        # 0.8.0: ``ExplainLayer`` in the app; the P7 tests count the P7 messages
+
     def setUp(self):
         super().setUp()                          # the P6 objects are replaced below; nothing of them was started
         self.topics = build_topics_p7(self.settings)
@@ -113,7 +115,7 @@ class P7Harness(P6Harness):
         share = tmpdir()
         self.addCleanup(share.cleanup)
         self.share_root = Path(share.name)
-        self.layer = P7Layer(self.topics, self.mqtt.publish, self.dir, monotonic=self.clock.monotonic,
+        self.layer = self.layer_class(self.topics, self.mqtt.publish, self.dir, monotonic=self.clock.monotonic,
                              clock_ms=self.clock.clock_ms, debug_map=self.debug_map, p6params=self.p6,
                              share_root=self.share_root)
         self.layer.attach_mapper(self.mqtt.mapper)

@@ -14,6 +14,9 @@ configuration:
   night_lux:
     name: "Lights-off threshold (lux)"
     description: "Light level below which the room counts as dark at night, for the night-window proposal. Default 5 lux; set it to a value between the panel's own glow and a lit room as measured by the node."
+  language:
+    name: "Language of the text sensors"
+    description: "Language of the sensors 'What it is doing', 'Next step', 'Last zone change' and 'Last action': en or ru. The app's page follows the language of your browser."
   mqtt_host:
     name: "MQTT host"
     description: "Optional: own MQTT broker login instead of the Mosquitto app service. Used only when an MQTT user name is set; default core-mosquitto."

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.0 - Says what it does, and why
+
+The app worked, but nobody could tell what it was doing. This release makes it explain itself; how zones are evaluated and learned is
+unchanged. **New: a page in the side panel, four text sensors, one option (`language`). No privacy change in what is stored or
+exported; the state format is unchanged.**
+
+- **Status page** (`shell/webpage.py`, ingress, English and Russian): what it is doing, what to do next, why each zone is on, held or off
+  (with the seconds left), what each zone was learned from, which places it is still studying and what they lack, a map with names, the
+  last 30 events, and how it works. Read-only; it accepts only the Supervisor's proxy; if its port cannot be opened the app runs on.
+- **Text sensors** (not retained): 'What it is doing', 'Next step', 'Last zone change', 'Last action'. Every press and answer now gets a
+  reply, also an accepted one; before, only a refusal showed, as a code in 'Review event'.
+- **Why a zone did not switch on**: the evaluator remembers the last approach that did not count and whether it was too fast or too brief.
+- Fixed: at the first review a spot marked as 'Desk' became the **bed**, because the select shows the bed question by itself.
+- Fixed: a zone or mark could not be renamed or **removed before night 7**.
+- Fixed: a **single waiting question was never announced**, and with it no later push either, not even 'the radar needs attention'.
+- 'Кровать' and 'Постель' make a bed, like 'Bed' and 'Bett'.
+- The log and the attribute `mode` no longer say 'shadow'. Russian translation of the options. The spot-light blueprint says in its
+  inputs that two delays add up and what to do about a light that stays on (**copy it again to get the new texts**).
+- README: a one-page start with the usual questions.
+
 ## 0.7.4 - Learned clear delay and 10-of-10 leave, from 7 real days
 
 The first real week of the daily export (7 days of the owner's radar, 2026-11-29 to 12-05) showed two things the simulations could not:

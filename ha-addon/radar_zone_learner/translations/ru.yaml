@@ -1,0 +1,31 @@
+configuration:
+  log_level:
+    name: "Подробность журнала"
+    description: "Сколько приложение пишет в журнал: debug, info, warning или error."
+  node_prefix:
+    name: "Префикс топиков узла (Node topic prefix)"
+    description: "Префикс MQTT узла со светодиодной матрицей, по умолчанию led_matrix_node"
+  discovery_prefix:
+    name: "Префикс обнаружения"
+    description: "Префикс MQTT discovery в Home Assistant, по умолчанию homeassistant"
+  debug_map:
+    name: "Отладочная карта"
+    description: "Публиковать картинки карт в Home Assistant"
+  night_lux:
+    name: "Порог выключенного света (лк)"
+    description: "Освещённость, ниже которой ночью комната считается тёмной; нужна для предложения ночного окна. По умолчанию 5 лк; задайте значение между свечением самой панели и освещённой комнатой по датчику узла."
+  language:
+    name: "Язык текстовых датчиков"
+    description: "Язык датчиков «Что сейчас делает», «Что сделать», «Последнее изменение зоны» и «Последнее действие»: en или ru. Страница приложения следует языку браузера."
+  mqtt_host:
+    name: "Адрес MQTT"
+    description: "Необязательно: свой вход на брокер MQTT вместо службы Mosquitto. Используется, только если задано имя пользователя MQTT; по умолчанию core-mosquitto."
+  mqtt_port:
+    name: "Порт MQTT"
+    description: "Необязательно: свой вход на брокер MQTT вместо службы Mosquitto. Используется, только если задано имя пользователя MQTT; по умолчанию 1883."
+  mqtt_username:
+    name: "Имя пользователя MQTT"
+    description: "Необязательно: свой вход на брокер MQTT вместо службы Mosquitto. Оставьте пустым, чтобы использовать службу Mosquitto."
+  mqtt_password:
+    name: "Пароль MQTT"
+    description: "Необязательно: свой вход на брокер MQTT вместо службы Mosquitto. Пароль этого пользователя."

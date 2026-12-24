@@ -42,6 +42,16 @@ class OptionsTest(unittest.TestCase):
         self.assertIs(s.mqtt_ssl, False)
         self.assertEqual(s.data_dir, self.dir)
 
+    def test_language(self):
+        self.write({})
+        self.assertEqual(load_settings(self.path, environ={}).language, "en")
+        self.write({"language": "ru"})
+        self.assertEqual(load_settings(self.path, environ={}).language, "ru")
+        for bad in ("de", "", 1, None):
+            self.write({"language": bad})
+            with self.assertRaises(SettingsError):
+                load_settings(self.path, environ={})
+
     def test_night_lux_default_and_value(self):
         self.write({})
         self.assertEqual(load_settings(self.path, environ={}).night_lux, 5.0)

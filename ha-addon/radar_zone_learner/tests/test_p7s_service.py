@@ -19,6 +19,7 @@ from radar_zone_learner.shell import service as service_mod
 from radar_zone_learner.shell.mqtt_io import MqttIO
 from radar_zone_learner.shell.p5 import P5Layer
 from radar_zone_learner.shell.p6 import P6Layer
+from radar_zone_learner.shell.explain_layer import ExplainLayer
 from radar_zone_learner.shell.p7 import P7Layer
 from radar_zone_learner.shell.topics_p6 import TopicsP6
 from radar_zone_learner.shell.topics_p7 import TopicMapperP7, TopicsP7
@@ -245,7 +246,8 @@ class MainWiringTest(unittest.TestCase):
                 pass
         with mock.patch.object(service_mod, "Service", FakeService), \
                 mock.patch.object(service_mod, "MqttIO", TestMqttIO), \
-                mock.patch.object(service_mod, "HealthServer"), mock.patch.object(service_mod, "StallWatchdog"), \
+                mock.patch.object(service_mod, "HealthServer"), mock.patch.object(service_mod, "PageServer"), \
+                mock.patch.object(service_mod, "StallWatchdog"), \
                 mock.patch.object(service_mod, "configure_logging"), mock.patch.object(service_mod.signal, "signal"):
             code = service_mod.main(["--options", str(options), "--health-port", "0"])
         self.assertEqual(code, 0)
@@ -255,7 +257,8 @@ class MainWiringTest(unittest.TestCase):
         seen, _ = self.run_main()
         kwargs = seen["kwargs"]
         layer, topics, mqtt = kwargs["p4"], kwargs["topics"], seen["mqtt"]
-        self.assertIs(type(layer), P7Layer)
+        self.assertIs(type(layer), ExplainLayer)                 # 0.8.0: the P7 layer that also explains itself
+        self.assertIsInstance(layer, P7Layer)
         self.assertIsInstance(layer, P6Layer)
         self.assertIsInstance(topics, TopicsP7)
         self.assertIsInstance(topics, TopicsP6)
@@ -297,14 +300,14 @@ class ManifestTest(unittest.TestCase):
     def lines(self):
         return (ADDON / "config.yaml").read_text(encoding="utf-8").splitlines()
 
-    def test_version_description_and_no_new_option(self):
+    def test_version_description_and_options(self):
         lines = self.lines()
-        self.assertIn('version: "0.7.4"', lines)
-        self.assertTrue(any(ln.startswith("description: ") and "(P7)" in ln for ln in lines))
+        self.assertIn('version: "0.8.0"', lines)
+        self.assertTrue(any(ln.startswith("description: ") and "what it does and why" in ln for ln in lines))
         i = lines.index("options:")
         j = lines.index("schema:")
         self.assertEqual([ln.split(":")[0].strip() for ln in lines[i + 1:j]],
-                         ["log_level", "node_prefix", "discovery_prefix", "debug_map", "night_lux"])      # every setting is an entity
+                         ["log_level", "node_prefix", "discovery_prefix", "debug_map", "night_lux", "language"])
 
     def test_backup_exclude_has_the_capture_and_the_tuning_entries(self):
         lines = self.lines()

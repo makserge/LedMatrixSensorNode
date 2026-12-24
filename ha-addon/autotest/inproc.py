@@ -29,9 +29,12 @@ def _make_rig_class():
     from radar_zone_learner.core import Learner
     from radar_zone_learner.core.params import DEFAULT_P7, DEFAULT_PARAMS
     from radar_zone_learner.core.types import FixedOffsetTime
+    from radar_zone_learner.shell.explain_layer import ExplainLayer
     from tests.p7s_harness import P7Harness
 
     class Rig(P7Harness, unittest.TestCase):
+        layer_class = ExplainLayer      # what the app runs
+
         def runTest(self):              # pragma: no cover
             pass
 

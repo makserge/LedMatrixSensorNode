@@ -909,7 +909,7 @@ class Learner:
         covered = len(obs.covered_dates(today)[-self.p.retention_covered_days:]) if today is not None else 0
         rv = self.review.attributes(self)
         attrs = {
-            "version": APP_VERSION, "schema": SCHEMA_VERSION, "mode": "shadow",
+            "version": APP_VERSION, "schema": SCHEMA_VERSION, "mode": "live",
             "state_since": _utc_min(self.state_since_ms),
             "node_online": obs.node_online, "observing": obs.observing, "boot_id": obs.boot_id,
             "ingest": dict(obs.counters),

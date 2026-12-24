@@ -8,10 +8,10 @@ ADDON = Path(__file__).resolve().parents[1]
 
 CONFIG_LINES = [
     'name: "Radar Zone Learner"',
-    'version: "0.7.4"',
+    'version: "0.8.0"',
     'slug: "radar_zone_learner"',
     "description: \"Learns places from the LED matrix node's LD2454 radar frames, reports occupancy of the "
-    "zones you confirmed and notices moved furniture and a moved radar (P7).\"",
+    "zones you confirmed and notices moved furniture and a moved radar. Its page says in plain words what it does and why.\"",
     "arch:",
     "  - aarch64",
     "  - amd64",
@@ -22,6 +22,10 @@ CONFIG_LINES = [
     "services:",
     '  - "mqtt:need"',
     'watchdog: "tcp://[HOST]:[PORT:8099]"',
+    "ingress: true",
+    "ingress_port: 8098",
+    "panel_icon: mdi:radar",
+    'panel_title: "Radar zones"',
     "backup: hot",
     "backup_exclude:",
     '  - "capture/*"',
@@ -34,12 +38,14 @@ CONFIG_LINES = [
     "  discovery_prefix: homeassistant",
     "  debug_map: true",
     "  night_lux: 5.0",
+    "  language: en",
     "schema:",
     '  log_level: "list(debug|info|warning|error)"',
     "  node_prefix: 'match(^[A-Za-z0-9_/-]{1,64}$)'",
     "  discovery_prefix: 'match(^[A-Za-z0-9_-]{1,64}$)'",
     "  debug_map: bool",
     '  night_lux: "float(0.1,500)"',
+    '  language: "list(en|ru)"',
     '  mqtt_host: "str?"',
     '  mqtt_port: "port?"',
     '  mqtt_username: "str?"',
@@ -90,12 +96,18 @@ class ManifestTest(unittest.TestCase):
         self.assertFalse((data / "capture" / "capture-20260101-00.jsonl").match("tuning/*"))
 
     def test_options_match_translations(self):
-        text = (ADDON / "translations" / "en.yaml").read_text(encoding="utf-8")
-        keys = re.findall(r"^  ([a-z_]+):$", text, re.M)
-        self.assertEqual(keys, ["log_level", "node_prefix", "discovery_prefix", "debug_map", "night_lux",
-                                "mqtt_host", "mqtt_port", "mqtt_username", "mqtt_password"])
-        self.assertEqual(text.count("    name: "), 9)
-        self.assertEqual(text.count("    description: "), 9)
+        for lang in ("en", "ru"):
+            text = (ADDON / "translations" / (lang + ".yaml")).read_text(encoding="utf-8")
+            keys = re.findall(r"^  ([a-z_]+):$", text, re.M)
+            self.assertEqual(keys, ["log_level", "node_prefix", "discovery_prefix", "debug_map", "night_lux", "language",
+                                    "mqtt_host", "mqtt_port", "mqtt_username", "mqtt_password"])
+            self.assertEqual(text.count("    name: "), 10)
+            self.assertEqual(text.count("    description: "), 10)
+
+    def test_the_page_port_is_the_ingress_port_and_not_the_health_port(self):
+        from radar_zone_learner.shell.webpage import PAGE_PORT
+        self.assertIn("ingress_port: %d" % PAGE_PORT, (ADDON / "config.yaml").read_text(encoding="utf-8").splitlines())
+        self.assertNotEqual(PAGE_PORT, 8099)
 
     def test_dockerfile(self):
         lines = (ADDON / "Dockerfile").read_text(encoding="utf-8").splitlines()
@@ -152,6 +164,7 @@ class ManifestTest(unittest.TestCase):
         self.assertIn("0.4.0 - P4 night window", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.5.0 - P5 setup review", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.6.0 - P6 confirmed-zone evaluation", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
+        self.assertIn("0.8.0 - Says what it does", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.7.4 - Learned clear delay and 10-of-10 leave", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.7.3 - The leave rule", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.7.2 - Mark diagnostics and the debug data export",
