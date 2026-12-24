@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.11.0 - Suggested zones, from where people stayed
+
+Saved maps, zones and actions work on unchanged; there is nothing to do after the update.
+
+- **Suggested zones**: the *Zones* tab, and the last step of the set-up, now show places where somebody stayed again and again, as dashed violet outlines
+  on the map. Each one says why, for example 'Somebody was seen staying here for about 6 h in all, on 6 of 7 days watched, mostly in the evening'; the time
+  of day is said only when at least 60 % of the time falls into it. What the radar connected to this app's board collected before you drew the map counts too.
+- *Add zone* makes a zone of it that you name and give devices as usual; no device is chosen and nothing runs before you save. *Not a place* puts it away
+  for good, *Undo* or *Suggest again* brings it back. Nothing becomes a zone by itself, and no zone is changed.
+- Several radars are put together; what two of them saw at the same time counts once.
+- **Left out**, and said below the list: what was probably a reflection, what flickered for seconds only, and what lies outside the floor or in an
+  ignored spot. A place that a zone already covers is not offered. A place needs 20 minutes of staying on 3 different days; when there is less, the page
+  says how much there is so far.
+- When the direction of a radar, or its left and right, is only a guess, the page says so: the places may then be turned or swapped.
+- **Further radars** keep when and where somebody stayed only from this version on, so their first suggestions take at least 3 days.
+- **Privacy**: `/data/map/sources.json` now also holds the stays of further radars (times rounded to 5 minutes, kept as long as those of the first radar),
+  and `/data/map/places.json` the places you refused. Both are in the app's backups, like the map.
+
 ## 0.10.0 - Tap the devices of a zone, and a map that fills the screen
 
 Saved maps, zones and actions work on unchanged; there is nothing to do after the update.

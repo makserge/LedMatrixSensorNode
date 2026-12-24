@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 
 const [dir, factsFile, only] = process.argv.slice(2), facts = JSON.parse(readFileSync(factsFile, "utf8"));
 const load = (f) => import(pathToFileURL(dir + "/" + f).href);
-const G = await load("geom.js"), Y = await load("yaml_lite.js"), D = await load("docmodel.js"), S = await load("steps.js"), P = await load("picture.js"), V = await load("devices.js");
+const G = await load("geom.js"), Y = await load("yaml_lite.js"), D = await load("docmodel.js"), S = await load("steps.js"), P = await load("picture.js"), V = await load("devices.js"), U = await load("suggest.js");
 const near = (a, b, d = 1e-6) => assert.ok(Math.abs(a - b) <= d, a + " is not " + b);
 const T = {};
 
@@ -32,6 +32,16 @@ T.outlines = () => {
   assert.equal(G.polyArea(sq), 10000);
   const hook = [[0, 0], [300, 0], [300, 40], [40, 40], [40, 300], [0, 300]];
   assert.ok(G.inPoly(...G.labelPoint(hook), hook), "the name lies in the zone");
+};
+T.suggested_places_a_zone_covers = () => {
+  const ps = facts.suggest.places, zones = facts.map.zones, ids = (zs) => U.uncovered(ps, zs).map((p) => p.id);
+  assert.deepEqual(ids([]), ps.map((p) => p.id));
+  assert.deepEqual(ids(zones), ["56_40", "59_69"], "the sofa is a zone");
+  const box = (x0, y0, x1, y1) => [{ poly_cm: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }];
+  assert.deepEqual(ids(box(500, 350, 540, 450)), ["27_18", "56_40", "59_69"], "a third of it is not it");
+  assert.deepEqual(ids(box(500, 350, 570, 450)), ["27_18", "59_69"]);
+  assert.deepEqual(ids(box(0, 0, 1280, 880)), [], "a zone for the whole flat");
+  near(U.shareIn([[0, 0], [100, 0], [100, 100], [0, 100]], [[50, -10], [300, -10], [300, 110], [50, 110]]), 0.5);
 };
 T.floor_bits_as_the_server_reads_them = () => {
   const f = facts.map.floor, rooms = facts.map.rooms.map((r) => r.box_px);

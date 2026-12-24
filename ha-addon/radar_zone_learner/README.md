@@ -1,7 +1,7 @@
 # Radar Zone Learner (Home Assistant app)
 
 A local Home Assistant app ("add-on" in older Home Assistant versions) that learns the places people use
-in a room from the LED matrix node's LD2454 radar frames. Version 0.10.0. **Start with the next section**; the rest is reference. Learned zones and
+in a room from the LED matrix node's LD2454 radar frames. Version 0.11.0. **Start with the next section**; the rest is reference. Learned zones and
 their entities are in sections 4 to 12.
 
 ## Start here: draw your home, get zones that do something
@@ -16,7 +16,12 @@ panel is shown to administrators). The first time it leads you through five step
 3. **Sizes.** Type the width or the length of one room in metres. More numbers make it more exact; numbers that contradict each other
    are not saved.
 4. **Sensors.** Tap where the radar hangs and drag towards where it looks.
-5. **Zones.** Tap the corners of a place, for example the sofa, and give it a name. *Save and finish*.
+5. **Zones.** Tap the corners of a place, for example the sofa, and give it a name, or take a suggested one. *Save and finish*.
+
+**Suggested zones.** Under *Zones* the page shows places where somebody stayed, not only walked by, for 20 minutes or more on at least 3 days: a dashed
+outline with a number, and the reason next to it. *Add zone* makes a zone of it that you can move, name and give devices; *Not a place* puts it away until you
+choose *Suggest again*. What was seen before you drew the map counts too. Nothing becomes a zone by itself. A suggestion is where a radar *saw*
+somebody: it can be some decimetres off, and a reflection can look like a person. When the board's second sensor often saw nobody there, the reason says so.
 
 **Say what a zone does.** Open the zone and tap the devices it should control. Type to search by name, room or kind, or filter by area. A lamp goes on when
 somebody enters and off after everyone has left; under every device you can choose something else for each of the two, and a brightness for a lamp that can be
@@ -301,7 +306,8 @@ What is stored where:
   (start and end times rounded to 5 minutes, durations to 10 s; at most 28 calendar days). It is saved
   every 30 minutes, after each nightly run, after each label or name change, and when the app stops.
 - `/data/map/` (0.9.0, in every backup): the picture, the map with rooms, zones and actions and its last 5 versions, what was adjusted by
-  itself, where people walked and stayed as seen by further radars (a grid without times), and when each zone's last list ran. 'Forget all
+  itself, where people walked and stayed as seen by further radars (a grid without times; since 0.11.0 also a stay list like the one above, with times
+  rounded to 5 minutes), the places you said are none, and when each zone's last list ran. 'Forget all
   learned data' keeps the map and forgets the learned part; *Map* → *Delete map* removes the map.
 - `/data/snapshots/`: one daily copy of the state, 7 kept.
 - In memory only: raw tracks and stay fragments (24 h at most), the LD2412 and context timelines. A

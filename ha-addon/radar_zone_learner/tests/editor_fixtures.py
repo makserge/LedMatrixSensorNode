@@ -126,6 +126,20 @@ _LIVE = {
                   "zone": None, "source": "s2", "level": "warning"}],
 }
 
+_SUGGEST = {
+    "ok": True, "watched_days": 7, "stayed_s": 36000, "need_days": 3, "text": "", "cautions": [],
+    "places": [
+        {"id": "27_18", "poly_cm": [[200, 130], [340, 130], [340, 230], [200, 230]], "minutes": 400, "days": 7, "at": {"own": [1.05, 2.22]},
+         "why": "Somebody was seen staying here for about 6.5 h in all, on 7 of 7 days watched, mostly in the evening."},
+        {"id": "56_40", "poly_cm": [[500, 350], [620, 350], [620, 450], [500, 450]], "minutes": 150, "days": 5, "at": {"own": [-1.2, 5.12]},
+         "why": "Somebody was seen staying here for about 2.5 h in all, on 5 of 7 days watched."},
+        {"id": "59_69", "poly_cm": [[540, 640], [640, 640], [640, 740], [540, 740]], "minutes": 45, "days": 4, "at": {"own": [-4.1, 5.42]},
+         "why": "Somebody was seen staying here for about 45 minutes in all, on 4 of 7 days watched, mostly in the morning."}],
+    "left_out": ["1 place was left out: less than 20 minutes or fewer than 3 days so far."],
+    "poses": [{"x_cm": 48, "y_cm": 280, "heading_deg": 90, "mirror": False}, {"x_cm": 1232, "y_cm": 240, "heading_deg": 270, "mirror": False}],
+    "refused": [],
+}
+
 _CATALOG = {
     "ok": True, "made_ms": T0, "text": "",
     "services": [
@@ -171,6 +185,10 @@ def example_live() -> dict:
     return copy.deepcopy(_LIVE)
 
 
+def example_suggest() -> dict:
+    return copy.deepcopy(_SUGGEST)
+
+
 def example_catalog() -> dict:
     return copy.deepcopy(_CATALOG)
 
@@ -182,6 +200,7 @@ class FakeMapApi:
         self.doc = example_map()
         self.png = example_png()
         self.saved = []
+        self.suggested, self.refused, self.asked = example_suggest(), [], []
 
     def state(self) -> dict:
         s = example_state()
@@ -229,6 +248,26 @@ class FakeMapApi:
     def scan(self):
         from radar_zone_learner.shell.editor_http import Reply
         return Reply(202, {"ok": True, "until_ms": T0 + 10_000})
+
+    def suggest(self, body):
+        from radar_zone_learner.shell.editor_http import Reply
+        self.asked.append(copy.deepcopy(body))
+        no = [r["at"] for r in self.refused]
+        out = copy.deepcopy(self.suggested)
+        out["poses"] = (out["poses"] + [{k: s["pose"][k] for k in ("x_cm", "y_cm", "heading_deg", "mirror")} for s in body["map"]["sources"]][2:])[
+            :len(body["map"]["sources"])]
+        return Reply(200, {**out, "places": [p for p in out["places"] if p["at"] not in no],
+                           "refused": [{"id": r["id"], "ms": T0, "at_cm": [590, 690]} for r in self.refused]})
+
+    def not_a_place(self, body):
+        from radar_zone_learner.shell.editor_http import Reply
+        self.refused.append({"id": "n%d" % (len(self.refused) + 1), "at": body["at"]})
+        return Reply(200, {"ok": True, "id": self.refused[-1]["id"]})
+
+    def offer_again(self, body):
+        from radar_zone_learner.shell.editor_http import Reply
+        self.refused = [r for r in self.refused if r["id"] != body["id"]]
+        return Reply(200, {"ok": True})
 
     def undo_pose(self, adjustment_id):
         from radar_zone_learner.shell.editor_http import Reply

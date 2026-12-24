@@ -8,6 +8,7 @@ import { btn, chip, draw, h } from "./ui.js";
 import { activityPanel, livePanel, mapPanel, scene, sensorsPanel, tools } from "./panels.js";
 import { zonesPanel } from "./zones.js";
 import { picking } from "./devpanel.js";
+import { foundPose } from "./suggest.js";
 import { leaveSheet, sheet } from "./sheets.js";
 import { startWizard, wizard, wizardStart, wizardMove, wizardEnd, wizardTap } from "./wizard.js";
 
@@ -16,7 +17,7 @@ const root = document.getElementById("app");
 
 const A = { state: null, live: null, cat: null, catBusy: null, catAt: 0, doc: null, rev: 0, savedJson: "", floorSrc: null, blob: null, blobUrl: null, tab: "live", sel: null,
   srcSel: null, roomSel: null, corner: null, tool: null, draft: [], rect: null, points: [], pointsM: "", placing: null, heatOn: true, heat: {}, sheet: null, wiz: null, issues: [], saveErr: "",
-  busy: "", toast: null, lost: false, theirs: false, raw: {}, units: {}, menu: null, more: {}, drag: null, restored: false, adv: {}, idle: {}, pick: null, whole: false };
+  busy: "", toast: null, lost: false, theirs: false, raw: {}, units: {}, menu: null, more: {}, drag: null, restored: false, adv: {}, idle: {}, pick: null, whole: false, sug: { data: null, q: "", at: 0, busy: false, err: "", seq: 0 }, sugSel: null, sugShow: null };
 
 let queued = false;
 A.render = () => {
@@ -102,9 +103,13 @@ A.rescaleTo = (ppm) => { A.issues = A.issues.filter((x) => !x.path.startsWith("p
 A.startWizard = () => { A.cancelTool(); startWizard(A); A.render(); };
 
 // The pose in force: what the app found where the owner left it to the app, else what is drawn here.
-A.pose = (s) => {
+// ``plain``: without what was found for a sensor that is not saved yet.
+A.pose = (s, plain) => {
   const st = A.state && A.state.sources.find((x) => x.id === s.id), old = A.state && A.state.map && A.state.map.sources.find((x) => x.id === s.id), p = s.pose;
-  if (!st || !st.pose || !old) return p;
+  if (!st || !st.pose || !old) {
+    const f = plain ? null : foundPose(A, s);
+    return f ? { ...p, heading_deg: p.heading_mode === "auto" ? f.heading_deg : p.heading_deg, mirror: p.mirror_mode === "auto" ? f.mirror : p.mirror } : p;
+  }
   const same = (k, m) => p[m] === "auto" && old.pose[m] === "auto" && Math.round(p[k]) === Math.round(old.pose[k]);
   return { ...p, heading_deg: same("heading_deg", "heading_mode") ? st.pose.heading_deg : p.heading_deg, mirror: same("mirror", "mirror_mode") ? st.pose.mirror : p.mirror };
 };
@@ -388,6 +393,7 @@ const hooks = {
       if (what === "zone") { A.sel = id; A.corner = null; if (!A.wiz) A.tab = "zones"; else if (A.wiz.step === 4) A.sel = null; }
       else if (what === "sensor" || what === "dot") { A.srcSel = id; if (!A.wiz) A.tab = "sensors"; }
       else if (what === "corner") A.corner = +id;
+      else if (what === "sug") A.sugSel = A.sugShow = id;
       else if (what === "room") A.roomSel = A.doc.rooms[+id].id;
     } else if (!A.tool) A.corner = null;
     A.render();

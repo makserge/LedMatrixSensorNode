@@ -5,6 +5,7 @@ import { LIMITS, copy, covering } from "./docmodel.js";
 import { condText, fmtWait, stepDetail, stepTitle } from "./steps.js";
 import { devicesPanel } from "./devpanel.js";
 import { devicesOf } from "./devices.js";
+import { suggestPanel } from "./suggest.js";
 import { issues, number, runCard, unsaved, zoneChip } from "./panels.js";
 
 const count = (n, word) => n + " " + word + (n === 1 ? "" : "s");
@@ -24,6 +25,7 @@ function zonesPanel(A) {
     : [h("h2", null, "Zones"), !A.doc.zones.length && note("info", "No zones yet. Tap \u201cDraw zone\u201d and mark a place where somebody stays: a sofa, a desk, a bed. Each zone becomes a sensor in Home Assistant and can run actions.")],
   A.doc.zones.map((x, i) => h("button", { type: "button", class: "card pick", key: x.id, onclick: () => { A.cancelTool(); A.sel = x.id; A.corner = null; A.render(); } },
     h("span", { class: "row" }, h("h4", { class: "grow" }, x.name), zoneChip(A.zoneLive(x.id)) || unsaved(x)), h("span", { class: "small mut" }, summary(x)), issues(A, "zones/" + i))),
+  !drawing && suggestPanel(A),
   !drawing && A.state.learned_places.length > 0 && [h("h3", null, "Places the app found by itself"), h("p", { class: "small mut" }, "People often stay here (dotted on the map). They do nothing until you copy one as a zone."),
     A.state.learned_places.map((p) => h("div", { class: "card row", key: p.id }, h("h4", { class: "grow" }, p.name), btn("Copy as zone", () => A.addZone(copy(p.poly_cm), p.name.slice(0, LIMITS.name)), "sm")))]];
 }

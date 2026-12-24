@@ -1,5 +1,5 @@
 """Files of the map in ``<data>/map/`` (part A): ``map.json``, ``map.json.bak-<rev>``, ``picture.png``, ``picture.staged.png``,
-``sources.json``. Worker thread; the picture methods are for page threads too (a lock keeps a save and an upload apart). Not touched here:
+``sources.json``, ``places.json``. Worker thread; the picture methods are for page threads too (a lock keeps a save and an upload apart). Not touched here:
 ``learn.json``, ``runtime.json`` (part B)."""
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from .persistence import atomic_write
 MAP_DIR = "map"
 KEEP_BACKUPS = 5
 KEEP_CORRUPT = 3
-MAP_NAME, PICTURE, STAGED, SOURCES = "map.json", "picture.png", "picture.staged.png", "sources.json"
+MAP_NAME, PICTURE, STAGED, SOURCES, PLACES = "map.json", "picture.png", "picture.staged.png", "sources.json", "places.json"
 BACKUP_RE = re.compile(r"^map\.json\.bak-([0-9]+)\Z")
 CORRUPT_RE = re.compile(r"^map\.json\.corrupt-([0-9]+)\Z")
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -201,7 +201,7 @@ class MapStore:
     def delete(self) -> None:
         """'Delete map': everything of this class, backups included."""
         with self._lock:
-            paths = [self.dir / n for n in (MAP_NAME, PICTURE, STAGED, SOURCES)]
+            paths = [self.dir / n for n in (MAP_NAME, PICTURE, STAGED, SOURCES, PLACES)]
             paths += [p.with_name(p.name + ".tmp") for p in paths]
             self._drop(paths + [p for r in (BACKUP_RE, CORRUPT_RE) for _, p in self._numbered(r)])
             self._known = {}
@@ -264,15 +264,28 @@ class MapStore:
 
     # ------------------------------------------------------------ what was learned about the sensors
     def load_sources(self) -> dict:
+        return self._load(SOURCES, "directions are estimated again")
+
+    def save_sources(self, data: dict) -> None:
+        self._save(SOURCES, data)
+
+    # ------------------------------------------------------------ suggested places somebody said no to
+    def load_places(self) -> dict:
+        return self._load(PLACES, "places that were refused are suggested again")
+
+    def save_places(self, data: dict) -> None:
+        self._save(PLACES, data)
+
+    def _load(self, name: str, so: str) -> dict:
         try:
-            data = json.loads((self.dir / SOURCES).read_text(encoding="utf-8"))
+            data = json.loads((self.dir / name).read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}
         except (OSError, ValueError, RecursionError):
-            log.warning("%s cannot be read: directions are estimated again", SOURCES)
+            log.warning("%s cannot be read: %s", name, so)
             return {}
         return data if isinstance(data, dict) else {}
 
-    def save_sources(self, data: dict) -> None:
+    def _save(self, name: str, data: dict) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
-        atomic_write(self.dir / SOURCES, json.dumps(data, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8"))
+        atomic_write(self.dir / name, json.dumps(data, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8"))

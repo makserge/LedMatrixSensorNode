@@ -16,12 +16,14 @@ from collections import deque
 from typing import Callable, Mapping, Optional, Sequence
 
 from . import mapgeom
+from .behaviours import Behaviours
 from .frames import MAX_PAYLOAD_BYTES, parse_frames
 from .grids import GridGeom, decode_array, encode_array
 from .learner import Learner
 from .maptypes import ExtraTopic, HiddenSpell, PersonNow, SourceNow, TrackSummary, ZoneVote
 from .observation import OBSERVING_SM, Censor, Observation, TrackFrames
 from .p6state import Zone6
+from .suggest import watched_days
 from .tracker import Tracker
 from .types import PayloadError
 from .zoneeval import ZoneEval
@@ -50,8 +52,31 @@ class Tap:
     def on_tick(self, now_ms: int) -> None: ...
 
 
+class _NoGrids:
+    """The learner's grids and co-visibility, which a further node does not have."""
+
+    def splat(self, *a) -> None: ...
+    def add_walk(self, *a) -> None: ...
+    def days_mark(self, *a) -> None: ...
+    def add(self, *a) -> None: ...
+
+
+STAY_KEYS, GHOST_KEYS = ("t0", "dur", "x", "y"), ("t", "dur", "x", "y", "why")
+GHOST_WHY = ("ld_off", "identical", "home_empty")
+
+
+def _records(rows, keys: tuple) -> list:
+    """Stored stays or ghosts; ValueError when one is not what ``export`` made."""
+    out = []
+    for row in rows:
+        if len(row) != len(keys) or not all(type(v) is int for v in row[:4]) or row[1] < 0 or any(v not in GHOST_WHY for v in row[4:]):
+            raise ValueError("bad record")
+        out.append(dict(zip(keys, row)))
+    return out
+
+
 class RadarUnit:
-    """Observation, tracker, walk and presence grids of a node that is not the learner's."""
+    """Observation, tracker, stays, walk and presence grids of a node that is not the learner's."""
 
     censor_class = Learner.censor_class                      # POWER or GAP: the same rule as the learner's
     _CENSOR_GAP = Learner._CENSOR_GAP
@@ -69,6 +94,12 @@ class RadarUnit:
         self.radar_ready: Optional[bool] = None              # ... and past its warm-up
         self.last_ms: Optional[int] = None
         self._prev: dict = {}                                # track id -> its last 1 Hz sample
+        self.tm = time_model
+        self.paused = False
+        self._no_stays()
+
+    def _no_stays(self) -> None:
+        self.bh = Behaviours(self.p, _NoGrids(), _NoGrids(), self.obs, lambda s: self.tm.local(int(s * 1000)).date_ord)
 
     def _advance(self, ms: int) -> int:
         self.now = ms if self.now is None else max(self.now, ms)
@@ -101,7 +132,10 @@ class RadarUnit:
     def _run(self, acts: list) -> None:
         for k, a in enumerate(acts):
             if isinstance(a, Censor):
-                self.tracker.censor_all()
+                for t in self.tracker.censor_all():
+                    self.bh.finish(t, censored=True)
+                self.bh.flush_censored()
+                self.bh.hold_times = []
                 self._prev.clear()
                 self.tap.on_censor(self.censor_class(a, acts[k + 1] if k + 1 < len(acts) else None), a.at_dev)
             else:
@@ -115,9 +149,13 @@ class RadarUnit:
             tr.step(dev, [(t.x_mm / 1000.0, t.y_mm / 1000.0) for t in targets], a.offset, a.start_dev, samples)
             self.tap.on_frame(dev, tr.live)
         tr.expire(a.end_dev)
-        tr.dying.clear()                                     # the learner's exit classes are not needed here
         for t, at_s, x, y in samples:
             self._sample(t.id, at_s, x, y)
+            self.bh.on_sample(t, at_s, x, y)
+        for t in tr.ready(a.end_dev):                        # from here on as ``Learner._track``: the same rule for a stay
+            self.bh.finish(t, censored=False)
+        self.bh.hold_times = sorted(((t.born_dev + a.offset) / 1000.0, t.bx, t.by) for t in tr.live + tr.dying if self.bh.can_open(t))
+        self.bh.flush((a.end_dev + a.offset) / 1000.0)
         live = {t.id for t in tr.live}
         for tid in [k for k in self._prev if k not in live]:
             del self._prev[tid]
@@ -139,13 +177,34 @@ class RadarUnit:
         f = 0.5 ** (hours / self.p.hl_slow_h)
         for name in ("walk", "presence"):
             setattr(self, name, array("f", [v * f for v in getattr(self, name)]))
+        if self.now is not None:                             # the learner's retention
+            today, p = self.tm.local(self.now).date_ord, self.p
+            days = self.obs.covered_dates(today)[-p.retention_covered_days:]
+            first = max(today - p.retention_max_days, days[0] if days else 0)
+            keep = lambda t: self.tm.local(t * 1000).date_ord >= first
+            self.bh.stays = [s for s in self.bh.stays if keep(s["t0"])]
+            self.bh.ghost_events = [g for g in self.bh.ghost_events if keep(g["t"])]
+        self.bh.door_events.clear()                          # nobody reads them here
+
+    def set_paused(self, on: bool) -> None:
+        """Guests: nothing is learned from them. The grids go on as before."""
+        if on != self.paused and self.now is not None:
+            self.paused = on
+            self.obs.set_paused(on)
+            self.bh.set_paused(on, self.now / 1000.0)
 
     def clear(self) -> None:
+        paused = self.bh.paused_spans
+        self._no_stays()
+        self.bh.paused_spans = paused
+        self.obs.coverage = {}
         self.walk = array("f", bytes(4 * self.geom.nc))
         self.presence = array("f", bytes(4 * self.geom.nc))
 
     def export(self) -> dict:
-        return {"nc": self.geom.nc, "walk": encode_array(self.walk), "presence": encode_array(self.presence)}
+        return {"nc": self.geom.nc, "walk": encode_array(self.walk), "presence": encode_array(self.presence),
+                "stays": [[s[k] for k in STAY_KEYS] for s in self.bh.stays], "ghosts": [[g[k] for k in GHOST_KEYS] for g in self.bh.ghost_events],
+                "coverage": {str(d): [int(v) for v in row] for d, row in self.obs.coverage.items()}}
 
     def load(self, data: dict) -> None:
         """ValueError, TypeError or KeyError when it is not what ``export`` made."""
@@ -154,6 +213,11 @@ class RadarUnit:
         grids = [decode_array("f", data[k], self.geom.nc) for k in ("walk", "presence")]
         if any(not (math.isfinite(v) and v >= 0) for g in grids for v in g):
             raise ValueError("bad grid value")
+        stays, ghosts = _records(data.get("stays", ()), STAY_KEYS), _records(data.get("ghosts", ()), GHOST_KEYS)      # none before 0.11.0
+        cover = {int(d): [float(v) for v in row] for d, row in data.get("coverage", {}).items()}
+        if any(len(row) != 24 or not all(0 <= v <= 7200 for v in row) for row in cover.values()):
+            raise ValueError("bad coverage")
+        self.bh.stays, self.bh.ghost_events, self.obs.coverage = stays, ghosts, cover
         self.walk, self.presence = grids
 
 
@@ -170,6 +234,27 @@ class _Path:
         self.edge = edge
         self.walked = False
         self.unseen = 0
+
+
+def stays_of(bh, obs) -> dict:
+    """What ``suggest.Evidence`` is made from: a copy, so that a page thread can work on it while the worker goes on. Quick."""
+    first = min((s["t0"] for s in bh.stays), default=None)
+    first = obs.tm.local(first * 1000).date_ord if first is not None else None
+    return {"stays": list(bh.stays), "ghosts": list(bh.ghost_events), "watched": watched_days(obs.coverage, first)}
+
+
+def _heat(grid, geom: GridGeom) -> list:
+    out = []
+    for c, v in enumerate(grid):
+        if v >= 0.05:
+            x, y = geom.cell_xy(c)
+            out.append([int(round(x * 100)), int(round(y * 100)), round(float(v), 1)])
+    return out
+
+
+def walk_heat(learner) -> list:
+    """``heat("walk")`` of the learner's radar while it is on no map."""
+    return _heat(learner.grids["walk"], learner.grids.geom)
 
 
 def _zid(mid: str) -> str:
@@ -464,12 +549,16 @@ class Ld2454Source(Tap):
             grid = walk if kind == "walk" else [60.0 * d + w for d, w in zip(self.learner.grids["dwell_slow"], walk)]
         else:
             return []
-        out = []
-        for c, v in enumerate(grid):
-            if v >= 0.05:
-                x, y = self.geom.cell_xy(c)
-                out.append([int(round(x * 100)), int(round(y * 100)), round(float(v), 1)])
-        return out
+        return _heat(grid, self.geom)
+
+    def stays(self) -> Optional[dict]:
+        if self.unit is not None:
+            return stays_of(self.unit.bh, self.unit.obs)
+        return stays_of(self.learner.bh, self.learner.obs) if self.learner is not None else None
+
+    def set_paused(self, on: bool) -> None:
+        if self.unit is not None:
+            self.unit.set_paused(on)
 
     def nightly(self, now_ms: int) -> None:
         if self.unit is not None:

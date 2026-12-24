@@ -1,6 +1,7 @@
 // The tabs Live, Sensors, Map and Activity, and what the map shows in every tab (part C).
 import { btn, chip, clock, field, h, input, note, seg, tick } from "./ui.js";
 import { turn } from "./geom.js";
+import { shown } from "./suggest.js";
 import { LIMITS, dropSource, homeBox, num, scaleOf } from "./docmodel.js";
 
 const STATES = { occupied: ["on", "occupied"], held: ["held", "held"], free: ["off", "free"], unavailable: ["warn", "unavailable"], no_sensor: ["warn", "no sensor"], starting: ["off", "starting"] };
@@ -75,7 +76,7 @@ function scene(A) {
     const z = A.sel && !A.tool ? A.zone(A.sel) : null;
     return { ...o, heats: heats(A, "presence"), sources: sourceShapes(A), draft: A.draft, rect: A.rect,
       zones: [...A.doc.zones.filter((x) => x.id !== A.sel), ...A.doc.zones.filter((x) => x.id === A.sel)].map((x) => ({ ...x, cls: x.id === A.sel ? "edit" : zoneClass(A, x) })),
-      places: A.sel || A.tool ? [] : A.state.learned_places, edit: z && { poly_cm: z.poly_cm, corner: A.corner, more: z.poly_cm.length < LIMITS.corners } };
+      places: A.sel || A.tool ? [] : A.state.learned_places, suggested: z || A.tool ? [] : shown(A).map((p) => ({ ...p, sel: p.id === A.sugSel })), edit: z && { poly_cm: z.poly_cm, corner: A.corner, more: z.poly_cm.length < LIMITS.corners } };
   }
   if (tab === "sensors") return { ...o, heats: A.srcSel ? heats(A, "walk", A.srcSel) : heats(A, "walk"), rooms: named(A), sources: sourceShapes(A, true), ignore: ignored(A), zones: A.doc.zones.map((z) => ({ ...z, cls: "faint" })) };
   if (tab === "map") return { ...o, rooms: sizeShapes(A), rect: A.rect, measure: A.tool === "measure" ? A.points : null };

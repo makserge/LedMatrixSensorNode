@@ -18,7 +18,9 @@ from ..core.fusion import COVER_MIN, MERGE_M, Fusion, clusters
 from ..core.mapports import NullActions, NullLearning
 from ..core.maptypes import ExtraTopic, LogEntry, SourceMessage, ZoneNow
 from ..core.params import DEFAULT_PARAMS
+from ..core.source_ld2454 import stays_of, walk_heat
 from ..core.sources import registry
+from ..core.suggest import clean_no
 from . import topics_map as M
 from .explain_layer import ExplainLayer
 from .mappub import MapPublisher
@@ -32,6 +34,7 @@ CHECK_AGAIN_MS = 3_600_000               # a sensor without enough walking is lo
 PROBLEM_MS = 60_000                      # a sensor must be missing for this long to be called a problem
 MISSED_MS = 60_000                       # 'walked through' is told once a minute for a zone
 LOG_MAX = 60
+NO_MAX = 100                             # remembered places somebody said no to
 ENTITY_RE = re.compile(r"^binary_sensor\.radar_zone_[a-z0-9_]{1,200}\Z")
 BAD = ("silent", "offline", "off")
 
@@ -67,6 +70,8 @@ class MapLayer(ExplainLayer):
         self._scan_until = None
         self._log: deque = deque(maxlen=LOG_MAX)
         self._log_n = 0
+        self._no: tuple = ()                  # [{"id", "ms", "at"}]: 'Not a place'; replaced as a whole
+        self._no_n = 0
 
     def _map_clear(self) -> None:
         self._zones: dict = {}                # zone id -> ZoneNow of the last step
@@ -122,6 +127,7 @@ class MapLayer(ExplainLayer):
         super().reset()
         self._map_safe(self.learning.reset)
         self._map_safe(self._forget_map)
+        self._map_safe(self._keep_no, ())
 
     def _more_facts(self) -> dict:
         """For the learner's page and its text sensors: they must not say 'no zones' when there are some on the map."""
@@ -169,6 +175,9 @@ class MapLayer(ExplainLayer):
     def _load_map(self, now_ms: int) -> None:
         """``MapStore.load`` -> ``_set_doc``, sources, extra topics, entities."""
         doc = self.store.load(self._check_stored) if self.store is not None else None
+        if self.store is not None:
+            self._no = clean_no(self.store.load_places())
+            self._no_n = max([0] + [int(d["id"][1:]) for d in self._no])
         if doc is not None:
             data = self.store.load_sources()
             self.poses = poseest.PoseTracker(data.get("poses"))
@@ -325,7 +334,9 @@ class MapLayer(ExplainLayer):
             self._configure(now_ms)
         self._look_at_directions(now_ms)
         states = {}
+        guests = self.learner is not None and getattr(self.learner, "_paused_on", False)
         for sid, s in self.sources.items():
+            s.set_paused(guests)
             s.tick(now_ms)
             states[sid] = s.now(now_ms)
             self._note_source(states[sid], now_ms)
@@ -602,6 +613,7 @@ class MapLayer(ExplainLayer):
             return False
         self.store.delete()
         self.poses = poseest.PoseTracker()
+        self._no = ()
         self._bring(None, now_ms)
         self._make_view(now_ms)
         return True
@@ -612,6 +624,56 @@ class MapLayer(ExplainLayer):
         self._configure(now_ms)
         self._map_safe(self._save_sources)
         self._make_view(now_ms)
+        return True
+
+    # ------------------------------------------------------------ suggested places, called through ``workercall``
+    def seen(self, sources: list, floor) -> tuple:
+        """What ``MapApi.suggest`` works on, copied; ``sources`` and ``floor`` are those of the document on the page, which may not be saved.
+        ([per source: None or {"key", "ignore", "walk", "status", "stays", "ghosts", "watched"}], the places somebody said no to).
+        ``status``: of the estimate the pose in force comes from; None when it was made for another spot, or never."""
+        out = []
+        same_floor = self.doc is not None and (self.doc["floor"] or {}).get("bits_b64") == (floor or {}).get("bits_b64")
+        for s in sources:
+            src = self.sources.get(s["id"])
+            if src is not None and (src.attached, src.cfg["node_prefix"]) != (s["attached"], s["node_prefix"]):
+                src = None
+            if src is None and not s["attached"] or not s["enabled"]:
+                out.append(None)
+                continue
+            if src is not None:
+                got = src.stays()
+            else:                                                # the first map is not saved yet
+                got = stays_of(self.learner.bh, self.learner.obs) if self.learner is not None else None
+            if got is None:
+                out.append(None)
+                continue
+            est = self.poses.estimate_of(s["id"]) if src is not None and same_floor else None
+            pose = src.cfg["pose"] if src is not None else {}
+            known = est is not None and all(pose[k] == s["pose"][k] for k in ("x_cm", "y_cm"))
+            got.update(key="own" if s["attached"] else s["node_prefix"], status=est.status if known else None,
+                       walk=src.heat("walk") if src is not None else walk_heat(self.learner),
+                       ignore=[(a.x_m, a.y_m, a.r_m) for a in self.learning.overrides().ignore.get(s["id"], ())] if src is not None else [])
+            out.append(got)
+        return out, self._no
+
+    def _keep_no(self, new: tuple) -> None:
+        """OSError when it cannot be stored: nothing has changed then."""
+        if self.store is None:
+            raise OSError("no data folder")
+        if new or self._no:
+            self.store.save_places({"schema": 1, "no": list(new)})
+        self._no = new
+
+    def not_a_place(self, at: dict, now_ms: int) -> str:
+        nid = "n%d" % (self._no_n + 1)
+        self._keep_no((*self._no, {"id": nid, "ms": now_ms, "at": at})[-NO_MAX:])
+        self._no_n += 1
+        return nid
+
+    def offer_again(self, nid: str) -> bool:
+        if not any(d["id"] == nid for d in self._no):
+            return False
+        self._keep_no(tuple(d for d in self._no if d["id"] != nid))
         return True
 
     def scan(self, now_ms: int) -> int:
