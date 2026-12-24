@@ -228,6 +228,16 @@ class MqttIOTest(unittest.TestCase):
         c.fire_connect(0)                                      # accepted: the count starts over
         self.assertEqual(io.refused_for_s(), 0.0)
 
+    def test_an_unreachable_broker_is_not_a_refusing_one(self):
+        mono = [100.0]
+        factory = FakeClientFactory()
+        io = MqttIO(self.s, self.topics, queue.Queue(), client_factory=factory, monotonic=lambda: mono[0])
+        io.start()
+        factory.last.fire_connect(5)
+        factory.last.on_connect_fail(factory.last, None)
+        mono[0] = 500.0
+        self.assertEqual(io.refused_for_s(), 0.0)
+
     def test_queue_full_counted(self):
         self.connect()
         for _ in range(22):

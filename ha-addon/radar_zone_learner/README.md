@@ -49,6 +49,9 @@ its own, because today every board uses the same names: change `MQTT_CLIENT_ID` 
 A sector on the map goes through walls, a radar mostly does not. When the radar of a room goes silent, one that has never seen anybody in that
 zone does not switch it off: the zone becomes 'unavailable'.
 
+**Pausing the actions.** Switching *Zone actions* off stops the running lists at once. The rest of a list that had begun is not run later, also
+not the 'off' after a wait; a leave delay that was still running goes on when the switch is on again.
+
 **What it does by itself.** It makes the leave delay longer when people are back shortly after it (up to three times what you typed, never
 shorter than that), ignores spots where something is seen that never walks, and checks the direction of the
 radar after about 30 minutes of walking, as long as you do not turn the ring again or type a number: then yours stays. *Activity* lists every change with the reason and an *Undo*. What you drew is never changed. In one large

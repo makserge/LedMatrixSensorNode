@@ -259,7 +259,8 @@ class Observation:
             if not self._open_epoch(b, recv_ms):
                 return acts
             if ep is not None:
-                if ep.frontier_observed:
+                # also when the chain had ended already (a compressed batch, a gap): only "reboot" says that all is lost
+                if ep.frontier_dev is not None:
                     acts.append(self._censor("reboot"))
                 self.retired.append(ep.boot)
                 if len(self.retired) > p.boot_history:

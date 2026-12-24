@@ -50,15 +50,29 @@ function update(el, old, v, svg) {
 
 const same = (a, b) => (typeof a === "object" && typeof b === "object" ? a.tag === b.tag && a.p.key === b.p.key : typeof a !== "object" && typeof b !== "object");
 
+const keyOf = (v) => (typeof v === "object" && v.p.key !== undefined && v.p.key !== null ? v.tag + "|" + v.p.key : null);
+
+// An element with a key is found by it wherever it stood; the others are matched in their order. So one with a key that comes or goes
+// does not renew its neighbours, and with them the focus, the typed text and the scroll position.
 function children(el, old, now, svg) {
-  const nodes = [...el.childNodes];
-  now.forEach((v, i) => {
-    if (i >= old.length) el.appendChild(make(v, svg));
-    else if (!same(old[i], v)) el.replaceChild(make(v, svg), nodes[i]);
-    else if (typeof v !== "object") { if (String(old[i]) !== String(v)) nodes[i].data = String(v); }
-    else if (old[i] !== v) update(nodes[i], old[i], v, svg || v.tag === "svg");
+  const nodes = [...el.childNodes], keyed = new Map(), plain = [];
+  old.forEach((o, i) => { const k = keyOf(o); if (k === null) plain.push(i); else if (!keyed.has(k)) keyed.set(k, i); });
+  let n = 0;
+  const from = now.map((v) => {
+    const k = keyOf(v);
+    if (k !== null) { const i = keyed.get(k); keyed.delete(k); return i; }
+    const i = plain[n++];
+    return i !== undefined && same(old[i], v) ? i : undefined;
   });
-  for (let i = now.length; i < old.length; i++) nodes[i].remove();
+  const kept = new Set(from);
+  nodes.forEach((x, i) => { if (!kept.has(i)) x.remove(); });                    // first: then what stays need not be moved
+  now.forEach((v, j) => {
+    const i = from[j], node = i === undefined ? make(v, svg) : nodes[i];
+    if (el.childNodes[j] !== node) el.insertBefore(node, el.childNodes[j] || null);
+    if (i === undefined) return;
+    if (typeof v !== "object") { if (String(old[i]) !== String(v)) node.data = String(v); }
+    else if (old[i] !== v) update(node, old[i], v, svg || v.tag === "svg");
+  });
 }
 
 function draw(root, vnodes) {

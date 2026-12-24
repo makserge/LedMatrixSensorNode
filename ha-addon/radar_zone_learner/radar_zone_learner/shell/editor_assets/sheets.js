@@ -44,7 +44,8 @@ function load(A, S, step) {                                                     
   const s = service(A.catalog(), step.action);
   S.service = step.action; S.query = null; S.target = copy(step.target || {}); S.texts = {}; S.boxes = {}; S.errs = {};
   const rest = {};
-  for (const [k, v] of Object.entries(step.data || {})) {
+  // an action without a target section has its entity_id as a field: the server moved it into the target
+  for (const [k, v] of Object.entries({ ...(s && !s.target ? step.target : {}), ...step.data })) {
     const f = s && s.fields.find((x) => x.key === k);
     if (!f) { rest[k] = v; continue; }
     const kind = fieldKind(f);

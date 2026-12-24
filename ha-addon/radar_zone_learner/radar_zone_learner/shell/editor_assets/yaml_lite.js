@@ -18,6 +18,10 @@ function plain(s, line) {
   return s;
 }
 
+// YAML knows the space and the tab only: a no-break space is part of the text.
+const trim = (s) => s.replace(/^[ \t\n]+|[ \t\n]+$/g, "");
+const trimEnd = (s) => s.replace(/[ \t]+$/, "");
+
 // Without a comment and the blanks at the end; a # inside quotes stays.
 function stripComment(s) {
   let q = null;
@@ -26,9 +30,9 @@ function stripComment(s) {
     if (q === '"' && c === "\\") i++;
     else if (q) { if (c === q) q = null; }
     else if ((c === '"' || c === "'") && (i === 0 || /[\s[{,:-]/.test(s[i - 1]))) q = c;
-    else if (c === "#" && (i === 0 || /\s/.test(s[i - 1]))) return s.slice(0, i).trimEnd();
+    else if (c === "#" && (i === 0 || /[ \t]/.test(s[i - 1]))) return trimEnd(s.slice(0, i));
   }
-  return s.trimEnd();
+  return trimEnd(s);
 }
 
 const ESC = { n: "\n", t: "\t", r: "\r", "0": "\0", '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f", e: "\x1b", a: "\x07", v: "\v", " ": " " };
@@ -104,7 +108,7 @@ function flow(s, line) {
     }
     const j = i;
     while (i < s.length && !/[,\]}[{]/.test(s[i])) i++;
-    const t = s.slice(j, i).trim();
+    const t = trim(s.slice(j, i));
     if (t === "") throw new YamlError("a value is missing in the brackets.", line);
     return plain(t, line);
   }
@@ -162,7 +166,7 @@ function parseYaml(text) {
     let width = null;
     while (p < lines.length) {
       const l = lines[p];
-      if (l.raw.trim() === "") { out.push(""); p++; continue; }
+      if (trim(l.raw) === "") { out.push(""); p++; continue; }
       if (l.ind <= ind) break;
       if (width === null) width = l.ind;
       if (l.ind < width) throw new YamlError("this line of the text is indented less than the first one.", l.n);
@@ -171,7 +175,15 @@ function parseYaml(text) {
     while (out.length && out[out.length - 1] === "") out.pop();
     let t = "";
     if (kind === "|") t = out.join("\n");
-    else out.forEach((l, i) => { t += l === "" ? "\n" : (i && out[i - 1] !== "" ? " " : "") + l; });
+    else {                                                                       // folded: the breaks beside a line that is indented further stay
+      let blank = 0, further = null;                                            // further: of the line before; null: there is none
+      for (const l of out) {
+        if (l === "") { blank++; continue; }
+        const more = /^[ \t]/.test(l), kept = further !== null && (more || further);
+        t += (further !== null && !blank && !kept ? " " : "\n".repeat(blank + (kept ? 1 : 0))) + l;
+        blank = 0; further = more;
+      }
+    }
     return t + (chomp === "-" || !out.length ? "" : "\n");
   }
 
@@ -198,7 +210,7 @@ function parseYaml(text) {
   function list(ind, depth) {
     const out = [];
     for (skip(); p < lines.length && lines[p].ind === ind && /^-(\s|$)/.test(lines[p].s); skip()) {
-      const l = lines[p], rest = l.s.slice(1), pad = /^\s*/.exec(rest)[0].length, s = rest.trim();
+      const l = lines[p], rest = l.s.slice(1), pad = /^\s*/.exec(rest)[0].length, s = trim(rest);
       if (s === "") { p++; out.push(under(ind, false, depth)); continue; }
       if (/^-(\s|$)/.test(s) || splitKey(s, l.n)) {                               // "- key: value": a map that starts on this line
         lines[p] = { n: l.n, ind: ind + 1 + pad, raw: " ".repeat(ind + 1 + pad) + s, s };

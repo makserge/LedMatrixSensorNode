@@ -19,7 +19,22 @@ function shareIn(poly, other) {
   return all ? hit / all : 0;
 }
 
-const uncovered = (places, zones) => places.filter((p) => !zones.some((z) => shareIn(p.poly_cm, z.poly_cm) >= COVERED));
+// ``added``: place id -> the outline "Add zone" took. A zone over it covers the place too, however small or far from it it was made.
+const uncovered = (places, zones, added = {}) => places.filter((p) => !zones.some((z) => shareIn(p.poly_cm, z.poly_cm) >= COVERED
+  || (Array.isArray(added[p.id]) && shareIn(added[p.id], z.poly_cm) >= COVERED)));
+
+const ADDED = "rzl-map-added";                                                // over a reload of the page, as the unsaved zone is
+function readAdded() {
+  try { const d = JSON.parse(localStorage.getItem(ADDED)); return d && typeof d === "object" ? d : {}; } catch (e) { return {}; }
+}
+function add(A, p) {
+  const poly = copy(outline(A, p)), before = A.doc.zones.length;
+  A.sugSel = null;
+  A.addZone(poly);
+  if (A.doc.zones.length === before) return;
+  A.sug.added = { ...A.sug.added, [p.id]: poly };
+  try { localStorage.setItem(ADDED, JSON.stringify(A.sug.added)); } catch (e) { /* no storage */ }
+}
 
 function roomAt(doc, x, y) {
   const k = doc.picture.px_per_m / 100, r = doc.rooms.find((m) => x * k >= m.box_px[0] && x * k <= m.box_px[2] && y * k >= m.box_px[1] && y * k <= m.box_px[3]);
@@ -60,7 +75,8 @@ function shown(A) {
   if (!A.doc || !A.doc.sources.length) return [];
   ask(A);
   if (!A.sug.data) return [];
-  if (memo.data !== A.sug.data || memo.zones !== A.doc.zones) memo = { data: A.sug.data, zones: A.doc.zones, list: uncovered(A.sug.data.places, A.doc.zones).map((p, i) => ({ ...p, n: i + 1 })) };
+  if (!A.sug.added) A.sug.added = readAdded();
+  if (memo.data !== A.sug.data || memo.zones !== A.doc.zones) memo = { data: A.sug.data, zones: A.doc.zones, list: uncovered(A.sug.data.places, A.doc.zones, A.sug.added).map((p, i) => ({ ...p, n: i + 1 })) };
   return memo.list;
 }
 
@@ -114,7 +130,7 @@ function suggestPanel(A) {
       const poly = outline(A, p), room = roomAt(A.doc, ...middle(poly)), known = A.state.learned_places.find((x) => shareIn(p.poly_cm, x.poly_cm) >= COVERED);
       return h("div", { class: "card" + (A.sugSel === p.id ? " sel" : ""), key: "sug" + p.id, "data-sug": p.id, onclick: (e) => { if (!e.target.closest("button") && A.sugSel !== p.id) { A.sugSel = p.id; A.render(); } }, ref: (el) => { if (A.sugShow === p.id) { A.sugShow = null; setTimeout(() => el.scrollIntoView({ block: "nearest" }), 0); } } },
         h("h4", null, "Place " + p.n + (room ? " \u00b7 " + room : "")), h("p", { class: "small" }, p.why, known && " It is where the learned place \u201c" + known.name + "\u201d is."),
-        h("div", { class: "row wrap" }, btn("Add zone", () => { A.sugSel = null; A.addZone(copy(outline(A, p))); }, "sm pri"), btn("Not a place", () => refuse(A, p), "sm"),
+        h("div", { class: "row wrap" }, btn("Add zone", () => add(A, p), "sm pri"), btn("Not a place", () => refuse(A, p), "sm"),
           poly !== p.poly_cm && btn("Reset size", () => { delete A.sug.edits[p.id]; A.render(); }, "sm ghost")));
     }),
     !list.length && h("p", { class: "small mut" }, d.text || "Every place where people stayed has a zone already."),
