@@ -5,7 +5,7 @@
 #   make -C test/host CXX=gcc LANGOPT="-x c -std=c99"      # a plain C compiler: the sources are C99 / C++ common subset
 #
 # Targets: all (= run), run (build + run), check (reference header up to date, then run), clean.
-#          mqtt: the patched lib/PubSubClient (a C++ compiler with AddressSanitizer).
+#          mqtt: the patched lib/PubSubClient (a C++ compiler with AddressSanitizer). ota: the web update's checks.
 
 CXX ?= g++
 LANGOPT ?= -x c++ -std=c++11
@@ -23,7 +23,7 @@ MQTT_SOURCES = mqtt_host_test.cpp ../../lib/PubSubClient/src/PubSubClient.cpp
 MQTT_DEPS = ../../lib/PubSubClient/src/PubSubClient.h $(wildcard arduino_stub/*.h)
 SANITIZE ?= -fsanitize=address,undefined -fno-sanitize-recover=all -g
 
-.PHONY: all run check mqtt clean
+.PHONY: all run check mqtt ota clean
 
 all: run
 
@@ -39,9 +39,15 @@ $(MQTT_TARGET): $(MQTT_SOURCES) $(MQTT_DEPS)
 mqtt: $(MQTT_TARGET)
 	./$(MQTT_TARGET)
 
+ota_host_test: ota_host_test.cpp ../../include/ota_image.h
+	$(CXX) -std=c++11 $(WARN) $(SANITIZE) $(INC) ota_host_test.cpp -o $@
+
+ota: ota_host_test
+	./ota_host_test
+
 check:
 	$(PYTHON) -I -B ../../tools/tests/spectrum_reference.py --check
 	$(MAKE) run
 
 clean:
-	rm -rf $(TARGET) $(TARGET).exe $(MQTT_TARGET) $(MQTT_TARGET).exe *.dSYM
+	rm -rf $(TARGET) $(TARGET).exe $(MQTT_TARGET) $(MQTT_TARGET).exe ota_host_test ota_host_test.exe *.dSYM
