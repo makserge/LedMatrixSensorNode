@@ -47,6 +47,16 @@ T.first_heading = () => {
   assert.ok(G.turn(at(38, 38), 120) <= 30, "from a corner into the room");
   assert.equal(G.firstHeading(100, 100, null, 1000, 200, 600, 120), 90, "no floor known: towards the middle");
 };
+T.a_room_that_grows_pushes_its_neighbours = () => {
+  const row = [[0, 0, 200, 150], [200, 0, 400, 150], [400, 0, 500, 150], [200, 150, 400, 300]], x = (b) => b.map((q) => [q[0], q[2]]);
+  assert.deepEqual(x(G.growBox(row, 0, 0, 250)), [[0, 250], [250, 450], [450, 550], [200, 400]], "the row, and not the room below");
+  assert.deepEqual(x(G.growBox(row, 0, 0, 100)), [[0, 100], [200, 400], [400, 500], [200, 400]], "a smaller one pulls nothing");
+  assert.deepEqual(G.growBox(row, 1, 1, 200).map((q) => [q[1], q[3]]), [[0, 150], [0, 200], [0, 150], [200, 350]]);
+  assert.deepEqual(x(G.growBox([[0, 0, 200, 150], [250, 0, 400, 150]], 0, 0, 240)), [[0, 240], [250, 400]], "a gap is used first");
+  assert.deepEqual(x(G.growBox([[0, 0, 200, 150], [190, 0, 400, 150]], 0, 0, 240)), [[0, 240], [230, 440]], "an overlap that was drawn stays that wide");
+  assert.deepEqual(x(G.growBox([[200, 0, 400, 150], [0, 0, 200, 150]], 0, 0, 300)), [[200, 500], [0, 200]], "what lies before it stays");
+  assert.deepEqual(row[1], [200, 0, 400, 150], "the old plan is untouched");
+};
 
 // ---------------------------------------------------------------- YAML
 const yaml = (text, want) => assert.deepEqual(Y.parseYaml(text), want, text);
@@ -158,6 +168,13 @@ T.sizes_that_contradict_each_other = () => {
   const three = D.scaleOf([room(360, 280, 6.4, 5), room(360, 100, 9, null)]);
   assert.ok(!three.clash); assert.deepEqual(three.off.map((e) => [e.room, Math.round(e.other)]), [[1, 56]]);
   assert.ok(D.scaleOf([room(100, 100, 1, 1), room(100, 100, 2, 2)]).clash, "two against two");
+};
+T.a_contradiction_is_not_saved = () => {
+  const with_ = (from, ...sizes) => ({ ...facts.map, picture: { ...facts.map.picture, scale_from: from }, rooms: facts.map.rooms.map((r, i) => ({ ...r, w_m: (sizes[i] || [])[0] ?? null, h_m: (sizes[i] || [])[1] ?? null })) });
+  const said = (doc) => D.check(doc, false).map((x) => x.path), r = facts.map.rooms[0], w = (r.box_px[2] - r.box_px[0]) / 50, l = (r.box_px[3] - r.box_px[1]) / 50;
+  assert.deepEqual(said(with_("rooms", [w, l])), []);
+  assert.deepEqual(said(with_("rooms", [w, l * 2])), ["picture/scale_from"]);
+  assert.deepEqual(said(with_("points", [w, l * 2])), [], "two points give the scale");
 };
 T.a_turned_map_turns_everything = () => {
   const m = facts.map, one = D.turnDoc(m), c = m.picture, back = D.turnDoc(D.turnDoc(D.turnDoc(one)));

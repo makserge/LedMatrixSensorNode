@@ -7,7 +7,8 @@ the actions of your zones. Home Assistant shows its page to administrators only 
 entities, blueprints, `state.json` and the node's firmware stay as they are.
 
 - **Map**: choose a screenshot of your vacuum app's map or a picture of a floor plan, type the size of a room, tap where the radar hangs.
-  The app finds the rooms, paints over the cleaning path and works out the scale. The original picture does not leave the browser; the
+  The app finds the rooms, paints over the cleaning path and works out the scale; sizes that contradict each other are not saved. Without a
+  picture you draw the rooms as rectangles; a typed size moves the neighbours along. The original picture does not leave the browser; the
   cleaned cut-out is stored in `/data/map` and is in the app's backups.
 - **Zones**: polygons drawn on the map. Each is a device in Home Assistant with an occupancy `binary_sensor` and a people counter.
 - **Actions**: per zone one list for 'someone enters' and one for 'everyone has left', after a delay. A list takes any action Home Assistant
@@ -18,9 +19,11 @@ entities, blueprints, `state.json` and the node's firmware stay as they are.
   counted once; a silent one neither switches a zone off while another still watches it nor holds it for ever. A further board needs
   a firmware with its own MQTT client id and topic prefix; the first board is not touched.
 - **Adjusts itself**: the leave delay (from what you typed up to three times that), spots where something is seen that never walks, and the
-  direction of a radar whose direction is on 'Auto' (turning the ring or typing a number sets it by hand). Every change is listed with its reason and an Undo; what you drew is never changed.
+  direction of a radar whose direction is on 'Auto' (turning the ring or typing a number sets it by hand; when left and right
+  cannot be told apart for sure, it says so instead of guessing). Every change is listed with its reason and an Undo; what you drew is never changed.
 - **Does not leave a light on**: a 'left' list whose departure was seen runs even if the radar goes silent then, waits for a Home Assistant that is
-  away, and survives a short pause. A radar behind a wall cannot switch a zone off that it has never seen anybody in.
+  away (at whatever step it is), and survives a short pause, a restart of the app and the 10 minutes in which a flapping zone is stopped.
+  A radar behind a wall cannot switch a zone off that it has never seen anybody in.
 - **Says why**: every zone has a sentence for its state; 'Activity' lists what happened, what ran and what failed. The status page and the
   text sensor 'What it is doing' count the zones of the map. The old page is at Activity, 'Status of the learner'.
 - Sensors are modules behind one small interface (`core/sources.py`); another type is one new file and one line.

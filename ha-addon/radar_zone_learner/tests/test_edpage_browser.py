@@ -68,6 +68,15 @@ class PageCase(unittest.TestCase):
         self.p.until("document.querySelector('.inp.title')?.value === 'Sofa'")
 
 
+class HandsTest(PageCase):
+    def test_type_waits_for_a_field_that_is_drawn_anew(self):
+        p = self.open()
+        p.js("""(() => { const e = document.createElement('input'); e.id = 'late'; e.style.cssText = 'position:fixed;left:0;top:0;z-index:99'; document.body.append(e);
+             e.onmousedown = () => { e.onmousedown = null; e.remove(); setTimeout(() => document.body.append(e), 300); }; })()""")
+        p.type("#late", "here")
+        self.assertEqual(p.js("document.querySelector('#late').value"), "here")
+
+
 class FirstRunTest(PageCase):
     def run_through(self, size):
         p = self.open(size, empty=True)
@@ -298,6 +307,57 @@ class FirstRunTest(PageCase):
         p.click("Save and finish")
         doc = self.sent()
         self.assertEqual([(r["w_m"], r["h_m"], r["box_px"]) for r in doc["rooms"]], [(5.43, 4, [25, 25, 297, 225])])
+
+    def boxes(self):
+        return self.p.js("[...document.querySelectorAll('rect.room')].map(r => [+r.getAttribute('x'), +r.getAttribute('x') + +r.getAttribute('width')])")
+
+    def off(self, button):
+        return self.p.js("[...document.querySelectorAll('button')].find(b => b.innerText === %r).disabled" % button)
+
+    def test_an_exact_size_does_not_grow_under_the_neighbour(self):
+        width = ".side .f:nth-of-type(1) .inp.num"
+        for size in (DESK, PHONE):
+            p = self.open(size, empty=True)
+            p.click("No picture: draw the rooms as rectangles")
+            p.drag([p.on_map(100, 100), p.on_map(300, 250)])
+            p.drag([p.on_map(300, 100), p.on_map(500, 250)])
+            self.tap_map((200, 200))
+            for typed in ("5", "12", "5.13"):                                  # each from the plan as it was
+                p.type(width, typed)
+            p.until("document.querySelector('rect.room').getAttribute('width') === '257'")
+            self.assertEqual(self.boxes(), [[100, 357], [357, 557]])
+            p.type(width, "15")
+            p.see("15 m does not fit: it would push Room 2 off the drawing surface of 20 \u00d7 14 m.")
+            self.assertEqual(self.boxes(), [[100, 357], [357, 557]])
+            self.assertTrue(self.off("Use this plan"))
+            p.type(width, "5.13")
+            p.until("!document.body.innerText.includes('does not fit')")
+            p.click("Use this plan")
+            p.see("How big is it?")
+            self.assertFalse(self.off("Next: sensors"))
+
+    def test_a_typed_size_past_the_surface_is_told(self):
+        width = ".side .f:nth-of-type(1) .inp.num"
+        p = self.open(empty=True)
+        p.click("No picture: draw the rooms as rectangles")
+        p.drag([p.on_map(600, 100), p.on_map(800, 250)])
+        self.tap_map((700, 200))
+        p.type(width, "9")
+        p.see("9 m does not fit: the drawing surface is 20 \u00d7 14 m, and from this room's left edge 8 m are left.")
+        p.js("document.activeElement.blur()")
+        time.sleep(0.2)
+        self.assertEqual(p.js("document.querySelector(%r).value" % width), "9")        # it does not look as if it had been taken
+        self.assertTrue(self.off("Use this plan"))
+        p.type(width, "0.2")
+        p.see("at least 0.5 m")
+        p.type(width, "8")
+        p.until("!document.querySelector('.side .bad')")
+        self.assertEqual(self.boxes(), [[600, 1000]])
+        p.type(width, "9")
+        p.see("does not fit")
+        self.tap_map((300, 500))                                               # another place: what was typed is dropped
+        p.until("!document.querySelector('.side .bad')")
+        self.assertFalse(self.off("Use this plan"))
 
     def test_a_refused_picture(self):
         p = self.open(empty=True)
@@ -831,6 +891,24 @@ class SavingTest(PageCase):
         self.assertEqual(doc["zones"][0]["poly_cm"], [[60, 50], [210, 50], [210, 125], [60, 125]])
         self.assertEqual((doc["sources"][0]["pose"]["x_cm"], doc["picture"]["px_per_m"]), (24, 100))
         self.assertEqual((doc["floor"]["w"], doc["floor"]["h"]), (64, 44))
+
+    def test_sizes_that_contradict_each_other_are_not_saved(self):
+        p = self.open()
+        self.tab("Map")
+        size = ".side .card:nth-of-type(%d) .f:nth-of-type(%d) .inp.num"
+        for card, field, v in ((1, 1, "6.4"), (1, 2, "2"), (2, 1, ""), (2, 2, ""), (3, 1, ""), (3, 2, "")):
+            if p.js("!!document.querySelector(%r)" % (size % (card, field))):
+                p.type(size % (card, field), v)
+        p.see("These numbers do not fit each other")
+        self.tab("Zones")                                                      # out of sight
+        p.click("Save")
+        p.see("The sizes of the rooms contradict each other, so the scale is not known.")
+        p.see("Not saved.")
+        self.assertEqual(self.srv.map.saved, [])
+        p.type(size % (1, 2), "")
+        p.until("!document.body.innerText.includes('contradict')")
+        p.click("Save")
+        self.assertEqual(self.sent()["picture"]["scale_from"], "rooms")
 
     def test_other_picture_and_back_keeps_unsaved_changes(self):
         p = self.open()

@@ -8,10 +8,11 @@ const SOURCES = { live: ["on", "live"], warming_up: ["held", "warming up"], sile
 const left = (s) => (s >= 60 ? Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0") : s + " s") + " left";
 
 // A number typed by hand: the text stays as typed until the field is left; the document gets the number, NaN when it is none.
-function number(A, key, value, set, props = {}) {
+// ``stay``: is what was typed still wrong? Then it stays too.
+function number(A, key, value, set, { stay, ...props } = {}) {
   const shown = A.raw[key] ?? (value === null || value === undefined || Number.isNaN(value) ? "" : String(Math.round(value * 100) / 100));
   return input(shown, (t) => { A.raw[key] = t; set(num(t)); A.render(); }, { inputmode: "decimal", ...props, class: "num " + (props.class || ""),
-    onblur: () => { if (!Number.isNaN(num(A.raw[key]))) { delete A.raw[key]; A.render(); } } });
+    onblur: () => { if (!Number.isNaN(num(A.raw[key])) && !(stay && stay())) { delete A.raw[key]; A.render(); } } });
 }
 
 const issues = (A, path) => A.issuesAt(path).map((x) => h("p", { class: x.level === "error" ? "bad small" : "held small" }, x.text));

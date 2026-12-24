@@ -90,6 +90,7 @@ function check(doc, floorTooLarge) {
   const out = [], bad = (path, text) => out.push({ path, code: "page", text, level: "error" });
   if (floorTooLarge) bad("picture/px_per_m", "With this scale the map would be more than 50 m wide. Check the sizes you typed.");
   if (doc.picture.scale_from === "guess" && doc.zones.length) bad("picture/scale_from", "The size of the map is not known yet: type the size of a room.");
+  if (doc.picture.scale_from === "rooms" && (scaleOf(doc.rooms) || {}).clash) bad("picture/scale_from", "The sizes of the rooms contradict each other, so the scale is not known. Correct one of them, or leave it empty.");
   doc.rooms.forEach((m, i) => {
     if (Number.isNaN(m.w_m) || Number.isNaN(m.h_m)) bad("rooms/" + i, "The size of \u201c" + m.name + "\u201d is not a number of metres.");
     if (!m.name.trim()) bad("rooms/" + i + "/name", "Give every room a name.");

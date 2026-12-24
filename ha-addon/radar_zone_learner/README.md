@@ -9,9 +9,11 @@ their entities are in sections 4 to 12.
 Open 'Radar zones' in the side panel of Home Assistant (Settings → Apps → Radar Zone Learner → *Show in sidebar*, or *Open web UI*; the
 panel is shown to administrators). The first time it leads you through five steps:
 
-1. **Picture.** Choose a screenshot of your vacuum app's map, or a picture of a floor plan. No picture? Draw the rooms as rectangles.
+1. **Picture.** Choose a screenshot of your vacuum app's map, or a picture of a floor plan. No picture? Draw the rooms as rectangles. Tap one to type
+   its exact size: the rooms beside it move along, and a size for which there is no space is refused with the reason.
 2. **Area.** The frame is put around the rooms by itself and the cleaning path is painted over. Drag the frame if it is wrong.
-3. **Sizes.** Type the width or the length of one room in metres. More numbers make it more exact.
+3. **Sizes.** Type the width or the length of one room in metres. More numbers make it more exact; numbers that contradict each other
+   are not saved.
 4. **Sensors.** Tap where the radar hangs and drag towards where it looks.
 5. **Zones.** Tap the corners of a place, for example the sofa, and give it a name. *Save and finish*.
 
@@ -21,9 +23,10 @@ day or to the state of an entity, or paste YAML. *Test now* runs a list at once.
 script in Home Assistant and call it from the list.
 
 **What happens when something goes wrong.** Once everybody was seen leaving, the *left* list runs, also when the radar is switched off a moment
-later. If Home Assistant does not answer, the *left* list is tried again for up to 12 hours, as long as the zone stays empty; an *entered* list is dropped
-after 20 seconds. When the two lists of a zone ran 60 times within an hour (30 visits), its actions stop for 10 minutes: usually the zone lies
-on a way through the room. The *Live* tab says so, and afterwards the lists are brought in line with who is there.
+later, and also after a restart of this app. If Home Assistant does not answer, the *left* list waits at the step it had reached and is tried again for
+up to 12 hours, as long as the zone stays empty; an *entered* list is dropped after 20 seconds. When the two lists of a zone
+ran 60 times within an hour (30 visits), its actions stop for 10 minutes: usually the zone lies on a way through the room. The *Live* tab says so, and afterwards the lists are brought in line with who is there. If the radar
+is silent by then, the last departure it saw counts.
 
 Every zone is also a device in Home Assistant with an occupancy sensor (`binary_sensor.radar_zone_<name>`) and a people counter: use it as a
 trigger in Home Assistant's own editor when you need more.
@@ -38,7 +41,8 @@ zone does not switch it off: the zone becomes 'unavailable'.
 **What it does by itself.** It makes the leave delay longer when people are back shortly after it (up to three times what you typed, never
 shorter than that), ignores spots where something is seen that never walks, and checks the direction of the
 radar after about 30 minutes of walking, as long as you do not turn the ring again or type a number: then yours stays. *Activity* lists every change with the reason and an *Undo*. What you drew is never changed. In one large
-open room several directions can fit; the page says so, and you set the direction by hand.
+open room several directions can fit; the page says so, and you set the direction by hand. The same goes for left and right when people walk mostly
+on one side of the radar: rather than guess, it says that they cannot be told apart.
 
 | What you see | Why | What to do |
 |---|---|---|

@@ -224,18 +224,19 @@ class Page:
     def type(self, css: str, words: str) -> None:
         """Into the field, instead of what is in it."""
         self.click_css(css)
-        self.js("(() => { const e = document.querySelector(%s); e.focus(); if (e.select) e.select(); })()" % json.dumps(css))
+        self.until("(() => { const e = document.querySelector(%s); if (!e || e.disabled) return false; e.focus(); if (e.select) e.select();"
+                   " return document.activeElement === e; })()" % json.dumps(css), "field " + css)      # the tap may have drawn it anew
         if words:
             self.call("Input.insertText", {"text": words})
         else:
             self.js("(() => { const e = document.activeElement; e.value = ''; e.dispatchEvent(new Event('input', {bubbles: true})); })()")
 
     def choose(self, css: str, value: str) -> None:
-        self.until("!!document.querySelector(%s)" % json.dumps(css))
-        self.js("(() => { const e = document.querySelector(%s); e.value = %s; e.dispatchEvent(new Event(e.tagName === 'SELECT' ? 'change' : 'input', {bubbles: true})); })()"
-                % (json.dumps(css), json.dumps(value)))
+        self.until("(() => { const e = document.querySelector(%s); if (!e) return false; e.value = %s;"
+                   " e.dispatchEvent(new Event(e.tagName === 'SELECT' ? 'change' : 'input', {bubbles: true})); return true; })()" % (json.dumps(css), json.dumps(value)), css)
 
     def files(self, css: str, path: str) -> None:
+        self.until("!!document.querySelector(%s)" % json.dumps(css), css)
         doc = self.call("DOM.getDocument")["root"]["nodeId"]
         node = self.call("DOM.querySelector", {"nodeId": doc, "selector": css})["nodeId"]
         self.call("DOM.setFileInputFiles", {"nodeId": node, "files": [path]})
@@ -243,7 +244,7 @@ class Page:
     def on_map(self, x: float, y: float) -> tuple:
         """Picture pixels -> screen, once the map stands still (it fits itself to the frame after a step of the wizard)."""
         code = "(() => { const p = new DOMPoint(%r, %r).matrixTransform(document.querySelector('.scene').getScreenCTM()); return [p.x, p.y]; })()" % (x, y)
-        last, end = self.js(code), time.monotonic() + 5
+        last, end = self.until(code, "the map"), time.monotonic() + 5
         while time.monotonic() < end:
             self.js("new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok(1))))")
             now = self.js(code)

@@ -161,7 +161,9 @@ worker: spells and tracks -> learning; `MapZoneEvent`s -> actions, then learning
 - There is no event for a change from or to `unavailable`, `no_sensor`, `starting`. B sees them in `tick` and does everything about
   silence, restart and `on_sensor_loss` from there. After a silence or a restart the first valid state is compared with the last event
   in `runtime.json`; when that comparison asks for the "left" list, B waits `ZoneNow.delay_s` first. A "leave" that was seen before the
-  silence is no such case: its list goes on, delay and waits included.
+  silence is no such case: its list goes on, delay and waits included. `runtime.json` keeps it (`left`: due time, `rest`: the step reached and the
+  steps Home Assistant did not know) over a restart of the app and over a brake of the flap guard; it begins when no sensor has said
+  anything for 2 minutes after that.
 - A sector knows no walls. `Fusion` keeps for every zone the sources that have seen somebody there (or were chosen by hand); it is stored as
   `seen` in `sources.json`. When all of those are silent, the others cannot say "free": the zone is `unavailable`.
 - `learning.overrides()`: A looks at `version` once a tick and reconfigures sources and fusion when it grew. A delay in it wins over

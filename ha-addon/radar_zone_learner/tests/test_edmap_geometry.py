@@ -126,6 +126,24 @@ class EstimateTest(unittest.TestCase):
                     right += e.status == "found"
         self.assertGreater(right, 40)
 
+    def test_walking_on_one_side_of_the_axis_never_swaps_left_and_right(self):
+        """A metre beside, and people walk mostly to the left or to the right of the sensor's axis: from there the wrong side fits too."""
+        bend = floor_of(["............", ".##########.", ".##########.", ".##########.", ".####.......", ".####.......", ".####.......", "............"], 5)
+        right = 0
+        for fl, x, y, heading, angles in ((FLAT, 55, 200, 90, (45, 90, 315)), (FLAT, 55, 120, 100, (0, 270, 315)), (bend, 55, 150, 90, (45, 315))):
+            for keep in (lambda u, v: u > 0, lambda u, v: u < 0, lambda u, v: u > -0.5, lambda u, v: u < 0.3):
+                for mirror in (False, True):
+                    walked = walk_on(fl, {"x_cm": x, "y_cm": y, "heading_deg": heading, "mirror": mirror}, keep=keep)
+                    for off, a in ((0, 0), *((100, a) for a in angles)):
+                        e = E.estimate(walked, fl, x + off * math.cos(math.radians(a)), y + off * math.sin(math.radians(a)), 0)
+                        self.assertIn(e.mirror, (None, mirror), (x, y, heading, off, a, e))
+                        right += e.status == "found"
+        self.assertGreater(right, 10)                                         # it still answers where it can
+        far = walk_on(FLAT, {"x_cm": 55, "y_cm": 330, "heading_deg": 60, "mirror": True}, seed=11, keep=lambda u, v: u > 0.5)
+        for off, a in ((100, 7), (110, 7), (110, 29)):
+            e = E.estimate(far, FLAT, 55 + off * math.cos(math.radians(a)), 330 + off * math.sin(math.radians(a)), 0)
+            self.assertIn(e.mirror, (None, True), (off, a, e))
+
     def test_too_little_says_how_much(self):
         pose = {"x_cm": 55, "y_cm": 200, "heading_deg": 90, "mirror": False}
         e = E.estimate(walk_on(FLAT, pose, 540), FLAT, 55, 200, 0)

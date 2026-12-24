@@ -20,8 +20,9 @@ APPLY_DEG = 3
 JUMP_DEG = 20                        # a later change larger than this needs two nights in a row
 PLATEAU = 0.01                       # directions this close to the best one are the same answer: the middle of them is taken
 NEAR_CM = 15.0                       # half a grid cell and the noise of the radar: this close to the floor counts as on it
-TAP_OFF_CM = 80.0                    # a finger on the map is this wrong at times: left and right must still be told apart then
-TAP_LEAD, TAP_STEP, TAP_CELLS = 0.03, 3, 200
+TAP_OFF_CM = (80.0, 100.0)           # a finger on the map is this wrong at times: left and right must still be told apart then
+TAP_LEAD, TAP_STEP, TAP_CELLS = 0.04, 3, 200
+ONE_SIDE, ONE_SIDE_LEAD = 0.85, 0.08  # so much of the walking on one side of the sensor's axis: that fits both ways from many a wrong spot
 MAX_CELLS = 400                      # the busiest cells; more change nothing and cost time on a small computer
 MIN_CELL_S = 2.0
 HEADINGS = tuple(range(0, 360, STEP_DEG))
@@ -111,11 +112,11 @@ def _side_is_sure(cells: list, near: tuple, x_cm: float, y_cm: float, mirror: bo
     """Does ``mirror`` fit clearly better than its opposite, also when the sensor hangs a little beside the tapped spot? From a wrong
     spot the wrong side can fit best."""
     best = {False: 0.0, True: 0.0}
-    for k in range(-1, 8):
-        r, a = (0.0, 0.0) if k < 0 else (TAP_OFF_CM, math.radians(45 * k))
+    for r, a in ((0.0, 0.0), *((d, math.radians(45 * k)) for d in TAP_OFF_CM for k in range(8))):
         for m, v in _shares(cells[:TAP_CELLS], near, x_cm + r * math.cos(a), y_cm + r * math.sin(a), (False, True), HEADINGS[::TAP_STEP]).items():
             best[m] = max(best[m], max(v))
-    return best[mirror] - best[not mirror] >= TAP_LEAD
+    right = sum(v for x, _, v in cells if x > 0) / sum(v for _, _, v in cells)
+    return best[mirror] - best[not mirror] >= (ONE_SIDE_LEAD if max(right, 1.0 - right) >= ONE_SIDE else TAP_LEAD)
 
 
 def _hours(s: float) -> str:

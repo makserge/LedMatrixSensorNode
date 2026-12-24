@@ -156,5 +156,21 @@ function firstHeading(x, y, floorAt, wCm, hCm, rangeCm, fovDeg) {
   return sum > 0 ? best * step : headingTo(x, y, wCm / 2, hCm / 2);
 }
 
-export { toMap, toRadar, radarMatrix, headingTo, turn, sectorPoly, inSector, inPoly, polyArea, bbox, labelPoint, isSimple, makeFloor, floorReader,
+// Rectangles side by side, number i gets the size px along one axis (0: width, 1: length). What lies behind it there is pushed on, just as far
+// as needed, and pushes on in turn; so nothing gets under anything. An overlap that was there before stays as it is.
+function growBox(boxes, i, axis, px) {
+  const a = axis, z = axis + 2, c = 1 - axis, d = c + 2, wall = 5, out = boxes.map((b) => b.slice()), todo = [i];
+  out[i][z] = out[i][a] + px;
+  while (todo.length) {
+    const m = todo.shift(), was = boxes[m], now = out[m];
+    boxes.forEach((b, j) => {
+      if (j === m || j === i || b[a] < was[a] || b[z] <= was[z] || Math.min(b[d], was[d]) - Math.max(b[c], was[c]) <= wall) return;      // a few pixels: beside each other
+      const by = now[z] - Math.max(0, was[z] - b[a]) - out[j][a];
+      if (by > 0) { out[j][a] += by; out[j][z] += by; todo.push(j); }
+    });
+  }
+  return out;
+}
+
+export { growBox, toMap, toRadar, radarMatrix, headingTo, turn, sectorPoly, inSector, inPoly, polyArea, bbox, labelPoint, isSimple, makeFloor, floorReader,
   firstHeading, MAX_CELLS };

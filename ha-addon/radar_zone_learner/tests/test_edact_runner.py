@@ -319,6 +319,53 @@ class NoAnswerTest(Rig):
         self.run_for(301)
         self.assertEqual((self.took(), self.runner.view()["problems"]), (["off"], []))
 
+    def test_home_assistant_is_away_at_a_later_step_of_a_left_list(self):
+        for leave, before, away in (((60, "off"), D + 30, 300), ((60, "off"), D + 30, 60), (("chime", "off"), D, 3000), (("chime", 60, "off", "tv"), D + 30, 5000)):
+            with self.subTest(leave=leave, away=away):
+                self.setUp()
+                self.use(zone(leave=leave))
+                self.event("enter")
+                self.took()
+                call = self.api.call
+
+                def once(*a):                                                   # away right after the first call
+                    out = call(*a)
+                    self.api.down = True
+                    return out
+                self.api.call = once
+                self.event("leave")
+                self.run_for(before)
+                self.api.down, self.api.call = True, call
+                self.run_for(away)
+                if away >= 3000:
+                    self.assertIn("wait for Home Assistant", self.runner.view()["problems"][0]["text"])
+                self.api.down = False
+                self.run_for(3600)
+                self.assertEqual(self.took(), [n for n in leave if isinstance(n, str)])         # each of them once
+                self.assertEqual(self.runner.view()["problems"], [])
+
+    def test_home_assistant_away_at_a_later_step_and_somebody_returns(self):
+        self.use(zone(leave=(60, "off")))
+        self.event("enter")
+        self.took()
+        self.event("leave")
+        self.run_for(D + 30)
+        self.api.down = True
+        self.run_for(200)
+        self.api.down = False
+        self.event("enter")
+        self.run_for(3600)
+        self.assertEqual(self.took(), ["on"])
+
+    def test_home_assistant_away_for_good_at_a_later_step(self):
+        self.use(zone(leave=(60, "off", "tv")))
+        self.event("enter")
+        self.event("leave")
+        self.run_for(D + 30)
+        self.api.down = True
+        self.run_for(13 * 3600)
+        self.assertEqual((self.runner.view()["runs"], self.said()[-1]), ([], "Sofa: left, 1 of 1 action failed"))
+
     def test_what_home_assistant_does_not_know_yet_is_tried_again_by_a_left_list(self):
         self.use(zone(leave=("a", "off", "b")))
         self.event("enter")
@@ -507,6 +554,108 @@ class RestartTest(Rig):
         self.restart()
         self.run_for(D + 1)
         self.assertEqual(self.took(), ["off"])
+
+    def test_a_restart_in_the_leave_delay_and_no_sensor_after_it(self):
+        for loss, down in ((None, False), (1, False), (None, True)):
+            with self.subTest(loss=loss, down=down):
+                self.setUp()
+                self.use(zone(loss=loss))
+                self.event("enter")
+                self.event("leave")
+                self.took()
+                self.run_for(10)
+                if down:                                                        # due, and waiting for Home Assistant
+                    self.api.down = True
+                    self.run_for(D)
+                self.restart(state="unavailable")
+                self.restart(state="unavailable")                               # and once more before anything ran
+                self.api.down = False
+                self.run_for(8 * 3600)
+                self.assertEqual(self.took(), ["off"])
+
+    def test_a_restart_in_the_leave_delay_and_somebody_is_back(self):
+        self.use(zone())
+        self.event("enter")
+        self.event("leave")
+        self.took()
+        self.restart(state="occupied")
+        self.run_for(20)
+        self.state["m0001"] = "unavailable"
+        self.run_for(8 * 3600)
+        self.assertEqual(self.took(), [])
+
+    def test_a_restart_a_day_after_a_departure_leaves_it_to_the_sensor(self):
+        self.use(zone())
+        self.event("enter")
+        self.event("leave")
+        self.took()
+        self.restart(away=24 * 3600, state="unavailable")
+        self.run_for(1000)
+        self.assertEqual(self.took(), [])
+        self.state["m0001"] = "free"
+        self.run_for(D + 1)
+        self.assertEqual(self.took(), ["off"])
+
+    def test_a_restart_in_a_pause_in_the_leave_delay(self):
+        for state in ("free", "unavailable"):
+            with self.subTest(state=state):
+                self.setUp()
+                self.use(zone())
+                self.event("enter")
+                self.event("leave")
+                self.took()
+                self.runner.set_paused(True)
+                self.restart(state=state)
+                self.run_for(500)
+                self.assertEqual(self.took(), [])
+                self.runner.set_paused(False)
+                self.run_for(500)
+                self.assertEqual(self.took(), ["off"])
+
+    def test_a_restart_before_another_try_of_a_refused_step(self):
+        for state in ("free", "unavailable"):
+            for leave, wait in ((("off",), 5), (("a", "off", "b"), 5), (("off", 600, "b"), 100)):
+                with self.subTest(state=state, leave=leave):
+                    self.setUp()
+                    self.use(zone(leave=leave))
+                    self.event("enter")
+                    self.api.errors["off"] = HaError("refused", "Action not found", not_done=True)
+                    self.event("leave", delay=0)
+                    self.run_for(wait)
+                    self.took()
+                    self.api.errors.clear()
+                    self.restart(state=state)
+                    self.run_for(8 * 3600)
+                    self.assertEqual(self.took(), (["b"] if 600 in leave else []) + ["off"])     # only what is still to come
+                    self.assertEqual(self.runner.view()["problems"], [])
+
+    def test_a_restart_does_not_give_a_refused_step_tries_for_ever(self):
+        self.use(zone())
+        self.event("enter")
+        self.took()
+        self.api.errors["off"] = HaError("refused", "Action not found", not_done=True)
+        self.event("leave", delay=0)
+        for _ in range(6):
+            self.run_for(5)
+            self.restart()
+            self.run_for(400)
+        self.assertEqual(self.took(), ["off"] * 3)
+
+    def test_a_broken_rest_in_the_file_is_left_out(self):
+        self.use(zone(leave=("a", 600, "b")))
+        self.event("enter")
+        self.event("leave", delay=0)
+        self.took()
+        self.runner.stop()
+        path = self.dir / "map" / "runtime.json"
+        good = json.loads(path.read_text())
+        for bad in ({"only": [7]}, {"only": []}, {"only": "b"}, {"unknown": [-1]}, {"unknown": None}, {"round": 9}, {"round": "x"}):
+            data = json.loads(json.dumps(good))
+            data["zones"]["m0001"]["rest"].update(bad)
+            path.write_text(json.dumps(data))
+            self.boot()
+            self.runner.set_map(self.doc, 0)
+            self.assertIsNone(self.runner._zones["m0001"].rest, bad)
 
     def test_a_restart_in_a_wait_goes_on_with_the_rest(self):
         self.use(zone(leave=("a", 600, "b")))
@@ -729,6 +878,36 @@ class PauseTest(Rig):
             self.event("leave", delay=10)
             self.run_for(100)
         self.assertEqual(self.took(), ["on", "off"] * 60)
+
+    def test_a_departure_in_the_brake_and_no_sensor_after_it(self):
+        for how in ("event", "state", "restart", "back"):
+            with self.subTest(how=how):
+                self.setUp()
+                self.use(zone(enter=("on", 600, "dim")))
+                for i in range(61):
+                    self.event("enter")
+                    self.run_for(25)
+                    if i < 60:
+                        self.event("leave")
+                        self.run_for(10)
+                self.assertIn("Sofa: actions stopped for 10 min", self.said())
+                self.took()
+                if how == "state":                                              # a silence, and empty after it: no event says so
+                    self.state["m0001"] = "unavailable"
+                    self.run_for(5)
+                    self.state["m0001"] = "free"
+                else:
+                    self.event("leave")
+                self.run_for(30)
+                if how == "back":
+                    self.event("enter")
+                    self.run_for(5)
+                self.state["m0001"] = "unavailable"
+                self.run_for(60)
+                if how == "restart":
+                    self.restart()
+                self.run_for(4 * 3600)
+                self.assertEqual(self.took(), [] if how == "back" else ["off"])
 
     def test_the_brake_does_not_forget_what_was_switched_on(self):
         """Always back within the leave delay, and the list never complete: the "left" list never ran."""

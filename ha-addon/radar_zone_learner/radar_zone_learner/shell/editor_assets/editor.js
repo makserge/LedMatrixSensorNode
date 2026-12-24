@@ -90,13 +90,14 @@ A.say = (text, undo) => {
 // Typed sizes give the scale; sensors and zones stay where they are on the picture.
 A.rooms = (rooms) => {
   const doc = { ...A.doc, rooms }, s = scaleOf(rooms);
+  A.issues = A.issues.filter((x) => !/^(picture|rooms)\b/.test(x.path));
   if (doc.picture.scale_from === "points") A.set(doc);
   else if (s) A.set(rescale(doc, s.ppm, "rooms"));
   else if (doc.picture.scale_from === "rooms") A.set({ ...doc, picture: { ...doc.picture, scale_from: "guess" } });
   else A.set(doc);
 };
 
-A.rescaleTo = (ppm) => A.set(rescale(A.doc, ppm, "points"));
+A.rescaleTo = (ppm) => { A.issues = A.issues.filter((x) => !x.path.startsWith("picture")); A.set(rescale(A.doc, ppm, "points")); };
 A.startWizard = () => { A.cancelTool(); startWizard(A); A.render(); };
 
 // The pose in force: what the app found where the owner left it to the app, else what is drawn here.

@@ -1,7 +1,8 @@
 // First run: picture, area, sizes, sensors, zones (part C). The document exists from step 3 on; until the last button nothing is saved.
 import { send } from "./api.js";
 import { btn, h, note } from "./ui.js";
-import { scaleOf, turnDoc } from "./docmodel.js";
+import { num, scaleOf, turnDoc } from "./docmodel.js";
+import { growBox } from "./geom.js";
 import { clean, cutOut, drawnPlan, openPicture, toPng, turned, PictureError } from "./picture.js";
 import { number, scene, sensorsPanel, sizesPanel, tools } from "./panels.js";
 import { zonesPanel } from "./zones.js";
@@ -137,16 +138,35 @@ function wizardTools(A) {
   return h("span", { class: "mut small" }, "Drag the corners or the edges of the frame.");
 }
 
+// An exact size of the picked room. Rooms behind it make room; what does not fit is said, and nothing is changed. While a number is being typed
+// ("1", "12") every step starts from the plan as it was before.
+function typeSize(A, axis, n) {
+  const w = A.wiz, key = axis ? "h" : "w", id = w.pick + key, t = w.sizing && w.sizing.id === id && w.sizing.out === w.plan ? w.sizing : { id, plan: w.plan }, most = [PLAN_W, PLAN_H][axis];
+  const r = t.plan[w.pick], surface = PLAN_W / GRID + " \u00d7 " + PLAN_H / GRID + " m", bad = (text) => { w.sizeErr = { id, text }; };
+  w.sizeErr = null; w.sizing = t;
+  if (n === null) return;
+  if (Number.isNaN(n)) { bad("Type a number of metres, for example 4.2."); return; }
+  if (n < 0.5) { bad("A room is at least 0.5 m wide and long."); return; }
+  const room = (most - r.box[axis]) / GRID;
+  if (n > room + 1e-9) { bad(n + " m does not fit: the drawing surface is " + surface + ", and from this room's " + (axis ? "upper" : "left") + " edge " + round(most - r.box[axis]) + " m are left. " + (n > most / GRID ? "Type a smaller size." : "Drag the room further " + (axis ? "up" : "to the left") + ", or type a smaller size.")); return; }
+  const boxes = growBox(t.plan.map((q) => q.box), w.pick, axis, Math.round(n * GRID)), out = boxes.findIndex((b, j) => j !== w.pick && b[axis + 2] > most && b[axis + 2] > t.plan[j].box[axis + 2]);
+  if (out >= 0) { bad(n + " m does not fit: it would push Room " + (out + 1) + " off the drawing surface of " + surface + ". Drag the rooms further " + (axis ? "up" : "to the left") + ", or type a smaller size."); return; }
+  w.plan = t.out = t.plan.map((q, j) => (j === w.pick ? { ...q, [key]: n, box: boxes[j] } : { ...q, box: boxes[j] }));
+}
+function endTyping(A) {
+  A.wiz.sizing = A.wiz.sizeErr = null;
+  for (const k of Object.keys(A.raw)) if (k.startsWith("plan")) delete A.raw[k];
+}
+
 function areaPanel(A) {
   const w = A.wiz;
   if (w.plan) {
-    const r = w.plan[w.pick], size = (label, i, key, most) => h("label", { class: "f" }, h("span", null, label), number(A, "plan" + w.pick + key, i ? longOf(r) : wideOf(r), (n) => {
-      const px = Math.round(n * GRID);
-      if (n >= 0.5 && r.box[i] + px <= most) w.plan = w.plan.map((q, j) => (j === w.pick ? { ...q, [key]: n, box: q.box.map((v, m) => (m === i + 2 ? q.box[i] + px : v)) } : q));
-    }));
-    return [h("h2", null, "Draw the rooms"), h("p", null, "Drag a rectangle for each room, side by side as in your home. The sizes are shown while you drag, in steps of 10 cm. Tap a room to type its exact size."),
-      r && h("div", { class: "row", key: "size" + w.pick }, size("Width, m (left to right)", 0, "w", PLAN_W), size("Length, m (top to bottom)", 1, "h", PLAN_H)),
-      w.pick !== undefined && w.plan[w.pick] && btn("Remove room " + (w.pick + 1), () => { w.plan = w.plan.filter((_, i) => i !== w.pick); w.pick = undefined; A.render(); }, "sm danger"), btn("Use a picture instead", () => { w.step = 1; w.plan = null; A.render(); }, "sm ghost")];
+    const r = w.plan[w.pick], wrong = (key) => !!w.sizeErr && w.sizeErr.id === w.pick + key;
+    const size = (label, i, key) => h("label", { class: "f" }, h("span", null, label), number(A, "plan" + w.pick + key, i ? longOf(r) : wideOf(r), (n) => typeSize(A, i, n), { stay: () => wrong(key), class: wrong(key) ? "err" : "" }));
+    return [h("h2", null, "Draw the rooms"), h("p", null, "Drag a rectangle for each room, side by side as in your home. The sizes are shown while you drag, in steps of 10 cm. Tap a room to type its exact size; the rooms beside it make room."),
+      r && h("div", { class: "row", key: "size" + w.pick }, size("Width, m (left to right)", 0, "w"), size("Length, m (top to bottom)", 1, "h")),
+      r && w.sizeErr && h("p", { class: "bad small", role: "alert" }, w.sizeErr.text),
+      w.pick !== undefined && w.plan[w.pick] && btn("Remove room " + (w.pick + 1), () => { w.plan = w.plan.filter((_, i) => i !== w.pick); w.pick = undefined; endTyping(A); A.render(); }, "sm danger"), btn("Use a picture instead", () => { w.step = 1; w.plan = null; endTyping(A); A.render(); }, "sm ghost")];
   }
   const n = w.found ? w.found.group.length : 0;
   return [h("h2", null, "Select the area"), h("p", null, n ? "The frame was put around the rooms automatically. Drag its corners or edges if it cut something off or left buttons of the app inside." : "Drag the frame around the floor plan."),
@@ -161,7 +181,7 @@ function firstPage(A, w) {
     h("p", null, h("label", { class: "btn pri" + (w.working ? " off" : "") }, w.working || "Choose picture", h("input", { type: "file", id: "file", accept: "image/png,image/jpeg,image/webp", class: "hidden", onchange: pick, disabled: !!w.working }))),
     w.msg && note("warn", h("b", null, "Picture not accepted. "), w.msg),
     h("p", { class: "small mut" }, "PNG, JPEG or WebP, up to 12 MB. The picture is cut and cleaned in this browser; only the cut-out map is stored, on your Home Assistant, and it is sent nowhere else."),
-    h("p", null, btn("No picture: draw the rooms as rectangles", () => { Object.assign(w, { plan: [], pick: undefined, step: 2, msg: "" }); A.render(); }, "ghost")),
+    h("p", null, btn("No picture: draw the rooms as rectangles", () => { Object.assign(w, { plan: [], pick: undefined, step: 2, msg: "", sizing: null, sizeErr: null }); A.render(); }, "ghost")),
     A.state.map && w.before ? h("p", null, btn("Keep the map as it is", () => keepMap(A), "ghost")) : A.doc && h("p", null, btn("Go on with the map you began", () => go(A, 3), "ghost"))));
 }
 
@@ -173,7 +193,7 @@ function wizard(A, sideRef, drawMap) {
   const ready = !sizes || (A.doc.picture.scale_from !== "guess" && !A.tooWide() && !clash), panel = step === 2 ? areaPanel(A)
     : sizes ? [h("h2", null, "How big is it?"), h("p", null, drawn ? "The sizes come from your drawing. To change one, go back and tap the room." : "Type the size of one room, or more. One number is enough; every further one makes the scale more exact."), sizesPanel(A, drawn)] : step === 4 ? sensorsPanel(A) : zonesPanel(A);
   const back = step === 2 ? () => { w.step = 1; A.render(); } : step === 3 ? () => { if (w.canvas || w.plan) go(A, 2); else go(A, 1); } : () => go(A, step - 1);
-  const next = step === 2 ? btn(w.working || (w.plan ? "Use this plan" : "Use this area"), () => useArea(A), "pri", { disabled: !!w.working || (w.plan ? !w.plan.length : false) }) : step === 3 ? btn("Next: sensors", () => go(A, 4), "pri", { disabled: !ready })
+  const next = step === 2 ? btn(w.working || (w.plan ? "Use this plan" : "Use this area"), () => useArea(A), "pri", { disabled: !!w.working || (w.plan ? !w.plan.length || !!w.sizeErr : false) }) : step === 3 ? btn("Next: sensors", () => go(A, 4), "pri", { disabled: !ready })
     : step === 4 ? btn(A.doc.sources.length ? "Next: zones" : "Skip: no sensor now", () => go(A, 5), A.doc.sources.length ? "pri" : "") : btn(A.busy || "Save and finish", () => A.save(), "pri", { disabled: !!A.busy || A.tool === "draw" });
   return [bar, h("div", { class: "body", key: "main" }, h("div", { class: "mapbox" }, drawMap(wizardScene(A)), h("div", { class: "tools" }, wizardTools(A))), h("div", { class: "side", ref: sideRef }, panel, (w.msg || A.saveErr) && note("warn", w.msg || A.saveErr))),
     h("div", { class: "foot", key: "foot" }, btn("Back", back, "", { disabled: !!w.working || !!A.busy }), step === 5 && h("span", { class: "mut small hide-ph" }, "Zones can also be drawn later."), next)];
@@ -185,7 +205,7 @@ const grid = (v, max) => Math.min(max, Math.max(0, Math.round(v / SNAP) * SNAP))
 function wizardTap(A, p, hit) {
   const w = A.wiz;
   if (w.step !== 2) return false;
-  if (w.plan) { w.pick = hit && hit.startsWith("room:") ? +hit.slice(5) : undefined; A.render(); }
+  if (w.plan) { endTyping(A); w.pick = hit && hit.startsWith("room:") ? +hit.slice(5) : undefined; A.render(); }
   return true;
 }
 
@@ -194,6 +214,7 @@ function wizardStart(A, hit, p) {
   if (w.step !== 2) return null;
   const drag = (d) => { const plan = w.plan, frame = w.frame; A.drag = { wizard: true, from: p, undo: () => { w.plan = plan; w.frame = frame; A.rect = null; }, ...d }; return true; };
   if (!w.plan) return what === "crop" ? drag({ kind: "crop", side: id }) : false;
+  endTyping(A);
   const b = w.plan[w.pick], deep = 12 * A.view.k;                                 // near its edge a new room begins: neighbours share a wall
   if (what === "size" || (what === "room" && +id === w.pick && p[0] > b.box[0] + deep && p[0] < b.box[2] - deep && p[1] > b.box[1] + deep && p[1] < b.box[3] - deep)) { return drag({ kind: what, i: +id, box: w.plan[+id].box }); }
   if (w.plan.length >= 48) return false;
