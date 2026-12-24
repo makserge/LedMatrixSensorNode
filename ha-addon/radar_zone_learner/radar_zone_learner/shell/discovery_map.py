@@ -24,12 +24,16 @@ def _slug(name: str) -> str:
     return text if re.search(r"[a-z]", text) else ""
 
 
-def entity_ids(doc: dict) -> dict:
+def entity_ids(doc: dict, given=None) -> dict:
     """zone id -> the id Home Assistant is asked for at the first announcement: ``binary_sensor.radar_zone_<name as a slug>`` (or the
-    zone id when the name has no latin letter or an older zone has the slug). The owner may have renamed it since: the page says
+    zone id when the name has no latin letter or an older zone has the slug). ``given``: the ids of earlier announcements; Home Assistant keeps the id of an entity when its zone is renamed. The owner may have renamed it since: the page says
     'created as'."""
-    out, taken = {}, set()
+    given = given or {}
+    out = {z["id"]: given[z["id"]] for z in doc["zones"] if z["id"] in given}
+    taken = {v.removeprefix("binary_sensor.radar_zone_") for v in out.values()}
     for z in sorted(doc["zones"], key=lambda e: e["id"]):
+        if z["id"] in out:
+            continue
         slug = _slug(z["name"])
         slug = z["id"] if not slug or slug in taken else slug
         taken.add(slug)
@@ -42,10 +46,10 @@ def _availability(topics, zid: str) -> dict:
                              for t in (topics.learner_status, M.availability(zid))], "availability_mode": "all"}
 
 
-def map_messages(topics, doc: dict) -> list:
+def map_messages(topics, doc: dict, ids=None) -> list:
     """(topic, payload bytes) of every config, not retained like the others."""
     out = []
-    ids = entity_ids(doc)
+    ids = ids or entity_ids(doc)
     for z in doc["zones"]:
         zid, uid = z["id"], zone_uid(z["id"])
         tail = {**_availability(topics, zid), "device": {"identifiers": [uid], "name": z["name"], "model": "radar_zone_learner map zone",

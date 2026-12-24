@@ -17,7 +17,7 @@ from radar_zone_learner.core.types import FixedOffsetTime
 from radar_zone_learner.shell import maplayer
 from radar_zone_learner.shell.editor_wiring import wire_editor
 from radar_zone_learner.shell.maplayer import MapLayer
-from radar_zone_learner.shell.webpage import PageServer
+from radar_zone_learner.shell.webpage import PageServer, render_page
 from replay.batcher import Batcher, format_frames
 from tests import editor_fixtures as F
 from tests.p7s_harness import P7Harness
@@ -287,6 +287,17 @@ class FlatTest(FlatRig, unittest.TestCase):
         self.run_s(25)
         self.assertEqual((self.zone()["state"], self.kinds()), ("free", ["enter", "leave"]))
 
+    def test_the_own_radar_going_silent_is_not_called_switched_off(self):
+        """The learner's 'not observing' of a node without ``radar/state`` may mean both; the frames say which."""
+        self.start_flat()
+        self.nodes[0].on = False
+        seen = set()
+        for _ in range(100):
+            self.run_s(1)
+            seen.add(self.api.live()["sources"][0]["state"])
+        self.assertEqual(seen, {"live", "silent"})
+        self.assertEqual([e["text"] for e in self.api.live()["activity"]], ["Living room radar went silent"])
+
     def test_all_silent_is_unavailable_without_an_event(self):
         self.start_flat()
         self.enter(walk(*SIT, stay=600))
@@ -509,6 +520,40 @@ class HttpSideTest(FlatRig, unittest.TestCase):
         n = len(self.client.published)
         self.run_s(5)
         self.assertEqual([p for p in self.client.published[n:] if "zones/map" in p[0] or "zones_map" in p[0]], [])
+
+    def test_a_renamed_zone_keeps_its_entity(self):
+        """Home Assistant keeps the id an entity was created with; the page must name that one, and a new zone must not ask for it."""
+        self.start_flat()
+        doc = json.loads(json.dumps(self.layer.doc))
+        doc["zones"][0]["name"] = "Couch"
+        doc["zones"].append(dict(doc["zones"][1], id="new1", name="Sofa"))
+        self.assertEqual(self.save(doc).status, 200)
+        info = self.api.state()["zones_info"]
+        self.assertEqual({z: i["entity_id"] for z, i in info.items()}, {"m0001": "binary_sensor.radar_zone_sofa", "m0002": "binary_sensor.radar_zone_desk",
+                                                                       "m0003": "binary_sensor.radar_zone_m0003"})
+        cfg = json.loads(self.mqtt_last("homeassistant/binary_sensor/radar_zones_map_m0001/config"))
+        self.assertEqual((cfg["default_entity_id"], cfg["device"]["name"]), ("binary_sensor.radar_zone_sofa", "Couch"))
+        self.layer = MapLayer(self.topics, self.mqtt.publish, self.dir, monotonic=self.clock.monotonic, clock_ms=self.clock.clock_ms,
+                              p6params=self.p6, share_root=self.share_root)
+        self.wire()
+        self.layer.start(self.clock.clock_ms())
+        self.assertEqual(self.api.state()["zones_info"]["m0001"]["entity_id"], "binary_sensor.radar_zone_sofa")
+
+    def test_the_learners_page_knows_the_map(self):
+        """'No zones, it controls nothing' would be wrong once zones are drawn."""
+        self.boot()
+        self.nodes = [Node(self, self.settings.node_prefix, {"x_cm": 60, "y_cm": 280, "heading_deg": 90, "mirror": False})]
+        self.run_s(20)
+        page = render_page(self.layer.facts, "en", self.layer.hhmm, self.layer.day, self.clock.clock_ms())
+        self.assertIn("There are no zones yet", page)
+        self.assertIn("draw the zones", page)
+        self.save(self.flat())
+        self.run_s(20)
+        for lang, words in (("en", "Zones on your map: 2, occupied now: 0."), ("ru", "Зон на вашей карте: 2, занято сейчас: 0.")):
+            page = render_page(self.layer.facts, lang, self.layer.hhmm, self.layer.day, self.clock.clock_ms())
+            self.assertIn(words, page)
+            self.assertIn("href='./'", page)
+            self.assertNotIn("Mark spot here&#x27;. The zone", page)
 
     def test_the_switch(self):
         self.start_flat()

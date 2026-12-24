@@ -77,7 +77,8 @@ class ActionsApi:
         if exc is not None:
             return error(200, "no_access" if exc.kind == "no_access" else "unreachable", exc.text)
         if not self.settings.allow_system_actions:              # what cannot be saved is not offered
-            cat = {**cat, "services": [s for s in cat["services"] if not M.is_blocked(s["id"])]}
+            cat = {**cat, "services": [s for s in cat["services"] if not M.is_blocked(s["id"])],
+                   "blocked": [s["id"] for s in cat["services"] if M.is_blocked(s["id"])]}
         return Reply(200, cat)
 
     def check(self, body: dict) -> Reply:

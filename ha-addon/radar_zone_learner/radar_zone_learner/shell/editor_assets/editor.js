@@ -13,7 +13,7 @@ import { startWizard, wizard, wizardStart, wizardMove, wizardEnd, wizardTap } fr
 const DRAFT = "rzl-map-draft", TABS = [["live", "Live"], ["zones", "Zones"], ["sensors", "Sensors"], ["map", "Map"], ["activity", "Activity"]];
 const root = document.getElementById("app");
 
-const A = { state: null, live: null, cat: null, catBusy: false, doc: null, rev: 0, savedJson: "", floorSrc: null, blob: null, blobUrl: null, tab: "live", sel: null,
+const A = { state: null, live: null, cat: null, catBusy: null, catAt: 0, doc: null, rev: 0, savedJson: "", floorSrc: null, blob: null, blobUrl: null, tab: "live", sel: null,
   srcSel: null, roomSel: null, corner: null, tool: null, draft: [], rect: null, points: [], pointsM: "", placing: null, heatOn: true, heat: {}, sheet: null, wiz: null, issues: [], saveErr: "",
   busy: "", toast: null, lost: false, theirs: false, raw: {}, units: {}, menu: null, more: {}, drag: null, restored: false };
 
@@ -249,14 +249,19 @@ A.scan = async () => {
 };
 
 // ---------------------------------------------------------------- reading
+// Read again when it is older than a minute: a script or an integration added meanwhile appears without a reload of the page.
 A.loadCat = async (fresh = false) => {
-  if (A.catBusy || (A.cat && A.cat.ok && !fresh)) return;
-  A.catBusy = true;
-  const r = await read("api/catalog" + (fresh ? "?fresh=1" : ""), 30000);
-  A.catBusy = false;
-  A.cat = r.status === 200 && r.body.ok ? r.body : { ok: false, text: r.body.text || "The actions of Home Assistant cannot be read now.", services: [], entities: [], devices: [], areas: [] };
-  A.render();
+  if (A.catBusy) { await A.catBusy; if (!fresh) return; }                                                  // "Try again" during a reading asks once more
+  if (A.catBusy) return A.catBusy;
+  if (A.cat && A.cat.ok && !fresh && Date.now() - A.catAt < 60000) return;
+  A.catBusy = readCat(fresh);
+  try { await A.catBusy; } finally { A.catBusy = null; A.render(); }
 };
+async function readCat(fresh) {
+  const r = await read("api/catalog" + (fresh ? "?fresh=1" : ""), 30000), good = r.status === 200 && r.body.ok;
+  A.catAt = Date.now();
+  if (good || !(A.cat && A.cat.ok)) A.cat = good ? r.body : { ok: false, text: r.body.text || "The actions of Home Assistant cannot be read now.", services: [], entities: [], devices: [], areas: [] };
+}                                                                                                           // else: the older list is better than none
 A.catalog = () => (A.cat && A.cat.ok ? A.cat : null);
 
 A.heatOf = (id, kind) => {

@@ -143,10 +143,14 @@ class ExplainLayer(P7Layer):
         facts = {"made_ms": now_ms, "core": core, "source": self._source(), "more": self.more,
                  "items": [X.question_of(self.items[i], window) for i in self.item_order],
                  "last_leave": dict(self._last_leave), "review_date": review_date, "daily_export": bool(self.setting["daily_export"]),
-                 "journal": None, "last_action": self.last_action}
+                 "journal": None, "last_action": self.last_action, **self._more_facts()}
         self._note_phase(X.phase(facts), now_ms)
         facts["journal"] = list(self.journal)
         self.facts = facts
+
+    def _more_facts(self) -> dict:
+        """What a layer above adds."""
+        return {}
 
     def _note_misses(self, core: dict) -> None:
         for z in core["zones"]:

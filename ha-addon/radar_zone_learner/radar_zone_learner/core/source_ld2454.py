@@ -200,6 +200,7 @@ class Ld2454Source(Tap):
         self._via: dict = {}
         self._votes: dict = {}
         self._now = 0
+        self._seen_ms: Optional[int] = None  # ``last_frames_ms`` of the last batch of a radar that was on
         self._last_people: dict = {}         # track id -> (dev ms, x m, y m), after the filters
         self._paths: dict = {}
         self._spells: list = []
@@ -273,6 +274,7 @@ class Ld2454Source(Tap):
 
     # ------------------------------------------------------------ the tap
     def begin_batch(self, start_dev: int, end_dev: int) -> None:
+        self._seen_ms = self.obs.last_frames_ms if self.obs is not None else None
         self.ev.begin_batch(start_dev, end_dev)
 
     def on_frame(self, dev_ms: int, live) -> None:
@@ -387,6 +389,10 @@ class Ld2454Source(Tap):
         if hint == "warmup" or not (self.ev.valid and not self.ev.suspended):
             return SourceNow(self.id, "warming_up", last, "The radar has just been switched on; it is ready in a few seconds.")
         return SourceNow(self.id, "live", last)
+
+    def was_on(self) -> bool:
+        """Did the last batch come from a radar that was on? A node that went silent then is not a radar that was switched off."""
+        return self._seen_ms is not None and self.obs is not None and self._seen_ms == self.obs.last_frames_ms
 
     def sector(self) -> list:
         return self._sector

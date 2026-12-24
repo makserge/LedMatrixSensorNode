@@ -39,6 +39,8 @@ _W = {
     "watched": ("Places it is still studying", "Места, которые оно ещё изучает"),
     "journal": ("What happened lately", "Что происходило недавно"), "how": ("How it works", "Как это работает"),
     "map": ("Map", "Карта"), "no_zones": ("No zones yet.", "Зон пока нет."),
+    "map_zones": ("The zones you drew on the map are on the main page.", "Зоны, нарисованные на карте, показаны на главной странице."),
+    "editor": ("Map and zones", "Карта и зоны"),
     "no_watched": ("Nothing yet. The list is made at night, at {night}.", "Пока ничего. Список составляется ночью, в {night}."),
     "no_journal": ("Nothing since the app started.", "С запуска приложения ничего."),
     "map_note": ("Seen from above; the radar is at the bottom, distances in metres. Zones: green = occupied, orange = held, grey = free. "
@@ -174,7 +176,7 @@ def render_part(facts: Optional[dict], lang: str, hhmm: Callable[[int], str], da
 
     out.append("<section><h2>%s</h2>" % e(w(lang, "zones")))
     if not core["zones"]:
-        out.append("<p>%s</p>" % e(w(lang, "no_zones")))
+        out.append("<p>%s</p>" % e(w(lang, "map_zones" if facts.get("map_zones") else "no_zones")))
     usable = X.phase(facts) in ("learn_first", "learn_on", "paused")
     for z in core["zones"]:
         st = z["state"]
@@ -226,12 +228,13 @@ def render_page(facts: Optional[dict], lang: str, hhmm, day, now_ms: int) -> str
     if facts is not None:
         how = "<section><h2>%s</h2>%s</section>" % (e(w(lang, "how")), "".join(
             "<h3>%s</h3><p>%s</p>" % (e(head), e(body)) for head, body in X.how_it_works(facts["core"], lang)))
+    back = "<a href='./'>%s</a> " % e(w(lang, "editor")) if facts is not None and facts.get("map_zones") is not None else ""
     other, label = ("en", "English") if lang == "ru" else ("ru", "Русский")
     return ("<!DOCTYPE html><html lang='%s'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,"
             "initial-scale=1'><title>%s</title><style>%s</style><noscript><meta http-equiv='refresh' content='10'></noscript></head>"
-            "<body><main><header><h1>%s</h1><a href='?lang=%s' lang='%s'>%s</a></header><p id='lost' class='warn' role='status' hidden>%s</p>"
+            "<body><main><header><h1>%s</h1>%s<a href='?lang=%s' lang='%s'>%s</a></header><p id='lost' class='warn' role='status' hidden>%s</p>"
             "<div id='live'>%s</div>%s</main><script>%s</script></body></html>"
-            % (lang, e(w(lang, "title")), _CSS, e(w(lang, "title")), other, other, label, e(w(lang, "lost")),
+            % (lang, e(w(lang, "title")), _CSS, e(w(lang, "title")), back, other, other, label, e(w(lang, "lost")),
                render_part(facts, lang, hhmm, day, now_ms), how, _JS))
 
 

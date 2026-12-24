@@ -81,6 +81,7 @@ function unknown(A, id) {
   const cat = A.catalog();
   if (!id) return "Choose what to do first.";
   if (!cat) return "The actions of Home Assistant cannot be read now.";
+  if ((cat.blocked || []).includes(id)) return "\u201c" + id + "\u201d can stop or change the system itself. It is refused unless \u201callow_system_actions\u201d is switched on in the options of this app.";
   const c = nearest(id, cat.services.map((s) => s.id));
   return "\u201c" + id + "\u201d is not an action of this Home Assistant." + (c ? " Did you mean " + c + "?" : "");
 }
@@ -93,7 +94,14 @@ async function submit(A, S) {
     steps = [s];
   } else {
     try { steps = stepsFrom(S.yaml); } catch (e) { S.msg = [e.message]; A.render(); return; }
-    const cat = A.catalog(), bad = cat && steps.find((s) => s.action && !service(cat, s.action));
+    const strange = () => A.catalog() && steps.find((s) => s.action && !service(A.catalog(), s.action));
+    if (strange() && !(A.catalog().blocked || []).includes(strange().action)) {                             // perhaps it is newer than the list
+      S.busy = true; S.msg = []; A.render();
+      await A.loadCat(true);
+      S.busy = false;
+      if (A.sheet !== S) return;
+    }
+    const bad = strange();
     if (bad) { S.msg = [unknown(A, bad.action)]; A.render(); return; }
   }
   if (!room(A, S, steps.length)) { S.msg = ["A list has at most " + LIMITS.steps + " actions and waits."]; A.render(); return; }

@@ -43,6 +43,7 @@ _T = {
                "Обучение на паузе («Guests present - pause learning»). {zones}"),
     "zones_none": ("There are no zones yet, so it controls nothing.", "Зон пока нет, поэтому оно ничем не управляет."),
     "zones_some": ("Zones working: {n}, occupied now: {occ}.", "Работает зон: {n}, занято сейчас: {occ}."),
+    "zones_map": ("Zones on your map: {n}, occupied now: {occ}.", "Зон на вашей карте: {n}, занято сейчас: {occ}."),
     "seen_0": ("Nobody is visible to the radar right now. It also loses people who sit or lie very still.",
                "Прямо сейчас радар никого не видит. Тех, кто сидит или лежит неподвижно, он тоже теряет."),
     "seen_n": ("Visible to the radar right now: {n}.", "Радар сейчас видит людей: {n}."),
@@ -68,6 +69,8 @@ _T = {
                    "устройстве зоны."),
     "how_remove": ("device 'Radar zone review', 'Advanced item' = Remove, then 'Apply advanced'.",
                    "устройство «Radar zone review», в «Advanced item» выберите Remove, затем нажмите «Apply advanced»."),
+    "do_map": ("Open 'Radar zones' in the side panel, choose a picture of your home, draw the zones and give them actions.",
+               "Откройте «Radar zones» в боковой панели, выберите картинку плана, нарисуйте зоны и назначьте им действия."),
     "do_mark": ("Do not want to wait? Sit or stand at the place for {s} s, keep moving a little, type a name in 'Spot name' and press "
                 "'Mark spot here'. The zone works at once.",
                 "Не хотите ждать? Посидите или постойте на нужном месте {s} с, слегка двигаясь, впишите имя в «Spot name» и нажмите "
@@ -234,7 +237,7 @@ HOW = {
          "{v} m/s or faster are ignored, so walking past does not switch the light."),
         ("When a zone switches off", "If the person is seen leaving: within about a second. If the person just disappears: only after the "
          "zone's delay, because the radar loses people who keep still."),
-        ("What switches the light", "Not the app: an automation in Home Assistant made from the blueprint. It has its own extra delay (60 s "
+        ("What switches the light", "For a zone you drew on the map: the actions you gave it there. For a zone the app learned: an automation in Home Assistant made from the blueprint. It has its own extra delay (60 s "
          "by default), so the light goes off after the zone's delay plus that delay. When the zone becomes unavailable the light stays "
          "as it is; after a restart of the app or the night pause it can stay on until the next visit."),
     ),
@@ -248,7 +251,7 @@ HOW = {
          "{v} м/с, она пропускает, чтобы свет не включался у проходящих мимо."),
         ("Когда зона выключается", "Если видно, что человек вышел, то примерно за секунду. Если человек просто пропал из виду, то только "
          "после задержки зоны: радар теряет тех, кто сидит неподвижно."),
-        ("Что включает свет", "Не приложение, а автоматизация Home Assistant, созданная из шаблона. У неё своя дополнительная задержка "
+        ("Что включает свет", "Для зоны, нарисованной на карте, те действия, которые вы ей назначили. Для зоны, найденной приложением, автоматизация Home Assistant, созданная из шаблона. У неё своя дополнительная задержка "
          "(по умолчанию 60 с), поэтому свет гаснет через задержку зоны плюс эту задержку. Когда зона недоступна, свет остаётся как есть; "
          "после перезапуска приложения или ночной паузы он может гореть до следующего захода в зону."),
     ),
@@ -319,7 +322,11 @@ def now_text(facts: dict, lang: str) -> str:
         return tr(lang, ph)
     zones = [z for z in core["zones"] if z["state"] is not None]
     n = len(zones)
-    zt = tr(lang, "zones_some", n=n, occ=sum(1 for z in zones if z["state"]["occ"])) if n else tr(lang, "zones_none")
+    zt = tr(lang, "zones_some", n=n, occ=sum(1 for z in zones if z["state"]["occ"])) if n else ""
+    drawn = facts.get("map_zones") or ()
+    if drawn:
+        zt = (zt + " " + tr(lang, "zones_map", n=len(drawn), occ=sum(1 for z in drawn if z["occupied"]))).strip()
+    zt = zt or tr(lang, "zones_none")
     return tr(lang, ph, n=core["nights"], need=core["review_nights"], zones=zt)
 
 
@@ -361,7 +368,9 @@ def next_steps(facts: dict, lang: str) -> list:
     if facts["items"]:
         out.append(tr(lang, "do_answer", n=len(facts["items"]) + facts["more"]))
     out += [w for w in (zone_warning(facts, z, lang) for z in core["zones"]) if w]
-    if not core["zones"] and not fault:
+    if not core["zones"] and not fault and not facts.get("map_zones"):
+        if facts.get("map_zones") is not None:                        # there is an editor and nothing is drawn yet
+            out.append(tr(lang, "do_map"))
         out.append(tr(lang, "do_mark", s=core["mark_stay_s"]))
     if not out:
         if core["nights"] < core["review_nights"] and facts.get("review_date"):

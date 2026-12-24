@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from collections import deque
 from dataclasses import replace
 
@@ -19,7 +20,6 @@ from ..core.maptypes import ExtraTopic, LogEntry, SourceMessage, ZoneNow
 from ..core.params import DEFAULT_PARAMS
 from ..core.sources import registry
 from . import topics_map as M
-from .discovery_map import entity_ids
 from .explain_layer import ExplainLayer
 from .mappub import MapPublisher
 from .mapstore import MapStore
@@ -32,6 +32,7 @@ CHECK_AGAIN_MS = 3_600_000               # a sensor without enough walking is lo
 PROBLEM_MS = 60_000                      # a sensor must be missing for this long to be called a problem
 MISSED_MS = 60_000                       # 'walked through' is told once a minute for a zone
 LOG_MAX = 60
+ENTITY_RE = re.compile(r"^binary_sensor\.radar_zone_[a-z0-9_]{1,200}\Z")
 BAD = ("silent", "offline", "off")
 
 
@@ -121,6 +122,11 @@ class MapLayer(ExplainLayer):
         self._map_safe(self.learning.reset)
         self._map_safe(self._forget_map)
 
+    def _more_facts(self) -> dict:
+        """For the learner's page and its text sensors: they must not say 'no zones' when there are some on the map."""
+        return {"map_zones": tuple({"name": z["name"], "occupied": self._zones[z["id"]].occupied if z["id"] in self._zones else False}
+                                   for z in (self.doc["zones"] if self.doc is not None else ()))}
+
     # ------------------------------------------------------------ announcements
     def discovery(self) -> list:
         return super().discovery() + (self._map_safe(self.mpub.discovery) or [])
@@ -165,6 +171,8 @@ class MapLayer(ExplainLayer):
         if doc is not None:
             data = self.store.load_sources()
             self.poses = poseest.PoseTracker(data.get("poses"))
+            ids = data.get("entities")
+            self.mpub.ids = {k: v for k, v in ids.items() if isinstance(v, str) and ENTITY_RE.match(v)} if isinstance(ids, dict) else {}
             self._bring(self._with_prefix(doc), now_ms, data.get("units"))
         self._make_view(now_ms)
 
@@ -238,8 +246,14 @@ class MapLayer(ExplainLayer):
         own = [s for s in self.sources.values() if s.attached]
         for s in own:
             if s.learner is not self.learner:
-                s.attach(self.learner, self._source)
+                s.attach(self.learner, self._own_radar)
         self.learner.taps = own
+
+    def _own_radar(self) -> str:
+        """``_source``, except that a node which does not say whether its radar is on is not called switched off because it went silent."""
+        src = self._source()
+        own = next((s for s in self.sources.values() if s.attached), None)
+        return "" if src == "radar_off" and self.radar_state is None and own is not None and own.was_on() else src
 
     def _set_topics(self) -> None:
         if self.mqtt is None:
@@ -262,7 +276,7 @@ class MapLayer(ExplainLayer):
         if self.store is None or self.doc is None:
             return
         units = {sid: d for sid, s in self.sources.items() for d in (s.export(),) if d is not None}
-        self.store.save_sources({"schema": 1, "poses": self.poses.export(), "units": units})
+        self.store.save_sources({"schema": 1, "poses": self.poses.export(), "units": units, "entities": self.mpub.ids})
 
     def _forget_map(self) -> None:
         self.poses = poseest.PoseTracker()
@@ -517,7 +531,7 @@ class MapLayer(ExplainLayer):
             return out
         sha = doc["picture"]["sha"]
         out.update({"rev": doc["rev"], "map": doc, "picture": {"sha": sha, "url": "./picture.png?v=" + sha}})
-        ids = entity_ids(doc)
+        ids = self.mpub.ids
         for sid, s in self.sources.items():
             est = self.poses.estimate_of(sid)
             pose = s.cfg["pose"]

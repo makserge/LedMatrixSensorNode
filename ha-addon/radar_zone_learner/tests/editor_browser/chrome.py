@@ -5,6 +5,7 @@ The profile is a new empty directory each time, and no name but 127.0.0.1 resolv
 from __future__ import annotations
 
 import base64
+import fcntl
 import json
 import os
 import select
@@ -38,11 +39,12 @@ class Browser:
                 "--metrics-recording-only", "--no-pings", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1", "about:blank"]
         if hasattr(os, "geteuid") and os.geteuid() == 0:
             args.insert(1, "--no-sandbox")
-        # Chrome reads its commands from descriptor 3 and answers on 4
-        self.proc = subprocess.Popen(["/bin/bash", "-c", 'exec 13<&%d 14>&%d; exec 3<&13 4>&14; exec "$@"' % (to_r, from_w), "chrome", *args],
-                                     pass_fds=(to_r, from_w), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        os.close(to_r)
-        os.close(from_w)
+        # Chrome reads its commands from descriptor 3 and answers on 4; high numbers here, so that neither is overwritten on the way there
+        ends = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 50) for fd in (to_r, from_w)]
+        self.proc = subprocess.Popen(["/bin/bash", "-c", 'exec 3<&%d 4>&%d; exec "$@"' % tuple(ends), "chrome", *args],
+                                     pass_fds=ends, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for fd in (to_r, from_w, *ends):
+            os.close(fd)
         self._buf, self._id, self.events = b"", 0, []
 
     def close(self) -> None:
@@ -149,7 +151,7 @@ class Page:
             if v:
                 return v
             if time.monotonic() > end:
-                raise PageError("not seen in %.0f s: %s %s\n%s" % (secs, what or code, why, self.js("document.body && document.body.innerText.slice(0, 1500)")))
+                raise PageError("not seen in %.0f s: %s %s\n%s" % (secs, what or code, why, self.js("(document.querySelector('.sheet') || document.body || {}).innerText?.slice(0, 1500)")))
             time.sleep(0.04)
 
     def text(self) -> str:
@@ -239,8 +241,16 @@ class Page:
         self.call("DOM.setFileInputFiles", {"nodeId": node, "files": [path]})
 
     def on_map(self, x: float, y: float) -> tuple:
-        """Picture pixels -> screen."""
-        return tuple(self.js("(() => { const p = new DOMPoint(%r, %r).matrixTransform(document.querySelector('.scene').getScreenCTM()); return [p.x, p.y]; })()" % (x, y)))
+        """Picture pixels -> screen, once the map stands still (it fits itself to the frame after a step of the wizard)."""
+        code = "(() => { const p = new DOMPoint(%r, %r).matrixTransform(document.querySelector('.scene').getScreenCTM()); return [p.x, p.y]; })()" % (x, y)
+        last, end = self.js(code), time.monotonic() + 5
+        while time.monotonic() < end:
+            self.js("new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok(1))))")
+            now = self.js(code)
+            if now == last:
+                break
+            last = now
+        return tuple(last)
 
     def shot(self, path: str) -> None:
         with open(path, "wb") as f:

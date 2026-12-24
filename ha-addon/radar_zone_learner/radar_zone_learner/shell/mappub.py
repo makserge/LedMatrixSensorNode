@@ -8,7 +8,7 @@ import json
 from typing import Callable, Mapping, Optional
 
 from . import topics_map as M
-from .discovery_map import map_messages, removal_messages, switch_removal
+from .discovery_map import entity_ids, map_messages, removal_messages, switch_removal
 
 REMOVED_AGAIN = 100                                  # so many of the last deleted zones are removed again at every announcement
 
@@ -18,6 +18,7 @@ class MapPublisher:
         self.topics = topics
         self.publish = publish
         self.doc: Optional[dict] = None
+        self.ids: dict = {}                          # zone id -> entity id, as first announced; kept in ``sources.json``
         self._sent: dict = {}                        # topic -> payload that is on the broker
         self._announced: dict = {}                   # config topic -> payload Home Assistant has
         self._gone: list = []                        # removals not sent yet
@@ -26,6 +27,7 @@ class MapPublisher:
     def set_doc(self, doc: Optional[dict]) -> None:
         """Announces new and changed zones, removes the entities of deleted ones."""
         old, self.doc = self.doc, doc
+        self.ids = entity_ids(doc, self.ids) if doc is not None else {}
         now = {z["id"] for z in doc["zones"]} if doc is not None else set()
         gone = sorted({z["id"] for z in old["zones"]} - now) if old is not None else []
         self._gone = [m for m in self._gone if not self._belongs(m[0], now, doc is not None)] + removal_messages(self.topics, gone)
@@ -46,7 +48,7 @@ class MapPublisher:
         self._gone = [m for m in self._gone if not self.publish(m[0], m[1], qos=1, retain=m[2])]
 
     def _announce(self) -> None:
-        for topic, payload in (map_messages(self.topics, self.doc) if self.doc is not None else ()):
+        for topic, payload in (map_messages(self.topics, self.doc, self.ids) if self.doc is not None else ()):
             if self._announced.get(topic) != payload and self.publish(topic, payload, qos=1, retain=False):
                 self._announced[topic] = payload
 
@@ -59,7 +61,7 @@ class MapPublisher:
         last = self.doc["next_zone"] - 1
         gone = ["m%04d" % n for n in range(max(1, last - REMOVED_AGAIN + 1), last + 1)]
         out = [(t, p) for t, p, retain in removal_messages(self.topics, [z for z in gone if z not in there]) if not retain]
-        msgs = map_messages(self.topics, self.doc)
+        msgs = map_messages(self.topics, self.doc, self.ids)
         self._announced = dict(msgs)
         return out + msgs
 
