@@ -7,6 +7,7 @@
 #include "constants.h"
 #include "display_manager.h"
 #include "ota_image.h"
+#include "ota_trial.h"
 #include "task_registry.h"
 #ifdef BOARD_REV2
 #include "radar_power.h"
@@ -330,11 +331,13 @@ void WebUi::begin() {
     );
 
     _server.begin();
+    otaTrialWebStarted();
     Serial.printf("[Web] UI and OTA ready at http://%s/\n", WiFi.localIP().toString().c_str());
 }
 
 void WebUi::loop() {
     _server.handleClient();
+    otaTrialLoop();
 }
 
 void WebUi::handleRoot() {
@@ -451,6 +454,11 @@ void WebUi::handleOtaUpload() {
     if (upload.status == UPLOAD_FILE_START) {
         if (!requestAllowed(true, false)) { // cross-site: never start writing an image
             otaLastError = "forbidden: cross-site request";
+            otaLastSuccess = false;
+            return;
+        }
+        if (otaTrialRunning()) { // writing now would overwrite the image to go back to
+            otaLastError = "The last update is still on trial - try again in a minute";
             otaLastSuccess = false;
             return;
         }

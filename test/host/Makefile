@@ -5,7 +5,7 @@
 #   make -C test/host CXX=gcc LANGOPT="-x c -std=c99"      # a plain C compiler: the sources are C99 / C++ common subset
 #
 # Targets: all (= run), run (build + run), check (reference header up to date, then run), clean.
-#          mqtt: the patched lib/PubSubClient (a C++ compiler with AddressSanitizer). ota: the web update's checks.
+#          mqtt: the patched lib/PubSubClient (a C++ compiler with AddressSanitizer). ota: the web update's checks and the rollback policy.
 
 CXX ?= g++
 LANGOPT ?= -x c++ -std=c++11
@@ -39,7 +39,7 @@ $(MQTT_TARGET): $(MQTT_SOURCES) $(MQTT_DEPS)
 mqtt: $(MQTT_TARGET)
 	./$(MQTT_TARGET)
 
-ota_host_test: ota_host_test.cpp ../../include/ota_image.h
+ota_host_test: ota_host_test.cpp ../../include/ota_image.h ../../include/ota_trial_policy.h
 	$(CXX) -std=c++11 $(WARN) $(SANITIZE) $(INC) ota_host_test.cpp -o $@
 
 ota: ota_host_test
