@@ -1,0 +1,34 @@
+configuration:
+  log_level:
+    name: "Log level"
+    description: "How much the app writes to its log: debug, info, warning or error."
+  node_prefix:
+    name: "Node topic prefix"
+    description: "MQTT prefix of the LED matrix node, default led_matrix_node"
+  discovery_prefix:
+    name: "Discovery prefix"
+    description: "MQTT discovery prefix of Home Assistant, default homeassistant"
+  debug_map:
+    name: "Debug map"
+    description: "Publish the learner's debug map image"
+  night_lux:
+    name: "Lights-off threshold (lux)"
+    description: "Light level below which the room counts as dark at night, for the night-window proposal. Default 5 lux; set it to a value between the panel's own glow and a lit room as measured by the node."
+  language:
+    name: "Language of the text sensors"
+    description: "Language of the sensors 'What it is doing', 'Next step', 'Last zone change' and 'Last action': en or ru. The app's page follows the language of your browser."
+  allow_system_actions:
+    name: "Allow system actions"
+    description: "Let the zones of the map also call actions that can stop or change the system itself: restarting Home Assistant, backups, shell commands, Python scripts, add-on control. Default off."
+  mqtt_host:
+    name: "MQTT host"
+    description: "Optional: own MQTT broker login instead of the Mosquitto app service. Used only when an MQTT user name is set; default core-mosquitto."
+  mqtt_port:
+    name: "MQTT port"
+    description: "Optional: own MQTT broker login instead of the Mosquitto app service. Used only when an MQTT user name is set; default 1883."
+  mqtt_username:
+    name: "MQTT user name"
+    description: "Optional: own MQTT broker login instead of the Mosquitto app service. Leave empty to use the Mosquitto app service."
+  mqtt_password:
+    name: "MQTT password"
+    description: "Optional: own MQTT broker login instead of the Mosquitto app service. The password of the MQTT user name."

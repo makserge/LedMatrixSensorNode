@@ -1,0 +1,33 @@
+"""MQTT topics of the map zones and of further nodes (part A). The learner's own topics are not touched."""
+from __future__ import annotations
+
+BASE = "radar_zones/map"
+ACTIONS_STATE = f"{BASE}/actions"                 # retained: ON / OFF, the switch 'Zone actions'
+ACTIONS_SET = f"{BASE}/actions/set"               # command, never retained
+
+
+def occupancy(zid: str) -> str:
+    return f"{BASE}/{zid}/occupancy"              # retained: ON / OFF
+
+
+def people(zid: str) -> str:
+    return f"{BASE}/{zid}/people"
+
+
+def attributes(zid: str) -> str:
+    return f"{BASE}/{zid}/attributes"
+
+
+def availability(zid: str) -> str:
+    return f"{BASE}/{zid}/availability"           # retained: online / offline
+
+
+def node_frames(prefix: str) -> str:
+    return f"{prefix}/radar/ld2454/frames"
+
+
+def node_status(prefix: str) -> str:
+    return f"{prefix}/sensors/status"
+
+
+SCAN = "+/radar/ld2454/frames"                    # subscribed for 10 s by 'Search', never permanently
