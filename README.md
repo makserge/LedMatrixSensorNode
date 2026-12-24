@@ -85,7 +85,7 @@ static const char* const WIFI_BACKUP_PASS = "backup-password";
 
 ### Library dependencies
 
-`WiFiManager`, `PubSubClient`, `ArduinoJson`, `Preferences`, `SensirionI2cScd4x`, `HTU21D`, `BH1750`, and `AudioTools` (with `AudioRealFFT`). The spectrum's signal processing (`spectrum_dsp.*`) needs no library. The web UI / OTA uses the core's synchronous `WebServer` and `Update` (no extra library). The LD2454 radar driver is built in (`ld2454_sensor.cpp`) — no external library.
+`WiFiManager`, `PubSubClient` (2.8.0 with two fixes, kept in `lib/PubSubClient`: a read that times out in the middle of a packet closes the connection, and a topic length past the received bytes is not parsed; `make -C test/host mqtt` tests both), `ArduinoJson`, `Preferences`, `SensirionI2cScd4x`, `HTU21D`, `BH1750`, and `AudioTools` (with `AudioRealFFT`). The spectrum's signal processing (`spectrum_dsp.*`) needs no library. The web UI / OTA uses the core's synchronous `WebServer` and `Update` (no extra library). The LD2454 radar driver is built in (`ld2454_sensor.cpp`) — no external library.
 
 ---
 

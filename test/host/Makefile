@@ -5,6 +5,7 @@
 #   make -C test/host CXX=gcc LANGOPT="-x c -std=c99"      # a plain C compiler: the sources are C99 / C++ common subset
 #
 # Targets: all (= run), run (build + run), check (reference header up to date, then run), clean.
+#          mqtt: the patched lib/PubSubClient (a C++ compiler with AddressSanitizer).
 
 CXX ?= g++
 LANGOPT ?= -x c++ -std=c++11
@@ -17,7 +18,12 @@ TARGET = spectrum_host_test
 SOURCES = spectrum_host_test.cpp ../../src/spectrum_dsp.cpp
 DEPS = spectrum_expected.h ../../include/spectrum_dsp.h
 
-.PHONY: all run check clean
+MQTT_TARGET = mqtt_host_test
+MQTT_SOURCES = mqtt_host_test.cpp ../../lib/PubSubClient/src/PubSubClient.cpp
+MQTT_DEPS = ../../lib/PubSubClient/src/PubSubClient.h $(wildcard arduino_stub/*.h)
+SANITIZE ?= -fsanitize=address,undefined -fno-sanitize-recover=all -g
+
+.PHONY: all run check mqtt clean
 
 all: run
 
@@ -27,9 +33,15 @@ $(TARGET): $(SOURCES) $(DEPS)
 run: $(TARGET)
 	./$(TARGET)
 
+$(MQTT_TARGET): $(MQTT_SOURCES) $(MQTT_DEPS)
+	$(CXX) -std=c++11 -Wall $(SANITIZE) -Iarduino_stub -I../../lib/PubSubClient/src $(MQTT_SOURCES) -o $@
+
+mqtt: $(MQTT_TARGET)
+	./$(MQTT_TARGET)
+
 check:
 	$(PYTHON) -I -B ../../tools/tests/spectrum_reference.py --check
 	$(MAKE) run
 
 clean:
-	rm -f $(TARGET) $(TARGET).exe
+	rm -rf $(TARGET) $(TARGET).exe $(MQTT_TARGET) $(MQTT_TARGET).exe *.dSYM
