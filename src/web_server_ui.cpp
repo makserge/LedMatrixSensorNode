@@ -445,6 +445,10 @@ void WebUi::handleOtaDone() {
 }
 
 void WebUi::handleOtaUpload() {
+    // The core reads the whole body inside handleClient(), so loop() does not come round until it is in, also for an
+    // upload refused below. A chunk arriving shows that the web server works: without this a slow upload during a
+    // trial would roll back a healthy image.
+    otaTrialLoop();
     // The core also calls this for the body of a POST that is not multipart (its "raw" path, the same callback).
     // There is no upload object then: _server.upload() would dereference a null pointer and reboot the node.
     // The core takes its multipart path exactly when Content-Type starts with "multipart/", and clears the
