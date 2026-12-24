@@ -175,6 +175,7 @@ class MapView {
       const c = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]];
       frame.push(h("polygon", { points: pts(c, k), class: "sugframe", ...wide(1.5), "stroke-dasharray": 3 * u + " " + 3 * u }));
       c.forEach((q, i) => frame.push(circle(q[0] * k, q[1] * k, 8, "corner"), circle(q[0] * k, q[1] * k, 18, "grab", { "data-hit": "sugsize:" + i, ...wide(0) })));
+      frame.push(circle(x, y, 12, "grab", { "data-hit": "sug:" + z.id, ...wide(0) }));      // on top: a small place can still be moved
     });
     (o.zones || []).forEach((z) => {
       const p = pts(z.poly_cm, k), c = labelPoint(z.poly_cm), b = bbox(z.poly_cm), room = (b[2] - b[0]) * k / u;

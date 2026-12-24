@@ -17,6 +17,8 @@ A "left" list whose departure was seen goes on when the sensors fall silent afte
 was switched off a minute later. An "entered" list stands still meanwhile. A departure whose list has not begun is kept too, in ``left``
 of the zone: over a restart of the app and over a brake of the flap guard. It begins when no sensor says anything for ``DARK_REST_S``; a
 valid state is compared instead.
+
+The pause (the switch 'Zone actions') stops every list; the rest of one that had begun is dropped for good, a leave delay goes on after it.
 """
 from __future__ import annotations
 
@@ -221,7 +223,7 @@ class ActionRunner(NullActions):
         return data if isinstance(data, dict) else {}
 
     def _snapshot(self) -> bytes:
-        zones = {}
+        zones = {} if self._doc_seen else self._old          # no map came in force (the stored one was refused): what was read stays
         for z in self._zones.values():
             rec = {"last": z.last, "complete": z.complete}
             r = z.run
@@ -237,6 +239,8 @@ class ActionRunner(NullActions):
                 rec["left"] = {"at_ms": z.held_leave[1], "people": z.held_leave[2]}
             elif z.left is not None:
                 rec["left"] = z.left
+            if z.owed or (r is not None and not r.over and not r.begun and r.event == "enter"):
+                rec["owed"] = True                              # an "entered" list that is still to begin
             zones[z.id] = rec
         return json.dumps({"schema": 1, "paused": self._paused, "seq": self._seq, "zones": zones}, separators=(",", ":")).encode("utf-8")
 
@@ -335,9 +339,10 @@ class ActionRunner(NullActions):
                         self._restore(z, self._old.get(z.id))
                 else:
                     before, z.doc = z.lists(), zdoc
-                    if before != z.lists():
-                        self._lists_changed(z)
-                        if before[0] != z.lists()[0]:
+                    changed = [e for e, was, now in zip(("enter", "leave"), before, z.lists()) if was != now]
+                    if changed:
+                        self._lists_changed(z, changed)
+                        if "enter" in changed:
                             z.complete = False
                 new[z.id] = z
             for zid, z in self._zones.items():
@@ -353,6 +358,7 @@ class ActionRunner(NullActions):
             return
         z.last = rec["last"]
         z.complete = rec.get("complete") is True
+        z.owed = z.last == "enter" and rec.get("owed") is True
         rest = rec.get("rest")
         if (isinstance(rest, dict) and rest.get("event") == z.last and type(rest.get("i")) is int and type(rest.get("at_ms")) is int and type(rest.get("wait")) is bool
                 and 0 <= rest["i"] < len(z.doc[z.last]["steps"]) and rest.get("fp") == _fingerprint(z.doc[z.last]["steps"])):
@@ -364,12 +370,16 @@ class ActionRunner(NullActions):
         if z.last == "enter" and isinstance(left, dict) and type(left.get("at_ms")) is int and type(left.get("people")) is int:
             z.left = {"at_ms": left["at_ms"], "people": left["people"]}
 
-    def _lists_changed(self, z: _Zone) -> None:
+    def _lists_changed(self, z: _Zone, events: list) -> None:
+        """What belongs to a changed list goes; the list of the other event goes on."""
         r = z.run
-        z.rest = None
-        z.trouble = {}
-        self._cancel(z.hand)
-        if r is None or r.over:
+        if z.rest is not None and z.rest["event"] in events:
+            z.rest = None
+        for event in events:
+            z.trouble.pop(event, None)
+        if z.hand is not None and z.hand.event in events:
+            self._cancel(z.hand)
+        if r is None or r.over or r.event not in events:
             return
         self._cancel(r)
         if r.event == "leave" and not r.begun:            # still in the leave delay: the new list takes its place

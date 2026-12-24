@@ -126,6 +126,7 @@ function adopt(map, rev) {
   if (A.blobUrl) { URL.revokeObjectURL(A.blobUrl); A.blobUrl = null; }
   if (A.toast && A.toast.undo) A.toast = null;
   A.blob = null; A.theirs = false; A.raw = {}; A.points = [];
+  if (A.sheet && A.sheet.zone && !(A.doc && A.zone(A.sheet.zone))) A.sheet = null;      // its zone was deleted elsewhere
   if (A.sel && !(A.doc && A.zone(A.sel))) A.sel = null;
   if (A.srcSel && !(A.doc && A.doc.sources.some((s) => s.id === A.srcSel))) A.srcSel = null;
 }
@@ -145,7 +146,8 @@ A.refresh = async () => {
   const s = r.body, was = A.dirty(), wizardOpen = !!A.wiz;
   A.state = s;
   if (s.rev !== A.rev && !A.busy) {
-    if (was || wizardOpen) A.theirs = true;
+    // an open form keeps the list it edits: the other map is taken when it is closed, or saving asks what to do
+    if (was || wizardOpen || (A.sheet && ["action", "cond", "wait"].includes(A.sheet.type))) A.theirs = true;
     else { adopt(s.map, s.rev); if (!A.doc) startWizard(A); }
   }
   A.render();
@@ -300,7 +302,8 @@ async function live() {
   const back = A.lost;
   A.lost = false;
   A.live = r.body;
-  if (!A.busy && (back || r.body.rev !== A.state.rev || Date.now() - stateAt > 60000)) { stateAt = Date.now(); await A.refresh(); }
+  const waiting = A.theirs && !A.sheet && !A.wiz && !A.dirty();
+  if (!A.busy && (back || waiting || r.body.rev !== A.state.rev || Date.now() - stateAt > 60000)) { stateAt = Date.now(); await A.refresh(); }
   A.render();
 }
 
@@ -407,7 +410,7 @@ const hooks = {
     if (A.tool === "place") { const placing = A.placing; return go({ kind: "ring", id: putSensor(p), placing }); }
     if (what === "measure") return go({ kind: "measure", i: +id, points: A.points });
     if (A.tool) return false;
-    if ((what === "sug" || what === "sugsize") && A.on("zones")) {                  // a suggested place: its size and spot, before it is added
+    if (((what === "sug" && id === A.sugSel) || what === "sugsize") && A.on("zones")) {      // one that is not chosen: the map moves                  // a suggested place: its size and spot, before it is added
       const place = shown(A).find((x) => x.id === (what === "sug" ? id : A.sugSel));
       if (!place) return false;
       A.sugSel = place.id;

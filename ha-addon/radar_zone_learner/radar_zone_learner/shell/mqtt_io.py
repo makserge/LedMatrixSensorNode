@@ -217,6 +217,7 @@ class MqttIO:
             self._republish_pending.set()
 
     def _on_connect_fail(self, client, userdata) -> None:
+        self._refused_since = None                  # not reached is not refused
         if not self._connect_failed_logged:
             log.warning("cannot reach the broker at %s:%d; retrying", self.settings.mqtt_host,
                         self.settings.mqtt_port)

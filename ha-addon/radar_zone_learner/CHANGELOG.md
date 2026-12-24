@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.11.2 - Fixes from a review of the whole app
+
+Saved maps, zones and actions work on unchanged; there is nothing to do after the update.
+
+- **Actions**: saving a change to one list of a zone no longer stops a running list of the other (a waiting 'off' was lost). An "entered" list that
+  had not begun is no longer lost by a restart of the app. Stopping while the stored map is refused no longer empties `/data/map/runtime.json`.
+- **Map file**: a map recovered from a backup is written back; it was gone at the next restart. An installation left like that recovers it now.
+- **Zone held for hours** after a board rebooted shortly after a gap in its frames: a reboot now always ends what was seen before it.
+- **Further radars**: when the app finds that one was turned, where it saw people before is forgotten. An *Undo* of that does not bring it back.
+- **Page**: the "Connection lost" strip and a change of a sensor's status no longer take the focus and the typed text away. A form that is open
+  stays when another device saves the map (saving then asks what to do). Re-editing an action no longer drops its `entity_id` where the action has
+  no target. A suggested place made smaller or moved before *Add zone* is not listed again in this browser; a small one can be moved; a swipe over
+  one that is not chosen moves the map. YAML: folded blocks (`>`) and no-break spaces are kept as Home Assistant reads them.
+- **MQTT**: one refused login followed by an unreachable broker no longer counts as refusals for 5 minutes.
+- The status attribute `state_save_failures` appears when the state could not be written.
+
 ## 0.11.1 - Resize a suggested zone before adding it
 
 - Tap a suggested place and drag a corner of its frame, or the place itself; "Add zone" takes the outline as it is then.

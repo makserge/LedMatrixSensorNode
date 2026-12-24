@@ -365,6 +365,8 @@ class Service:
             "state_bytes": self.state_bytes,
             "core_errors": self.core_errors,
         })
+        if self.save_failures:
+            attrs["state_save_failures"] = self.save_failures
         if self.p4 is not None:
             attrs.update(self.p4.attributes())
         return attrs

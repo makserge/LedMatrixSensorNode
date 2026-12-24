@@ -133,18 +133,32 @@ class MapStore:
         ``check``: gives the document to use, or None (or raises ValueError) when it is not a valid one."""
         path = self.dir / MAP_NAME
         doc = self._read(path, check) if path.exists() else None
-        if doc is None and path.exists():
+        damaged = doc is None and path.exists()
+        if damaged:
             self._quarantine(path)
+        # no map.json beside a damaged one: an earlier start used a backup and did not write it back
+        if doc is None and (damaged or (not path.exists() and self._numbered(CORRUPT_RE))):
             for rev, bak in self._numbered(BACKUP_RE):
                 doc = self._read(bak, check)
                 if doc is not None:
                     log.warning("the map could not be read: revision %d is used", rev)
+                    self._restore(bak, path)
                     break
             else:
                 log.error("the map could not be read and there is no backup: the app starts without a map")
         if doc is not None:
             self._take_staged(doc)                   # a stop between the two writes of ``save``
         return doc
+
+    @staticmethod
+    def _restore(backup: Path, path: Path) -> None:
+        """The backup in use is ``map.json`` again, for the next start; not over a damaged one that could not be renamed."""
+        if path.exists():
+            return
+        try:
+            atomic_write(path, backup.read_bytes())
+        except OSError as exc:
+            log.error("the backup of the map cannot be written back: %s", exc.__class__.__name__)
 
     @staticmethod
     def _read(path: Path, check) -> Optional[dict]:

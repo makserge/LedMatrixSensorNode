@@ -85,6 +85,11 @@ T.yaml_scalars = () => {
   yaml("a: [1,\n  2, 3]\nb: 1", { a: [1, 2, 3], b: 1 });
   assert.equal(Y.parseYaml("\n# nothing\n"), null);
 };
+T.yaml_folded_and_no_break_spaces_as_home_assistant_reads_them = () => {
+  yaml("m: >\n  x\n    ind\n  y\n", { m: "x\n  ind\ny\n" });
+  yaml("m: >-\n  a\n  b\n\n    c\n\n  d", { m: "a b\n\n  c\n\nd" });
+  yaml("a: \u041e\u043a\u043d\u043e\u00a0#2\nb: x\u00a0\nc: x\ufeff#2\nd: [y\u00a0]\ne:\n  - z\u00a0", { a: "\u041e\u043a\u043d\u043e\u00a0#2", b: "x\u00a0", c: "x\ufeff#2", d: ["y\u00a0"], e: ["z\u00a0"] });
+};
 T.yaml_refusals = () => {
   refuse("message: {{ zone }}", /quotes/);
   refuse("a: 1\na: 2", /twice/);

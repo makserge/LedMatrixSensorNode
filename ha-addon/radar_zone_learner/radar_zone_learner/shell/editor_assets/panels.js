@@ -16,7 +16,7 @@ function number(A, key, value, set, { stay, ...props } = {}) {
     onblur: () => { if (!Number.isNaN(num(A.raw[key])) && !(stay && stay())) { delete A.raw[key]; A.render(); } } });
 }
 
-const issues = (A, path) => A.issuesAt(path).map((x) => h("p", { class: x.level === "error" ? "bad small" : "held small" }, x.text));
+const issues = (A, path) => A.issuesAt(path).map((x, i) => h("p", { class: x.level === "error" ? "bad small" : "held small", key: "issue:" + x.path + i }, x.text));
 
 function zoneChip(z) {
   const s = z && STATES[z.state];
@@ -189,7 +189,7 @@ function sensorCard(A, s, i) {
   const top = h("div", { class: "row" }, sel ? h("h4", { class: "grow" }, s.name || "Sensor") : h("button", { type: "button", class: "plain grow", onclick: () => { A.srcSel = s.id; A.render(); } }, h("h4", null, s.name)),
     !s.enabled ? chip("off", "switched off") : st ? chip(st[0], st[1], live.state === "live") : !saved && chip("off", "not saved yet"));
   const sub = h("p", { class: "small mut" }, (s.type === "ld2454" ? "LD2454 radar" : s.type) + " \u00b7 " + s.node_prefix + (live && live.last_ms ? " \u00b7 last data " + ago(A.now() - live.last_ms) : ""));
-  const why = live && live.why && s.enabled && h("p", { class: "small" }, live.why);
+  const why = live && live.why && s.enabled && h("p", { class: "small", key: "why" }, live.why);        // keyed: it comes and goes above the fields
   if (!sel) return h("div", { class: "card", key: s.id }, top, sub, why);
   return h("div", { class: "card sel", key: s.id }, top, sub, why, issues(A, "sources/" + i),
     field("Name", input(s.name, (t) => A.editSource(s.id, (x) => ({ ...x, name: t })), { maxlength: LIMITS.name })),

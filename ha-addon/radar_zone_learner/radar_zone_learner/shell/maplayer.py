@@ -406,6 +406,8 @@ class MapLayer(ExplainLayer):
                 changed = True
                 if self.poses.turned(adj.id):
                     self._map_safe(self.learning.on_source_moved, s["id"], now_ms)
+                    if not src.attached:                     # where it saw people before it was turned is elsewhere now
+                        self._map_safe(src.forget)
         self._state_part = None
         if changed:
             self._configure(now_ms)

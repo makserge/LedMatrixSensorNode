@@ -1,4 +1,5 @@
 import dataclasses
+import types
 import json
 import logging
 import queue
@@ -350,6 +351,8 @@ class ServiceTest(unittest.TestCase):
         with self.assertLogs("radar_zone_learner", level="ERROR"):
             self.svc.step(0)
         self.assertEqual(self.svc.save_failures, 1)
+        attrs = self.svc.attributes(types.SimpleNamespace(attributes={}))
+        self.assertEqual(attrs["state_save_failures"], 1)
 
     # ------------------------------------------------------------ state across restarts
     def test_state_loaded_and_spot_name_echoed(self):
