@@ -64,6 +64,12 @@ class Source(Protocol):
     def heat(self, kind: str) -> list:
         """[[x_cm, y_cm, seconds], ...] in **radar** centimetres; ``kind`` "walk" or "presence"."""
 
+    def stays(self) -> Optional[dict]:
+        """``source_ld2454.stays_of``: where people stayed, for the suggested zones; None for a sensor without positions."""
+
+    def set_paused(self, on: bool) -> None:
+        """'Guests present - pause learning' was switched; the attached radar has it from the learner."""
+
     def export(self) -> Optional[dict]:
         """What must survive a restart (its own grids), JSON; None for the attached radar."""
 

@@ -28,7 +28,7 @@ class UnitsTest(unittest.TestCase):
             bw, bh, brgb = pictures.busy_screenshot()
             Path(tmp, "busy.rgb").write_bytes(brgb)
             facts = {"rich": rich.catalog(), "busy": {"w": bw, "h": bh, "file": str(Path(tmp, "busy.rgb")), "rooms": [b for _, b, _ in pictures.CHROME_ROOMS]},
-                     "vectors": F.POSE_VECTORS, "map": F.example_map(), "catalog": F.example_catalog(),
+                     "vectors": F.POSE_VECTORS, "map": F.example_map(), "suggest": F.example_suggest(), "catalog": F.example_catalog(),
                      "limits": {k: getattr(T, k) for k in dir(T) if k.isupper() and isinstance(getattr(T, k), int)},
                      "screenshot": {"w": w, "h": h, "file": str(Path(tmp, "shot.rgb")), "rooms": [{"box": b, "colour": c} for _, b, c in pictures.ROOMS]}}
             Path(tmp, "facts.json").write_text(json.dumps(facts))

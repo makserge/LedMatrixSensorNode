@@ -1,0 +1,113 @@
+// Suggested zones: places where people stayed, for the map as it is on the page (part C). The app works them out; nothing is made of one
+// before "Add zone", and then it is an ordinary new zone. What a zone covers already is left out here, at once, without asking the app again.
+import { send } from "./api.js";
+import { btn, clock, h, note } from "./ui.js";
+import { bbox, inPoly } from "./geom.js";
+import { copy } from "./docmodel.js";
+
+const FRESH = 600000, AGAIN = 60000, COVERED = 0.4;
+
+// The share of an outline that lies in another one.
+function shareIn(poly, other) {
+  const b = bbox(poly), o = bbox(other), n = 12;
+  if (b[2] <= o[0] || o[2] <= b[0] || b[3] <= o[1] || o[3] <= b[1]) return 0;
+  let all = 0, hit = 0;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+    const x = b[0] + (i + 0.5) * (b[2] - b[0]) / n, y = b[1] + (j + 0.5) * (b[3] - b[1]) / n;
+    if (inPoly(x, y, poly)) { all++; if (inPoly(x, y, other)) hit++; }
+  }
+  return all ? hit / all : 0;
+}
+
+const uncovered = (places, zones) => places.filter((p) => !zones.some((z) => shareIn(p.poly_cm, z.poly_cm) >= COVERED));
+
+function roomAt(doc, x, y) {
+  const k = doc.picture.px_per_m / 100, r = doc.rooms.find((m) => x * k >= m.box_px[0] && x * k <= m.box_px[2] && y * k >= m.box_px[1] && y * k <= m.box_px[3]);
+  return r ? r.name : "";
+}
+const middle = (poly) => { const b = bbox(poly); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; };
+
+// What the answer depends on. Zones are not in it.
+const question = (A) => JSON.stringify([A.doc.picture.sha, Math.round(A.doc.picture.px_per_m * 1000), A.doc.rooms.map((r) => r.box_px),
+  A.doc.sources.map((s) => [s.id, s.node_prefix, s.enabled, A.pose(s, true)])]);
+
+function ask(A) {
+  const S = A.sug, q = question(A);
+  if (S.busy || A.drag || A.busy || (S.q === q && Date.now() - S.at < (S.err ? AGAIN : FRESH))) return;
+  const seq = S.seq;
+  S.busy = true;
+  setTimeout(async () => {
+    const doc = A.doc, now = doc ? question(A) : "";
+    let r = null;
+    if (doc) {
+      const map = A.clean();
+      map.sources = map.sources.map((s, i) => { const p = A.pose(doc.sources[i], true); return { ...s, pose: { ...s.pose, heading_deg: Math.round(p.heading_deg), mirror: p.mirror } }; });
+      r = await send("api/suggest", { map: { ...map, zones: [] } });
+    }
+    S.busy = false;
+    if (S.seq !== seq) { A.render(); return; }                                    // a place was refused meanwhile: this answer is too old
+    S.q = now; S.at = Date.now();
+    S.err = r && r.status === 200 ? "" : (r && r.body.text) || "They cannot be read now.";
+    if (!S.err) { S.data = r.body; S.spots = doc.sources.map((s, i) => ({ id: s.id, x: Math.round(s.pose.x_cm), y: Math.round(s.pose.y_cm), pose: r.body.poses[i] })); } else S.data = null;
+    A.render();
+  }, S.data ? 400 : 0);
+}
+
+// The places to show now, with the number they have on the map; [] while something else is done.
+let memo = {};
+function shown(A) {
+  if (!A.doc || !A.doc.sources.length) return [];
+  ask(A);
+  if (!A.sug.data) return [];
+  if (memo.data !== A.sug.data || memo.zones !== A.doc.zones) memo = { data: A.sug.data, zones: A.doc.zones, list: uncovered(A.sug.data.places, A.doc.zones).map((p, i) => ({ ...p, n: i + 1 })) };
+  return memo.list;
+}
+
+// The direction the app found for a sensor that is not saved yet: the same one it will have after the save.
+function foundPose(A, s) {
+  const at = A.sug.spots && A.sug.spots.find((x) => x.id === s.id && x.x === Math.round(s.pose.x_cm) && x.y === Math.round(s.pose.y_cm));
+  return at ? at.pose : null;
+}
+
+async function refuse(A, p) {
+  const S = A.sug, r = await send("api/suggest/no", { at: p.at });
+  S.seq++;
+  if (r.status !== 200) { A.say(r.body.text); return; }
+  if (S.data) S.data = { ...S.data, places: S.data.places.filter((x) => x.id !== p.id), refused: [{ id: r.body.id, ms: A.now(), at_cm: middle(p.poly_cm) }, ...S.data.refused] };
+  A.say("It will not be suggested again.", () => again(A, r.body.id));
+}
+
+async function again(A, id) {
+  const S = A.sug, r = await send("api/suggest/again", { id });
+  S.seq++;
+  if (r.status !== 200 && r.status !== 404) { A.say(r.body.text); return; }
+  S.at = 0;
+  if (S.data) S.data = { ...S.data, refused: S.data.refused.filter((x) => x.id !== id) };
+  A.render();
+}
+
+function placeText(A, d) {
+  const room = d.at_cm && roomAt(A.doc, ...d.at_cm);
+  return (room ? room + ", refused " : "Refused ") + clock(d.ms, A.now());
+}
+
+function suggestPanel(A) {
+  if (!A.doc.sources.length) return null;
+  const list = shown(A), S = A.sug, d = S.data;
+  const body = !d ? h("p", { class: "small mut" }, S.err || "Looking where people stayed\u2026") : [
+    list.length > 0 && h("p", { class: "small mut" }, "People stayed here for longer than it takes to walk through. Nothing is made of a place before you add it."),
+    list.length > 0 && d.cautions.map((t) => note("held", t)),
+    list.map((p) => {
+      const room = roomAt(A.doc, ...middle(p.poly_cm)), known = A.state.learned_places.find((x) => shareIn(p.poly_cm, x.poly_cm) >= COVERED);
+      return h("div", { class: "card" + (A.sugSel === p.id ? " sel" : ""), key: "sug" + p.id, "data-sug": p.id, ref: (el) => { if (A.sugShow === p.id) { A.sugShow = null; setTimeout(() => el.scrollIntoView({ block: "nearest" }), 0); } } },
+        h("h4", null, "Place " + p.n + (room ? " \u00b7 " + room : "")), h("p", { class: "small" }, p.why, known && " It is where the learned place \u201c" + known.name + "\u201d is."),
+        h("div", { class: "row wrap" }, btn("Add zone", () => { A.sugSel = null; A.addZone(copy(p.poly_cm)); }, "sm pri"), btn("Not a place", () => refuse(A, p), "sm")));
+    }),
+    !list.length && h("p", { class: "small mut" }, d.text || "Every place where people stayed has a zone already."),
+    d.left_out.map((t) => h("p", { class: "small mut" }, t)),
+    d.refused.length > 0 && h("details", { open: !!A.more.refused, ontoggle: (e) => { A.more.refused = e.target.open; } }, h("summary", null, "Not a place (" + d.refused.length + ")"),
+      d.refused.map((x) => h("div", { class: "row", key: x.id }, h("span", { class: "grow small" }, placeText(A, x)), btn("Suggest again", () => again(A, x.id), "sm"))))];
+  return [h("h3", null, "Suggested zones"), body];
+}
+
+export { suggestPanel, shown, foundPose, uncovered, shareIn, question };

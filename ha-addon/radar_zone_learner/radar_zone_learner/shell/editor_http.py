@@ -29,7 +29,8 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' 
 ACTIVITY_MAX = 60
 GET_ROUTES = ("api/state", "api/live", "api/catalog", "api/heat", "picture.png")
 POST_ROUTES = {"api/picture": T.MAX_PICTURE_BYTES, "api/map": T.MAX_DOC_BYTES + 1024, "api/map/delete": 4096, "api/scan": 4096,
-               "api/check": T.MAX_DOC_BYTES, "api/test": 4096, "api/learn/undo": 4096, "api/actions/pause": 4096}
+               "api/check": T.MAX_DOC_BYTES, "api/test": 4096, "api/learn/undo": 4096, "api/suggest": T.MAX_DOC_BYTES + 1024,
+               "api/suggest/no": 4096, "api/suggest/again": 4096, "api/actions/pause": 4096}
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,12 @@ class EditorHttp:
             return self.map_api.delete(body)
         if path == "api/scan":
             return self.map_api.scan()
+        if path == "api/suggest":
+            return self.map_api.suggest(body)
+        if path == "api/suggest/no":
+            return self.map_api.not_a_place(body)
+        if path == "api/suggest/again":
+            return self.map_api.offer_again(body)
         if path == "api/check":
             return self.actions_api.check(body)
         if path == "api/test":

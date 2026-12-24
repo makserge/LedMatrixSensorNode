@@ -5,9 +5,10 @@ Bodies are described in the contract, section 5. A method returns a ``Reply``; `
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Optional
 
-from ..core import mapmodel
+from ..core import mapgeom, mapmodel, poseest, suggest
 from ..core.maptypes import Issue
 from .editor_http import Reply, error
 from .mapstore import PictureError
@@ -27,6 +28,8 @@ class MapApi:
         self.layer = layer
         self.settings = settings
         self.actions_api = actions_api          # part B: ``check_zones``
+        self._one = threading.Lock()            # suggestions are computed one after another
+        self._est: dict = {}                    # the last estimates for a map that is not saved: (question, answer) per sensor
         self.call = call                        # ``WorkerCaller``: call(fn, *args) runs fn on the worker and returns its result
 
     def state(self) -> dict:
@@ -130,6 +133,89 @@ class MapApi:
 
     def scan(self) -> Reply:
         return Reply(202, {"ok": True, "until_ms": self.call(self.layer.scan, self.layer._clock_ms())})
+
+    # ------------------------------------------------------------ suggested places
+    def suggest(self, body: dict) -> Reply:
+        """Places where people stayed, for the map as it is on the page (saved or not; its zones do not matter: the page leaves out what they
+        cover). The worker only copies its lists; the work is done here."""
+        sent = body.get("map")
+        if not isinstance(sent, dict):
+            return error(400, "bad_map", "The request could not be read.")
+        old = self._now_doc()
+        doc, issues = mapmodel.validate({**sent, "zones": []}, old, self.settings.node_prefix)
+        if doc is None:
+            return self._invalid(issues)
+        if not self._one.acquire(timeout=20):
+            return error(503, "busy", "The app is busy.")
+        try:
+            return Reply(200, self._suggest(doc))
+        finally:
+            self._one.release()
+
+    def _suggest(self, doc: dict) -> dict:
+        seen, no = self.call(self.layer.seen, doc["sources"], doc["floor"])
+        floor = mapgeom.Floor(doc["floor"]) if doc["floor"] is not None else None
+        c = 100.0 / doc["picture"]["px_per_m"]
+        evidence, cautions, poses, by_key = [], [], [], {}
+        for s, got in zip(doc["sources"], seen):
+            pose, status = s["pose"], None
+            if got is not None:
+                pose, status = self._pose(s, got, floor, doc["floor"])
+                by_key[got["key"]] = pose
+                evidence.append(suggest.Evidence(got["key"], s["name"], pose, [(d["t0"], d["dur"], d["x"] / 100.0, d["y"] / 100.0) for d in got["stays"]],
+                                                 [(d["t"], d["dur"], d["x"] / 100.0, d["y"] / 100.0, d["why"]) for d in got["ghosts"]],
+                                                 got["watched"], got["ignore"]))
+                if got["stays"]:
+                    cautions += self._cautions(s, status)
+            poses.append({k: pose[k] for k in ("x_cm", "y_cm", "heading_deg", "mirror")})
+        out = suggest.suggest(evidence, floor, (doc["picture"]["w"] * c, doc["picture"]["h"] * c), [[v * c for v in r["box_px"]] for r in doc["rooms"]],
+                              no, self.layer.time_model.local)
+        gone = []
+        for d in reversed(no):
+            at = next((mapgeom.to_map(by_key[k], *xy) for k, xy in d["at"].items() if k in by_key), None)
+            gone.append({"id": d["id"], "ms": d["ms"], "at_cm": [int(round(v)) for v in at] if at is not None else None})
+        return {"ok": True, **out, "cautions": cautions if out["places"] else [], "poses": poses, "refused": gone}
+
+    def _pose(self, s: dict, got: dict, floor, bits) -> tuple:
+        """(pose, status of its estimate). For a sensor that is not saved there the direction is looked for as the save will do it."""
+        pose = s["pose"]
+        if got["status"] is not None or (pose["heading_mode"], pose["mirror_mode"]) == ("hand", "hand"):
+            return pose, got["status"]
+        hand = pose["mirror"] if pose["mirror_mode"] == "hand" else None
+        ask = (pose["x_cm"], pose["y_cm"], hand, len(got["walk"]), int(sum(w[2] for w in got["walk"]) // 600), bits and bits["bits_b64"])
+        have = self._est.get(got["key"])
+        if have is None or have[0] != ask:
+            have = self._est[got["key"]] = (ask, poseest.estimate(got["walk"], floor, pose["x_cm"], pose["y_cm"], self.layer._clock_ms(), hand))
+        t = poseest.PoseTracker()
+        t.update(s["id"], have[1], pose, 0, False)
+        return t.in_force(s["id"], pose), have[1].status
+
+    @staticmethod
+    def _cautions(s: dict, status: Optional[str]) -> list:
+        if s["pose"]["heading_mode"] == "auto" and status not in ("found", "mirror_unclear"):
+            return ["The direction of %s is only a guess so far, so these places may really lie somewhere else. Check it under Sensors first." % s["name"]]
+        if s["pose"]["mirror_mode"] == "auto" and status != "found":
+            return ["Left and right of %s cannot be told apart for sure yet: a place may really lie on its other side." % s["name"]]
+        return []
+
+    def not_a_place(self, body: dict) -> Reply:
+        at = suggest.clean_at(body.get("at"))
+        if at is None:
+            return error(400, "bad_place", "The request could not be read.")
+        try:
+            return Reply(200, {"ok": True, "id": self.call(self.layer.not_a_place, at, self.layer._clock_ms())})
+        except OSError as exc:
+            log.error("the refused place could not be stored: %s", exc.__class__.__name__)
+            return self._disk()
+
+    def offer_again(self, body: dict) -> Reply:
+        try:
+            if self.call(self.layer.offer_again, body.get("id")):
+                return Reply(200, {"ok": True})
+        except OSError as exc:
+            log.error("the refused place could not be stored: %s", exc.__class__.__name__)
+            return self._disk()
+        return error(404, "not_found", "This place is not refused any more.")
 
     def undo_pose(self, adjustment_id: str) -> Reply:
         if self.call(self.layer.undo_pose, adjustment_id, self.layer._clock_ms()):

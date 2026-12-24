@@ -166,6 +166,12 @@ class MapView {
     });
     (o.places || []).forEach((z) => scene.push(h("polygon", { points: pts(z.poly_cm, k), class: "place", ...wide(2), "stroke-dasharray": 3 * u + " " + 4 * u, "data-hit": "place:" + z.id })));
     const names = [];
+    (o.suggested || []).forEach((z) => {
+      const p = pts(z.poly_cm, k), b = bbox(z.poly_cm), x = (b[0] + b[2]) / 2 * k, y = (b[1] + b[3]) / 2 * k;
+      scene.push(h("polygon", { points: p, class: "zone halo", ...wide(5) }),
+        h("polygon", { points: p, class: "sug" + (z.sel ? " sel" : ""), ...wide(z.sel ? 3.5 : 2.5), "stroke-dasharray": 8 * u + " " + 5 * u, "data-hit": "sug:" + z.id }, h("title", null, "Suggested place " + z.n)));
+      names.push(circle(x, y, 11, "sugdot", wide(2)), text(x, y + 5 * u, 14, "sugno", String(z.n), { "text-anchor": "middle" }));
+    });
     (o.zones || []).forEach((z) => {
       const p = pts(z.poly_cm, k), c = labelPoint(z.poly_cm), b = bbox(z.poly_cm), room = (b[2] - b[0]) * k / u;
       scene.push(h("polygon", { points: p, class: "zone halo", ...wide(5) }),

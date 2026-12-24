@@ -10,6 +10,12 @@ Assistant says them, `features` (`supported_features`) and `color_modes`. `devic
 `leave.steps`, nothing of its own is stored. It changes a list only when every step is one known action for one entity with no data (or a `brightness_pct`);
 any other list it shows and leaves alone. The view of a picture (`docmodel.homeBox`, the zoom of the Area step) never changes the document.
 
+**0.11.0.** Suggested zones: `core/suggest.py` (pure), `suggest.js`. `api/suggest` gets the map as the page has it, also before the first save, and
+changes nothing. The worker only copies the stays; everything else runs on the thread of the request, one at a time. The answer does not depend on
+the zones: the page itself leaves out what a zone covers, so drawing does not ask again. It asks when the picture, the rooms or a sensor changed, and every
+10 minutes. A refusal is kept in the radar's own coordinates under a key that outlives the map (`own` or the node prefix). `PositionSource` has two
+more methods, `stays` and `set_paused`.
+
 Branch `radar-map-editor`. Three people work at the same time: **A** server geometry, **B** actions and learning, **C** the page. Each
 part changes only its own files; what crosses a border is in this document, in `core/maptypes.py`, `core/mapports.py` and in the
 examples of `tests/editor_fixtures.py`. When the text and the examples disagree, the examples win.
@@ -118,7 +124,7 @@ the one in force, and while the owner drags, the one being dragged.
 - Limits: constants at the top of `core/maptypes.py`.
 
 Other files in `/data/map/`: A `picture.png`, `picture.staged.png`, `map.json.bak-<rev>`, `sources.json` (pose estimates, grids of further
-radars); B `learn.json`, `runtime.json`. Only the save writes `map.json`; a test of A and one of B check that learning leaves its bytes.
+radars, since 0.11.0 their stays), `places.json` (refused suggestions); B `learn.json`, `runtime.json`. Only the save writes `map.json`; a test of A and one of B check that learning leaves its bytes.
 
 ## 5. HTTP
 
@@ -135,6 +141,9 @@ from the root of what was sent (`zones/0/enter/steps/1/data/brightness_pct`).
 | `GET ./api/live` | A and B | | `example_live()`; the page asks once a second while it is visible |
 | `GET ./api/catalog?fresh=1` | B | | `example_catalog()`; `{ok: false, error: "no_access"/"unreachable", text}` with 200 |
 | `GET ./api/heat?source=s1&kind=walk` | A | `kind` walk, presence | `{source, kind, cell_cm, cells: [[x, y, seconds]]}` in **radar cm** |
+| `POST ./api/suggest` | A | `{map}`, zones not needed | `example_suggest()`: `places[]` `{id, poly_cm, why, minutes, days, at}`, `text` when there is none, `left_out[]`, `cautions[]`, `poses[]` (in force or estimated, in the order of `sources`), `refused[]` `{id, ms, at_cm}` |
+| `POST ./api/suggest/no` | A | `{at}` of a place | `{ok, id}` |
+| `POST ./api/suggest/again` | A | `{id}` of a refusal | `{ok}`; 404 |
 | `GET ./picture.png?v=<sha>` | A | | PNG: the staged one if `v` is its sha, else the one in force |
 | `POST ./api/picture` | A | the PNG, at most 3 MB | `{ok, sha, w, h}`; 422 `bad_picture` |
 | `POST ./api/map` | A, lists B | `{rev, force, map}` | 200 `{ok, rev, map, issues}` (warnings); 422 `{ok: false, error: "invalid", text, issues}`; 409 `{ok: false, error: "conflict", text, rev, map}`; `force` saves over it |
