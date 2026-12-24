@@ -8,7 +8,7 @@ import { btn, chip, draw, h } from "./ui.js";
 import { activityPanel, livePanel, mapPanel, scene, sensorsPanel, tools } from "./panels.js";
 import { zonesPanel } from "./zones.js";
 import { picking } from "./devpanel.js";
-import { foundPose } from "./suggest.js";
+import { foundPose, outline, reshape, shown, stretched } from "./suggest.js";
 import { leaveSheet, sheet } from "./sheets.js";
 import { startWizard, wizard, wizardStart, wizardMove, wizardEnd, wizardTap } from "./wizard.js";
 
@@ -17,7 +17,7 @@ const root = document.getElementById("app");
 
 const A = { state: null, live: null, cat: null, catBusy: null, catAt: 0, doc: null, rev: 0, savedJson: "", floorSrc: null, blob: null, blobUrl: null, tab: "live", sel: null,
   srcSel: null, roomSel: null, corner: null, tool: null, draft: [], rect: null, points: [], pointsM: "", placing: null, heatOn: true, heat: {}, sheet: null, wiz: null, issues: [], saveErr: "",
-  busy: "", toast: null, lost: false, theirs: false, raw: {}, units: {}, menu: null, more: {}, drag: null, restored: false, adv: {}, idle: {}, pick: null, whole: false, sug: { data: null, q: "", at: 0, busy: false, err: "", seq: 0 }, sugSel: null, sugShow: null };
+  busy: "", toast: null, lost: false, theirs: false, raw: {}, units: {}, menu: null, more: {}, drag: null, restored: false, adv: {}, idle: {}, pick: null, whole: false, sug: { data: null, q: "", at: 0, busy: false, err: "", seq: 0, edits: {} }, sugSel: null, sugShow: null };
 
 let queued = false;
 A.render = () => {
@@ -407,6 +407,12 @@ const hooks = {
     if (A.tool === "place") { const placing = A.placing; return go({ kind: "ring", id: putSensor(p), placing }); }
     if (what === "measure") return go({ kind: "measure", i: +id, points: A.points });
     if (A.tool) return false;
+    if ((what === "sug" || what === "sugsize") && A.on("zones")) {                  // a suggested place: its size and spot, before it is added
+      const place = shown(A).find((x) => x.id === (what === "sug" ? id : A.sugSel));
+      if (!place) return false;
+      A.sugSel = place.id;
+      return go({ kind: what, id: place.id, i: +id, poly: outline(A, place), was: A.sug.edits[place.id] });
+    }
     if (what === "corner") { A.corner = +id; return go({ kind: "corner", i: +id }); }
     if (what === "mid") {
       if (A.zone(A.sel).poly_cm.length >= LIMITS.corners) return false;
@@ -434,7 +440,12 @@ const hooks = {
       const xs = d.poly.map((o) => o[0] * c), ys = d.poly.map((o) => o[1] * c), pic = A.doc.picture;
       const dx = Math.min(pic.w - Math.max(...xs), Math.max(-Math.min(...xs), p[0] - d.from[0])), dy = Math.min(pic.h - Math.max(...ys), Math.max(-Math.min(...ys), p[1] - d.from[1]));
       A.editZone(A.sel, (x) => ({ ...x, poly_cm: d.poly.map((o) => [o[0] + dx / c, o[1] + dy / c]) }));
-    } else if (d.kind === "dot") A.editSource(d.id, (s) => ({ ...s, pose: { ...s.pose, x_cm: q[0] / c, y_cm: q[1] / c } }));
+    } else if (d.kind === "sug") {
+      const xs = d.poly.map((o) => o[0] * c), ys = d.poly.map((o) => o[1] * c), pic = A.doc.picture;
+      const dx = Math.min(pic.w - Math.max(...xs), Math.max(-Math.min(...xs), p[0] - d.from[0])), dy = Math.min(pic.h - Math.max(...ys), Math.max(-Math.min(...ys), p[1] - d.from[1]));
+      reshape(A, d.id, d.poly.map((o) => [o[0] + dx / c, o[1] + dy / c]));
+    } else if (d.kind === "sugsize") reshape(A, d.id, stretched(d.poly, d.i, [q[0] / c, q[1] / c]));
+    else if (d.kind === "dot") A.editSource(d.id, (s) => ({ ...s, pose: { ...s.pose, x_cm: q[0] / c, y_cm: q[1] / c } }));
     else if (d.kind === "ring") {
       const s = A.doc.sources.find((x) => x.id === d.id), x = s.pose.x_cm * c, y = s.pose.y_cm * c;
       if (Math.hypot(p[0] - x, p[1] - y) > 12 * view.k) A.editSource(d.id, (o) => ({ ...o, pose: { ...o.pose, heading_deg: headingTo(x, y, p[0], p[1]), heading_mode: d.placing ? o.pose.heading_mode : "hand" } }));      // corrected by the owner: it stays
@@ -461,6 +472,7 @@ const hooks = {
     A.drag = null; A.rect = null;
     if (!d) return;
     if (d.wizard) { d.undo(); return; }
+    if (d.kind === "sug" || d.kind === "sugsize") { if (d.was) reshape(A, d.id, d.was); else delete A.sug.edits[d.id]; }
     if (d.points) A.points = d.points;
     if (d.placing) { A.tool = "place"; A.placing = d.placing; A.srcSel = null; }
     if (d.before) A.set(d.before);

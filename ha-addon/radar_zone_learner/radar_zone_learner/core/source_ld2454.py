@@ -213,7 +213,7 @@ class RadarUnit:
         grids = [decode_array("f", data[k], self.geom.nc) for k in ("walk", "presence")]
         if any(not (math.isfinite(v) and v >= 0) for g in grids for v in g):
             raise ValueError("bad grid value")
-        stays, ghosts = _records(data.get("stays", ()), STAY_KEYS), _records(data.get("ghosts", ()), GHOST_KEYS)      # none before 0.11.0
+        stays, ghosts = _records(data.get("stays", ()), STAY_KEYS), _records(data.get("ghosts", ()), GHOST_KEYS)      # none before 0.11.1
         cover = {int(d): [float(v) for v in row] for d, row in data.get("coverage", {}).items()}
         if any(len(row) != 24 or not all(0 <= v <= 7200 for v in row) for row in cover.values()):
             raise ValueError("bad coverage")

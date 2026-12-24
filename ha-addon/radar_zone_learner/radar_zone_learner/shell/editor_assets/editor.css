@@ -96,7 +96,7 @@ pre.yaml{margin:6px 0;background:#f6f7f9;border:1px solid var(--line);border-rad
 .zone{fill:none}.zone.halo{stroke:#fff;pointer-events:none}.zone.on{fill:#167a41;stroke:#167a41;fill-opacity:.25}.zone.held{fill:#b17300;stroke:#b17300;fill-opacity:.25}.zone.off{fill:#5d646e;stroke:#5d646e;fill-opacity:.12}
 .zone.na{fill:#b3261e;stroke:#b3261e;fill-opacity:.15}.zone.edit{fill:#0b63c5;stroke:#0b63c5;fill-opacity:.25;cursor:move}.zone.faint{fill:#5d646e;stroke:#5d646e;fill-opacity:.06;stroke-opacity:.5}
 .zone:not(.edit):not(.halo){cursor:pointer}.drawing .zone{pointer-events:none}
-.sug{fill:#7a3db8;stroke:#7a3db8;fill-opacity:.14;cursor:pointer}.sug.sel{fill-opacity:.3}.sugdot{fill:#7a3db8;stroke:#fff;pointer-events:none}.sugno{fill:#fff;font-weight:700;pointer-events:none}
+.sug{fill:#7a3db8;stroke:#7a3db8;fill-opacity:.14;cursor:pointer}.sug.sel{fill-opacity:.3}.sugframe{fill:none;stroke:#7a3db8;pointer-events:none}.sugdot{fill:#7a3db8;stroke:#fff;pointer-events:none}.sugno{fill:#fff;font-weight:700;pointer-events:none}
 .place{fill:#5d646e;fill-opacity:.05;stroke:#5d646e;pointer-events:none}.ignore{fill:#5d646e;fill-opacity:.2;stroke:#5d646e}
 .name{fill:#16181c;font-weight:700;stroke:#fff;paint-order:stroke}.bartext{fill:#16181c}.roomname{fill:#3d434b;stroke:#fff;stroke-opacity:.6;paint-order:stroke}
 .dim{stroke:#16181c;fill:none;pointer-events:none}.dimtext{fill:#16181c;font-weight:600;stroke:#fff;paint-order:stroke}.room{fill:#fff;fill-opacity:0;stroke:#4b5058;stroke-opacity:.5}.room.sel{stroke:var(--acc);stroke-opacity:1;fill:var(--acc);fill-opacity:.08}
