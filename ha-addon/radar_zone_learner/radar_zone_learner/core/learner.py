@@ -10,6 +10,7 @@ from datetime import date
 from typing import Optional
 
 from . import drift as drift_mod
+from . import explainview as explainview_mod
 from . import labels as labels_mod
 from . import movedfrom as movedfrom_mod
 from . import radarmoved as radarmoved_mod
@@ -416,6 +417,10 @@ class Learner:
                 lb = zones_mod.find_label(self, sel)
                 return frozenset(lb["cells"]) if lb is not None else None
         return frozenset(s["cells"]) if s is not None else None
+
+    def explain_view(self) -> dict:
+        """0.8.0: what the learner is doing and why, as plain data (``core/explainview.py``). Read-only."""
+        return explainview_mod.explain_view(self)
 
     def where_am_i(self, selected: Optional[str] = None) -> WhereView:
         """Where the single confirmed track is (spec 2.7)."""

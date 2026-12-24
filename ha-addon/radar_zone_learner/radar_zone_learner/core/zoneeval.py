@@ -108,14 +108,17 @@ def make_row(zid, occ, count, held, variant, ldr, delay_s, delay_src, margin_cm,
 
 class _Ring:
     """The last detections of one track near one zone: (device ms, inside, counted). ``ni`` / ``nc`` are the numbers of entries
-    that are inside / counted (kept up to date at every append, so the enter test and the 'any inside' test read a number)."""
-    __slots__ = ("e", "n", "ni", "nc")
+    that are inside / counted (kept up to date at every append, so the enter test and the 'any inside' test read a number).
+    0.8.0: ``tot`` / ``fast`` count the inside detections of the whole approach and those too fast to count (``near_miss``)."""
+    __slots__ = ("e", "n", "ni", "nc", "tot", "fast")
 
     def __init__(self, n: int) -> None:
         self.e: deque = deque(maxlen=n)
         self.n = n
         self.ni = 0
         self.nc = 0
+        self.tot = 0
+        self.fast = 0
 
 
 class _Trk:
@@ -230,6 +233,7 @@ class ZoneEval:
         self._quiet = -1                           # device ms up to which a sweep finds nothing to do (see ``_sweep``)
         self._iview: dict = {}                     # zid -> ``_info_view`` of the zone6.info entry it was made from
         self._debug: deque = deque(maxlen=DEBUG_MAX)
+        self._missed: dict = {}                    # zid -> (wall ms, "fast" | "brief"): the last approach that did not turn it on
         self._ev_wall: deque = deque()             # wall ms of the events of the last 24 h
         self.counters = {"zones_skipped_kind": 0}
 
@@ -275,6 +279,8 @@ class ZoneEval:
         self.counters["zones_skipped_kind"] = skipped
         for zid in [k for k in self._iview if k not in self.zones]:
             del self._iview[zid]
+        for zid in [k for k in self._missed if k not in self.zones]:
+            del self._missed[zid]
         dc: set = set()
         for cells in door_cells:
             dc.update(cells)
@@ -700,8 +706,11 @@ class ZoneEval:
                 ring.nc -= o[2]
             e.append((t, True, counted))
             ring.ni += 1
+            ring.tot += 1
             if counted:
                 ring.nc += 1
+            else:
+                ring.fast += 1
             if counted and ring.nc >= p.enter_k:
                 self._join(z, T, t, ring)
                 n_mem += 1                            # _join made the track a member of z
@@ -730,6 +739,7 @@ class ZoneEval:
                     e.append((t, False, False))
                     if not ring.ni:
                         del rings[zid]
+                        self._near_miss(zid, ring)
 
     def _out_outside(self, T: _Trk, zid: str, t: int = 0) -> bool:
         """An outside detection of a member (leave rule, 0.7.3): True when fewer than ``leave_k`` of its last ``leave_n`` detections are
@@ -847,6 +857,8 @@ class ZoneEval:
             self._next_trk_clean = t + 5000
             old = [tid for tid, T in self.trk.items() if t - T.last_det > self.p6.vanish_ms * 3 and not T.member]
             for tid in old:
+                for zid, ring in self.trk[tid].rings.items():
+                    self._near_miss(zid, ring)
                 del self.trk[tid]
         if not self._act:
             return
@@ -1066,6 +1078,34 @@ class ZoneEval:
         n = self._notes
         self._notes = []
         return n
+
+    def _near_miss(self, zid: str, ring: _Ring) -> None:
+        """An approach ended without an enter (0.8.0): remembered per zone (RAM, the last one only) for ``explain``. Nothing here
+        reads it. An empty zone only: with somebody in it nothing was missed."""
+        z = self.zones.get(zid)
+        if z is not None and not z.occ and ring.tot and self.valid:
+            self._missed[zid] = (self.wall_ms, "fast" if ring.fast * 2 >= ring.tot else "brief")
+
+    def explain(self, zid: str) -> Optional[dict]:
+        """Why the zone is what it is, in numbers (0.8.0, read-only): ``occ``, ``since_s`` (how long in this state's occupancy),
+        ``people`` (tracks seen inside now), and for a held zone ``lost_s`` (since the last detection inside), ``left_s`` (until it
+        clears by itself), ``door`` (the person was last seen walking out through a learned door) and ``waiting`` (the frames are
+        interrupted, so the countdown stands still). ``missed``: (wall ms, "fast" | "brief") of the last approach that did not turn
+        the zone on, or None. None for a zone that is not evaluated."""
+        z = self.zones.get(zid)
+        if z is None:
+            return None
+        now = self.last_end_dev
+        out = {"valid": bool(self.valid and not self.suspended), "occ": bool(z.occ), "people": len(z.S),
+               "since_s": max(0, (now - z.since) // 1000) if z.occ else 0, "lost_s": None, "left_s": None,
+               "door": False, "waiting": self._gap_dev is not None, "missed": self._missed.get(zid)}
+        if z.occ and not z.S and z.V:
+            d_ms = self._delay_ms(z)
+            last = max(z.V, key=lambda v: self._deadline(v, d_ms))
+            out["lost_s"] = max(0, (now - max(v.last_det for v in z.V)) // 1000)
+            out["left_s"] = max(0, (self._deadline(last, d_ms) - now + 999) // 1000)
+            out["door"] = last.door
+        return out
 
     def forget(self, zid: str) -> None:
         """``ZoneForget``: evidence and tuning of one zone are gone (the caller cleared ``zone6``); the evaluator drops
