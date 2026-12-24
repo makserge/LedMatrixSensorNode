@@ -1,0 +1,128 @@
+// The map document in the page (part C). Pure. Inside the page lengths are fractions of a centimetre; cleaned() makes what the app takes.
+import { bbox, inPoly, inSector, isSimple } from "./geom.js";
+
+const LIMITS = { sources: 16, zones: 48, rooms: 48, corners: 24, steps: 20, conditions: 5, name: 48, leaveMin: 3, leaveMax: 900, waitMax: 21600,
+  lossMax: 1440, marginMin: -50, marginMax: 100 };
+const PREFIX = /^[A-Za-z0-9_/-]{1,64}$/;
+
+const copy = (v) => JSON.parse(JSON.stringify(v));
+
+// "6,4" and "6.4" -> 6.4; empty -> null; anything else -> NaN.
+function num(text) {
+  const t = String(text ?? "").trim().replace(",", ".");
+  return t === "" ? null : /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? +t : NaN;
+}
+
+const median = (a) => { const s = [...a].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+
+// Pixels per metre from the typed sizes: {ppm, used, off: [{room, key, ppm}], agree (largest difference, %)}, or null.
+function scaleOf(rooms) {
+  const all = [];
+  rooms.forEach((r, i) => {
+    if (r.w_m > 0) all.push({ room: i, key: "w_m", ppm: (r.box_px[2] - r.box_px[0]) / r.w_m });
+    if (r.h_m > 0) all.push({ room: i, key: "h_m", ppm: (r.box_px[3] - r.box_px[1]) / r.h_m });
+  });
+  if (!all.length) return null;
+  const ppm = median(all.map((e) => e.ppm)), diff = (e) => Math.abs(e.ppm / ppm - 1);
+  return { ppm, used: all.length, off: all.filter((e) => diff(e) > 0.15), agree: 100 * Math.max(...all.filter((e) => diff(e) <= 0.15).map(diff), 0) };
+}
+
+// A new scale: sensors and zones stay on the same spot of the picture.
+function rescale(doc, ppm, from) {
+  const k = doc.picture.px_per_m / ppm, f = (v) => v * k;
+  const out = { ...doc, picture: { ...doc.picture, px_per_m: ppm, scale_from: from },
+    zones: doc.zones.map((z) => ({ ...z, poly_cm: z.poly_cm.map((p) => p.map(f)) })),
+    sources: doc.sources.map((s) => ({ ...s, pose: { ...s.pose, x_cm: f(s.pose.x_cm), y_cm: f(s.pose.y_cm) } })) };
+  return out;
+}
+
+function freshId(list) {
+  let n = 1;
+  while (list.some((x) => x.id === "new" + n)) n++;
+  return "new" + n;
+}
+
+function freeName(list, base) {
+  let n = list.length + 1;
+  while (list.some((x) => x.name === base + " " + n)) n++;
+  return base + " " + n;
+}
+
+const newZone = (doc, poly, name) => ({ id: freshId(doc.zones), name: name || freeName(doc.zones, "Zone"), poly_cm: poly, count_passers: false, margin_cm: 25,
+  sources: "auto", enter: { conditions: [], steps: [] }, leave: { after_s: 120, after_mode: "auto", conditions: [], steps: [] },
+  on_sensor_loss: { mode: "nothing" } });
+
+const newSource = (doc, found, x, y, heading) => ({ id: freshId(doc.sources), type: found.type || "ld2454", name: doc.sources.length ? freeName(doc.sources, "Radar") : "Radar",
+  node_prefix: found.node_prefix, attached: !!found.attached, enabled: true,
+  pose: { x_cm: x, y_cm: y, heading_deg: heading, heading_mode: "auto", mirror: false, mirror_mode: "auto" }, range_cm: 600, fov_deg: 120 });
+
+// What goes to the server: known keys in a fixed order, whole centimetres.
+function cleaned(doc, floor) {
+  if (!doc) return null;
+  const r = Math.round, list = (l) => ({ conditions: l.conditions, steps: l.steps });
+  return { schema: 1,
+    picture: { sha: doc.picture.sha, w: doc.picture.w, h: doc.picture.h, px_per_m: r(doc.picture.px_per_m * 1000) / 1000, scale_from: doc.picture.scale_from },
+    rooms: doc.rooms.map((m) => ({ id: m.id, name: m.name, box_px: m.box_px.map(r), w_m: m.w_m ?? null, h_m: m.h_m ?? null })),
+    floor,
+    sources: doc.sources.map((s) => ({ id: s.id, type: s.type, name: s.name, node_prefix: s.node_prefix, attached: s.attached, enabled: s.enabled,
+      pose: { x_cm: r(s.pose.x_cm), y_cm: r(s.pose.y_cm), heading_deg: ((r(s.pose.heading_deg) % 360) + 360) % 360, heading_mode: s.pose.heading_mode,
+        mirror: s.pose.mirror, mirror_mode: s.pose.mirror_mode }, range_cm: r(s.range_cm), fov_deg: r(s.fov_deg) })),
+    zones: doc.zones.map((z) => ({ id: z.id, name: z.name, poly_cm: z.poly_cm.map((p) => p.map(r)), count_passers: z.count_passers, margin_cm: z.margin_cm,
+      sources: z.sources, enter: list(z.enter), leave: { after_s: z.leave.after_s, after_mode: z.leave.after_mode, ...list(z.leave) },
+      on_sensor_loss: z.on_sensor_loss })) };
+}
+
+// What the page can see by itself before it asks the server. Same shape as the server's issues.
+function check(doc, floorTooLarge) {
+  const out = [], bad = (path, text) => out.push({ path, code: "page", text, level: "error" });
+  if (floorTooLarge) bad("picture/px_per_m", "With this scale the map would be more than 50 m wide. Check the sizes you typed.");
+  if (doc.picture.scale_from === "guess" && doc.zones.length) bad("picture/scale_from", "The size of the map is not known yet: type the size of a room.");
+  doc.rooms.forEach((m, i) => {
+    if (Number.isNaN(m.w_m) || Number.isNaN(m.h_m)) bad("rooms/" + i, "The size of \u201c" + m.name + "\u201d is not a number of metres.");
+    if (!m.name.trim()) bad("rooms/" + i + "/name", "Give every room a name.");
+  });
+  doc.zones.forEach((z, i) => {
+    const at = "zones/" + i;
+    if (!z.name.trim()) bad(at + "/name", "Give this zone a name.");
+    if (!isSimple(z.poly_cm)) bad(at + "/poly_cm", "The outline of \u201c" + z.name + "\u201d crosses itself. Move a corner.");
+    if (!(z.leave.after_s >= LIMITS.leaveMin && z.leave.after_s <= LIMITS.leaveMax)) bad(at + "/leave/after_s", "The time after leaving must be from 3 seconds to 15 minutes.");
+    if (!(z.margin_cm >= LIMITS.marginMin && z.margin_cm <= LIMITS.marginMax)) bad(at + "/margin_cm", "The tolerance at the edge must be from -50 to 100 cm.");
+    const l = z.on_sensor_loss;
+    if (l.mode === "run_leave" && !(l.after_min >= 1 && l.after_min <= LIMITS.lossMax)) bad(at + "/on_sensor_loss/after_min", "The time without a sensor must be from 1 minute to 24 hours.");
+    if (Array.isArray(z.sources) && !z.sources.length) bad(at + "/sources", "Choose at least one sensor, or \u201cAutomatic\u201d.");
+  });
+  doc.sources.forEach((s, i) => {
+    const at = "sources/" + i;
+    if (!s.name.trim()) bad(at + "/name", "Give this sensor a name.");
+    if (!(s.pose.heading_deg >= -360 && s.pose.heading_deg <= 720)) bad(at + "/pose/heading_deg", "The direction must be a number from 0 to 359.");
+    if (!(s.range_cm >= 50 && s.range_cm <= 2000)) bad(at + "/range_cm", "The range must be from 0.5 to 20 m.");
+    if (!(s.fov_deg >= 10 && s.fov_deg <= 360)) bad(at + "/fov_deg", "The field of view must be from 10 to 360 degrees.");
+  });
+  return out;
+}
+
+// Which sensors see at least 30 % of the zone; pose(source) is the pose in force.
+function covering(zone, sources, pose) {
+  const b = bbox(zone.poly_cm), pts = [];
+  for (let i = 0; i < 14; i++) for (let j = 0; j < 14; j++) {
+    const x = b[0] + (i + 0.5) * (b[2] - b[0]) / 14, y = b[1] + (j + 0.5) * (b[3] - b[1]) / 14;
+    if (inPoly(x, y, zone.poly_cm)) pts.push([x, y]);
+  }
+  return sources.filter((s) => {
+    if (!s.enabled) return false;
+    if (Array.isArray(zone.sources)) return zone.sources.includes(s.id);
+    const p = pose(s);
+    return pts.length > 0 && pts.filter((q) => inSector(p, s.range_cm, s.fov_deg, q[0], q[1])).length >= 0.3 * pts.length;
+  });
+}
+
+// Zones say sensors by id; a removed sensor leaves their lists.
+function dropSource(doc, id) {
+  return { ...doc, sources: doc.sources.filter((s) => s.id !== id), zones: doc.zones.map((z) => {
+    if (!Array.isArray(z.sources) || !z.sources.includes(id)) return z;
+    const left = z.sources.filter((x) => x !== id);
+    return { ...z, sources: left.length ? left : "auto" };
+  }) };
+}
+
+export { LIMITS, PREFIX, copy, num, scaleOf, rescale, freshId, freeName, newZone, newSource, cleaned, check, covering, dropSource };
