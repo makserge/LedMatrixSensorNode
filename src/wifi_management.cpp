@@ -1,5 +1,6 @@
 #include "wifi_management.h"
 #include <esp_wifi.h>
+#include "ota_trial.h"
 #include "web_server_ui.h"
 
 // The network WiFiManager saved, copied when the backup takes over the STA config
@@ -73,6 +74,7 @@ void initWiFiManagement() {
 
     wm.setConfigPortalTimeout(WIFI_CONFIG_TIMEOUT);
 
+    otaTrialWifiStage();
     bool connected = wm.autoConnect(WIFI_PORTAL_NAME);
 
     if (!connected) {

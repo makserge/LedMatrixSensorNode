@@ -12,6 +12,7 @@
 #include "ld2412_sensor.h"
 #include "ld2454_sensor.h"
 #include "i2c_mutex.h"
+#include "ota_trial.h"
 #include "web_server_ui.h"
 #ifdef BOARD_REV2
 #include "radar_power.h"
@@ -22,6 +23,7 @@ void setup() {
 #ifdef BOARD_REV2
     radarPowerEarlyInit();         // FIRST: drives GPIO9 before anything else runs (spec 4.4); R7 kept the radars ON until now
 #endif
+    otaTrialBegin();               // a freshly updated image can still be rolled back from here on
 
     initI2CMutex();
 

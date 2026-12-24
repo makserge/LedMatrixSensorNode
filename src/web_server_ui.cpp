@@ -6,6 +6,8 @@
 #include <esp_wifi.h>
 #include "constants.h"
 #include "display_manager.h"
+#include "ota_image.h"
+#include "ota_trial.h"
 #include "task_registry.h"
 #ifdef BOARD_REV2
 #include "radar_power.h"
@@ -21,6 +23,7 @@ static volatile size_t otaWrittenBytes = 0;
 static String otaLastError = "";
 static bool otaLastSuccess = false;
 static unsigned long otaStartMs = 0;
+static OtaMarkerScanner otaMarker;   // has the uploaded file this board's marker?
 
 // Minimal, dependency-free HTML/JS UI: firmware flash panel with
 // upload/flash progress, running-firmware fingerprint and WiFi reset.
@@ -298,8 +301,9 @@ static void leaveOtaMode() {
 }
 
 void WebUi::begin() {
-    static const char *headerKeys[] = {"Origin", "Referer"};
-    _server.collectHeaders(headerKeys, 2);
+    // Content-Type: handleOtaUpload() needs it to tell an upload from a plain POST.
+    static const char *headerKeys[] = {"Origin", "Referer", "Content-Type"};
+    _server.collectHeaders(headerKeys, 3);
 
     auto get = [this](const char *path, std::function<void()> h) {
         _server.on(path, HTTP_GET, [this, h]() { if (requestAllowed(false)) h(); });
@@ -327,11 +331,13 @@ void WebUi::begin() {
     );
 
     _server.begin();
+    otaTrialWebStarted();
     Serial.printf("[Web] UI and OTA ready at http://%s/\n", WiFi.localIP().toString().c_str());
 }
 
 void WebUi::loop() {
     _server.handleClient();
+    otaTrialLoop();
 }
 
 void WebUi::handleRoot() {
@@ -439,10 +445,24 @@ void WebUi::handleOtaDone() {
 }
 
 void WebUi::handleOtaUpload() {
+    // The core reads the whole body inside handleClient(), so loop() does not come round until it is in, also for an
+    // upload refused below. A chunk arriving shows that the web server works: without this a slow upload during a
+    // trial would roll back a healthy image.
+    otaTrialLoop();
+    // The core also calls this for the body of a POST that is not multipart (its "raw" path, the same callback).
+    // There is no upload object then: _server.upload() would dereference a null pointer and reboot the node.
+    // The core takes its multipart path exactly when Content-Type starts with "multipart/", and clears the
+    // collected headers before every request. handleOtaDone() then answers 500.
+    if (!_server.header("Content-Type").startsWith("multipart/")) return;
     HTTPUpload &upload = _server.upload();
     if (upload.status == UPLOAD_FILE_START) {
         if (!requestAllowed(true, false)) { // cross-site: never start writing an image
             otaLastError = "forbidden: cross-site request";
+            otaLastSuccess = false;
+            return;
+        }
+        if (otaTrialRunning()) { // writing now would overwrite the image to go back to
+            otaLastError = "The last update is still on trial - try again in a minute";
             otaLastSuccess = false;
             return;
         }
@@ -452,6 +472,7 @@ void WebUi::handleOtaUpload() {
         otaLastError = "";
         otaLastSuccess = false;
         otaStartMs = millis();
+        otaMarker.begin(OTA_BOARD_MARKER);
         enterOtaMode();
         if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
             otaLastError = "Update.begin() failed - check partition scheme has room for OTA";
@@ -459,6 +480,7 @@ void WebUi::handleOtaUpload() {
         }
     } else if (upload.status == UPLOAD_FILE_WRITE) {
         if (!Update.isRunning()) return; // begin() refused/never ran - drain the stream silently
+        otaMarker.feed(upload.buf, upload.currentSize);
         if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
             otaLastError = "Flash write failed mid-upload";
             Update.printError(Serial);
@@ -473,13 +495,18 @@ void WebUi::handleOtaUpload() {
         otaActive = false;
         // Not running: begin() refused/never ran, or a write failure already aborted it - error recorded.
         if (Update.isRunning()) {
+            // Checked before end(), which is what makes the new image the boot one.
+            if (otaLastError.length() == 0 && !otaMarker.found()) {
+                otaLastError = "Refused: no marker of this board in the file (built for the other board revision, "
+                               "or older than the markers - flash that over USB)";
+            }
             if (otaLastError.length() == 0 && Update.end(true)) {
                 otaLastSuccess = true;
                 Serial.printf("[OTA] Success, %u bytes in %lu ms\n", (unsigned)upload.totalSize, millis() - otaStartMs);
                 return; // stay in OTA mode; handleOtaDone() reboots into the new image
             }
             if (otaLastError.length()) {
-                Update.abort(); // a mid-upload write failed - don't finalize a partial image
+                Update.abort(); // a write failed or the image is not for this board - never make it the boot one
             } else {
                 otaLastError = "Update.end() failed - image may be corrupt or too large";
                 Update.printError(Serial);
