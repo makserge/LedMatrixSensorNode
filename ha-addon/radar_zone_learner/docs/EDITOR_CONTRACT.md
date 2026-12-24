@@ -1,5 +1,10 @@
 # Map editor: contract between the three parts
 
+**Merged in 0.9.0.** This is now the description of the internal interfaces; the ownership table is history. Changed at the merge: `api/catalog`
+also carries `blocked`, the ids that `allow_system_actions` would allow, so that the page can say why one is refused; the entity ids of
+`zones_info` are kept in `sources.json` (`entities`) and do not follow a renamed zone, as in Home Assistant. `tests/test_editor_e2e.py` runs
+the page against the whole app.
+
 Branch `radar-map-editor`. Three people work at the same time: **A** server geometry, **B** actions and learning, **C** the page. Each
 part changes only its own files; what crosses a border is in this document, in `core/maptypes.py`, `core/mapports.py` and in the
 examples of `tests/editor_fixtures.py`. When the text and the examples disagree, the examples win.

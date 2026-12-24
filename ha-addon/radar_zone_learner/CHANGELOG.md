@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.9.0 - Draw the zones on a map, and say what they do
+
+The side panel is now a map editor. **Read before you update: the app asks for access to Home Assistant's API (`homeassistant_api`) to run
+the actions of your zones, and its page is for administrators only (`panel_admin`).** Without a map nothing else changes: topics,
+entities, blueprints, `state.json` and the node's firmware stay as they are.
+
+- **Map**: choose a screenshot of your vacuum app's map or a picture of a floor plan, type the size of a room, tap where the radar hangs.
+  The app finds the rooms, paints over the cleaning path and works out the scale. The original picture does not leave the browser; the
+  cleaned cut-out is stored in `/data/map` and is in the app's backups.
+- **Zones**: polygons drawn on the map. Each is a device in Home Assistant with an occupancy `binary_sensor` and a people counter.
+- **Actions**: per zone one list for 'someone enters' and one for 'everyone has left', after a delay. A list takes any action Home Assistant
+  offers (services, scripts, scenes, notifications), waits, a time window and entity states; by form or as YAML. Nothing is preselected
+  and nothing runs before you save. The switch 'Zone actions' pauses everything. Restarting, backups, shell commands and Python scripts
+  are refused unless the new option `allow_system_actions` is on.
+- **Several radars** on one map, in one room or in several: each with its own position, direction, mirroring and state. Somebody seen by two is
+  counted once; a silent one neither switches a zone off while another still watches it nor holds it for ever. A further board needs
+  a firmware with its own MQTT client id and topic prefix; the first board is not touched.
+- **Adjusts itself**: the leave delay (between half and three times what you typed), spots where something is seen that never walks, and the
+  direction of a radar whose direction is on 'Auto'. Every change is listed with its reason and an Undo; what you drew is never changed.
+- **Says why**: every zone has a sentence for its state; 'Activity' lists what happened, what ran and what failed. The status page and the
+  text sensor 'What it is doing' count the zones of the map. The old page is at Activity, 'Status of the learner'.
+- Sensors are modules behind one small interface (`core/sources.py`); another type is one new file and one line.
+
 ## 0.8.0 - Says what it does, and why
 
 The app worked, but nobody could tell what it was doing. This release makes it explain itself; how zones are evaluated and learned is

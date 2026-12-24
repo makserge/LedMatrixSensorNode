@@ -7,10 +7,11 @@ to 0.7.2. The app is installed from GitHub (`https://github.com/makserge/LedMatr
 menu > Repositories) or from a zip in the `addons` share. Use the address of your own test Home Assistant (the first tests ran on 192.168.8.233, the
 second instance is 192.168.8.100). The log shows `connected to core-mosquitto:1883` and `subscribed (35 topics)` (36 from 0.7.2).
 This page is the order to run the checks in (T1 to T10 for zones, U1 to U7 for P7) and the corrections found so far. Since 0.8.0 the app's own page
-('Radar zones' in the side panel) says what is happening at every step.
+('Radar zones' in the side panel) says what is happening at every step. Since 0.9.0 that page is the map editor; what is meant here is at Activity,
+'Status of the learner'.
 
-Nothing the app does changes your home: it only publishes entities and review items. Lights and scenes switch only if you create the optional
-blueprint automation.
+What this page tests changes nothing in your home: learned zones only publish entities and review items, and lights switch only if you create the
+optional blueprint automation. (Zones drawn on the map, new in 0.9.0, run the actions you give them.)
 
 Names in newer Home Assistant versions: "Developer tools" is called **Tools**, "Add-ons" are **Apps**; the MQTT listener is under
 **Settings > Devices & services > MQTT > Configure**.

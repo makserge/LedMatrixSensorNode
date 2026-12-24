@@ -1,7 +1,7 @@
 name: "Radar Zone Learner"
-version: "0.8.0"
+version: "0.9.0"
 slug: "radar_zone_learner"
-description: "Learns places from the LED matrix node's LD2454 radar frames, reports occupancy of the zones you confirmed and notices moved furniture and a moved radar. Its page says in plain words what it does and why."
+description: "Draw your home, put the radar on it and give each zone its own Home Assistant actions. Also learns places by itself from the LED matrix node's LD2454 frames and says in plain words what it does and why."
 arch:
   - aarch64
   - amd64

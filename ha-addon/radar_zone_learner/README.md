@@ -1,44 +1,49 @@
 # Radar Zone Learner (Home Assistant app)
 
 A local Home Assistant app ("add-on" in older Home Assistant versions) that learns the places people use
-in a room from the LED matrix node's LD2454 radar frames. Version 0.8.0 (phase P7, on top of P3, P4, P5 and P6) of the
-zone-learning design. **Start with the next section**; the rest is reference. The P4 additions (night window, bed item, optional Night learning, RF and
-coverage sensors, the context blueprint) are described in section 9; the P5 additions (the review of the suggestions on
-a device in Home Assistant, notifications, the privacy controls) in section 10; the P6 additions (occupancy, count and
-events of the zones you confirmed, tuning, and the spot-light blueprint) in section 11; the P7 additions (a place that
-moved, a place nobody uses any more, a radar that was moved or turned, and the tuning data you can export) in section 12.
-The app itself still switches nothing in your home.
+in a room from the LED matrix node's LD2454 radar frames. Version 0.9.0. **Start with the next section**; the rest is reference. Learned zones and
+their entities are in sections 4 to 12.
 
-## Start here: what it does and how to use it
+## Start here: draw your home, get zones that do something
 
-**In one sentence:** it learns where people stay in the room, turns those places into zones that are 'occupied' or 'free', and a
-Home Assistant automation can switch a light by a zone.
+Open 'Radar zones' in the side panel of Home Assistant (Settings → Apps → Radar Zone Learner → *Show in sidebar*, or *Open web UI*; you must be an
+administrator). The first time it leads you through five steps:
 
-**Open its page:** 'Radar zones' in the side panel of Home Assistant (Settings → Apps → Radar Zone Learner → *Show in sidebar*,
-or *Open web UI*). It says in plain words, in English or Russian, what the app is doing now, what you should do next, why each zone
-is on or off, what it has learned and from what, which places it is still studying and what they lack, and what happened lately.
-The page only shows; you answer with the buttons of the device 'Radar zone review'.
+1. **Picture.** Choose a screenshot of your vacuum app's map, or a picture of a floor plan. No picture? Draw the rooms as rectangles.
+2. **Area.** The frame is put around the rooms by itself and the cleaning path is painted over. Drag the frame if it is wrong.
+3. **Sizes.** Type the width or the length of one room in metres. More numbers make it more exact.
+4. **Sensors.** Tap where the radar hangs and drag towards where it looks.
+5. **Zones.** Tap the corners of a place, for example the sofa, and give it a name. *Save and finish*.
 
-**Get a working zone in a minute**
+**Say what a zone does.** Open the zone. There are two lists: *When someone enters* and *When everyone has left* (after the time you type). *Add
+action* offers everything your Home Assistant can do: lights, scenes, scripts, notifications and so on. You can add waits, limit a list to a time of
+day or to the state of an entity, or paste YAML. *Test now* runs a list at once. Nothing runs until you press *Save*. For if / choose / repeat, write a
+script in Home Assistant and call it from the list.
 
-1. Sit or stand at the place for 20 s and move a little.
-2. Type a name in 'Spot name' and press 'Mark spot here' (device 'Radar zone review'). 'Last action' says whether it worked and, if
-   not, what to do. A zone device with that name appears at once.
-3. For a light, create an automation from the blueprint of section 11.6, one per zone. Without it a zone switches nothing.
+Every zone is also a device in Home Assistant with an occupancy sensor (`binary_sensor.radar_zone_<name>`) and a people counter: use it as a
+trigger in Home Assistant's own editor when you need more.
 
-**Or let it find the places itself.** Every night at 03:30 it looks where people stayed. A place seen on 4 different days and on 3
-nights in a row becomes a question, from the 7th night on. Approve makes it a zone, Reject drops it. Until then the page
-lists the places it is studying.
+**Several radars.** *Sensors* → *Add sensor*. All radars share the map; a person seen by two counts once. A further board needs a firmware of
+its own, because today every board uses the same names: change `MQTT_CLIENT_ID` and the prefix `led_matrix_node/` of all topics in
+`include/constants.h` and `include/radar_constants.h`, build it and flash the **second** board once. The first board stays as it is.
 
-**Why did the light not do what I expected?** The page has the answer next to the zone. The usual ones:
+**What it does by itself.** It adjusts the leave delay, ignores spots where something is seen that never walks, and checks the direction of the
+radar after about 30 minutes of walking. *Activity* lists every change with the reason and an *Undo*. What you drew is never changed. In one large
+open room several directions can fit; the page says so, and you set the direction by hand.
 
 | What you see | Why | What to do |
 |---|---|---|
-| The light did not come on | You walked through at 0.8 m/s or faster, or the radar saw you fewer than 3 times inside | Nothing, or make the zone larger with 'margin' |
-| The light goes off while I sit there | The radar loses people who keep still, and the zone's delay was too short | Raise 'clear delay' of the zone; the app also learns it after 10 such gaps |
-| The light stays on long after I left | The radar lost you inside the zone, so the zone waited its delay, and the blueprint waits 60 s more | Lower 'clear delay' or the blueprint's delay |
-| The light never went off | You left while the radars were off or the app restarted; the zone came back as free (the page says that it was reset) and the blueprint ignores that | Turn on 'Also switch off when the zone returns unavailable -> off' in the automation |
-| The zone switches on for seconds with nobody there | Probably a reflection; the page warns about it | 'Advanced item' → Remove, then 'Apply advanced' |
+| Nothing happens when I enter | The zone's sentence on the *Live* tab says why. Usual: walked through too fast, an 'only if' condition, or actions are paused | Untick *Do not count people who only walk through* (under *More*), or change the condition |
+| The dot is not where I am | Position or direction of the radar, or left and right are swapped | *Sensors*: drag the dot and the ring, or choose *Mirrored* |
+| The light goes off while I sit there | The radar loses people who keep still | Type a longer time after leaving |
+| The zone is 'unavailable' or 'no sensor' | No radar that covers it is sending data, or none covers it | Nothing is switched then, unless you chose so under *More* |
+| An action failed | The reason is in *Activity*; the rest of the list ran | Correct the action |
+| 'Actions are off' | The app has no access to Home Assistant's API | Restart the app after the update; zones work as sensors meanwhile |
+
+**Let it find places by itself.** This still works as before and needs no map: every night at 03:30 the app looks where people stayed, and a
+place seen on 4 days and 3 nights in a row becomes a question on the device 'Radar zone review' (from the 7th night). 'Mark spot here' makes a zone
+of the spot where you are. Such zones switch lights only through an automation (blueprint, section 11.6); on the map you can take one over
+with *Copy as zone*. Their page is at *Activity* → *Status of the learner*.
 
 ## 1. What it is
 
@@ -49,9 +54,10 @@ on the debug map; since P5 you can also approve, rename or reject them on the re
 
 What it does not do:
 
-- no room occupancy entity, no presence entity and no automations of its own: a light or a scene is switched only by
+- no room occupancy entity, no presence entity and no automations of its own for learned zones: they switch a light or a scene only through
   the optional blueprint of section 11.6, and the only notification is the optional review push of section 10.4;
-- it has no Home Assistant API access (the manifest asks for none), so it cannot call a service itself;
+- since 0.9.0 it has access to the Home Assistant API and uses it for one thing: the actions you saved for the zones of your map. Without a map
+  it calls nothing;
 - the only things it writes to the node are the three schedule topics of the night window (section 9.4: an approved
   night window; section 9.5: Night learning); it never touches `radar/power`.
 
@@ -113,6 +119,12 @@ offers an update only when `version` in `config.yaml` is higher than the install
 
 ### Privacy changes (read before you update)
 
+- **0.9.0: access to Home Assistant's API, and a map of your home.** The app can now call any action of Home Assistant (needed for the actions of
+  the zones); it calls only what you saved, and refuses system actions unless `allow_system_actions` is on. The page is for administrators
+  only. The map you draw (picture, rooms, zones, actions) is stored in `/data/map`, which is part of the app's backups. Nothing of it is
+  sent to the internet. The outline of each zone and its people count are published over MQTT like those of learned zones. Whoever can write to
+  your MQTT broker can send false radar frames and so make a zone act; keep the broker behind a password.
+
 - **0.7.3: raw radar positions and a copy of the learned state are now written to Home Assistant's `share` folder every day, BY
   DEFAULT.** The new switch `switch.radar_zones_learner_daily_export` ('Daily export', configuration) is **ON** after the update, also
   on an installation that had never heard of it, and it stays ON until you switch it off (the choice is kept in the state). While it
@@ -137,10 +149,11 @@ offers an update only when `version` in `config.yaml` is higher than the install
 | `debug_map` | `true` | publish the debug map image; `false` removes the debug map and, since P5, the review map and the push map (the live view and 'You are in' still work as text) |
 | `night_lux` | `5.0` | lux below this counts as dark (lights off) for the night-window proposal, 0.1 to 500; measure the node's lux with the lights off and on, then set a value between the two |
 | `language` | `en` | language of the four text sensors of section 4 ('What it is doing', 'Next step', 'Last zone change', 'Last action'): `en` or `ru`. The page follows your browser |
+| `allow_system_actions` | `false` | let the zones of the map also call actions that can stop or change the system itself: restart, backups, shell commands, Python scripts, app control |
 | `mqtt_host`, `mqtt_port`, `mqtt_username`, `mqtt_password` | unset | optional own broker login instead of the Mosquitto app service; used only when `mqtt_username` is set (host default `core-mosquitto`, port 1883) |
 
-The app opens no port on the host. Port 8098 inside the container is the status page: Home Assistant shows it through ingress after its
-own login, and the app refuses every other caller. The page is read-only. Port 8099 is only for the Supervisor watchdog.
+The app opens no port on the host. Port 8098 inside the container is the page (map editor and, at `./status`, the status page): Home Assistant shows it through ingress after its
+own login, and the app refuses every other caller. Changes need a token that only the page itself can read. Port 8099 is only for the Supervisor watchdog.
 
 ## 4. Entities and how to read the suggestions
 
@@ -266,6 +279,9 @@ What is stored where:
   co-visibility matrix, coverage counters, candidates, suggestions, labels and a **14-day stay list**
   (start and end times rounded to 5 minutes, durations to 10 s; at most 28 calendar days). It is saved
   every 30 minutes, after each nightly run, after each label or name change, and when the app stops.
+- `/data/map/` (0.9.0, in every backup): the picture, the map with rooms, zones and actions and its last 5 versions, what was adjusted by
+  itself, where people walked and stayed as seen by further radars (a grid without times), and when each zone's last list ran. 'Forget all
+  learned data' keeps the map and forgets the learned part; *Map* → *Delete map* removes the map.
 - `/data/snapshots/`: one daily copy of the state, 7 kept.
 - In memory only: raw tracks and stay fragments (24 h at most), the LD2412 and context timelines. A
   restart forgets them.

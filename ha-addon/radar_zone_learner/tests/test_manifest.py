@@ -8,10 +8,10 @@ ADDON = Path(__file__).resolve().parents[1]
 
 CONFIG_LINES = [
     'name: "Radar Zone Learner"',
-    'version: "0.8.0"',
+    'version: "0.9.0"',
     'slug: "radar_zone_learner"',
-    "description: \"Learns places from the LED matrix node's LD2454 radar frames, reports occupancy of the "
-    "zones you confirmed and notices moved furniture and a moved radar. Its page says in plain words what it does and why.\"",
+    "description: \"Draw your home, put the radar on it and give each zone its own Home Assistant actions. Also learns places by itself "
+    "from the LED matrix node's LD2454 frames and says in plain words what it does and why.\"",
     "arch:",
     "  - aarch64",
     "  - amd64",
@@ -168,7 +168,7 @@ class ManifestTest(unittest.TestCase):
         self.assertIn("0.4.0 - P4 night window", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.5.0 - P5 setup review", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.6.0 - P6 confirmed-zone evaluation", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
-        self.assertIn("0.8.0 - Says what it does", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
+        self.assertIn("0.9.0 - Draw the zones on a map", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.7.4 - Learned clear delay and 10-of-10 leave", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.7.3 - The leave rule", (ADDON / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertIn("0.7.2 - Mark diagnostics and the debug data export",
