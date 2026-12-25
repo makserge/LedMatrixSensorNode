@@ -7,8 +7,8 @@ from pathlib import Path, PurePosixPath
 ADDON = Path(__file__).resolve().parents[1]
 
 CONFIG_LINES = [
-    'name: "Radar Zone Learner"',
-    'version: "0.12.0"',
+    'name: "Presence Map"',
+    'version: "0.13.0"',
     'slug: "radar_zone_learner"',
     "description: \"Draw your home, put the radar on it and give each zone its own Home Assistant actions. Also learns places by itself "
     "from the LED matrix node's LD2454 frames and says in plain words what it does and why.\"",
@@ -25,8 +25,8 @@ CONFIG_LINES = [
     "ingress: true",
     "ingress_port: 8098",
     "panel_admin: true",
-    "panel_icon: mdi:radar",
-    'panel_title: "Radar zones"',
+    "panel_icon: mdi:floor-plan",
+    'panel_title: "Presence Map"',
     "homeassistant_api: true",
     "backup: hot",
     "backup_exclude:",

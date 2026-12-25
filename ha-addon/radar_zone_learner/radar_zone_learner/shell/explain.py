@@ -69,8 +69,8 @@ _T = {
                    "устройстве зоны."),
     "how_remove": ("device 'Radar zone review', 'Advanced item' = Remove, then 'Apply advanced'.",
                    "устройство «Radar zone review», в «Advanced item» выберите Remove, затем нажмите «Apply advanced»."),
-    "do_map": ("Open 'Radar zones' in the side panel, choose a picture of your home, draw the zones and give them actions.",
-               "Откройте «Radar zones» в боковой панели, выберите картинку плана, нарисуйте зоны и назначьте им действия."),
+    "do_map": ("Open 'Presence Map' in the side panel, choose a picture of your home, draw the zones and give them actions.",
+               "Откройте «Presence Map» в боковой панели, выберите картинку плана, нарисуйте зоны и назначьте им действия."),
     "do_mark": ("Do not want to wait? Sit or stand at the place for {s} s, keep moving a little, type a name in 'Spot name' and press "
                 "'Mark spot here'. The zone works at once.",
                 "Не хотите ждать? Посидите или постойте на нужном месте {s} с, слегка двигаясь, впишите имя в «Spot name» и нажмите "
