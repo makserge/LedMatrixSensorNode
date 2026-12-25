@@ -1,4 +1,4 @@
-"""0.11.2: the defects of the page, in headless Chrome against the made-up server. Skipped without Chrome."""
+"""0.12.0: the defects of the page, in headless Chrome against the made-up server. Skipped without Chrome."""
 import copy
 import time
 import unittest

@@ -119,7 +119,8 @@ the one in force, and while the owner drags, the one being dragged.
     `delay` as seconds, `"HH:MM:SS"` or `{hours, minutes, seconds}`, and stores the form above. `if`, `choose`, `repeat`,
     `wait_*`, `parallel`, `stop`, `event`, `condition` steps are refused with the advice to put them in a script and call the script.
   - condition: `{type: "time", after: "HH:MM", before: "HH:MM"}` (over midnight when after > before; one of the two may be `null`) or
-    `{type: "state", entity_id, op: "is"|"is_not", value}`. All must hold when the list starts.
+    `{type: "state", entity_id, op: "is"|"is_not"|"above"|"below", value}` (for `above` and `below` the value is a number as text,
+    strictly compared; a state that is no number does not hold). All must hold when the list starts.
 - An id is never used again. The page sends `new<n>` for a new thing and takes the real id from the answer.
 - Limits: constants at the top of `core/maptypes.py`.
 

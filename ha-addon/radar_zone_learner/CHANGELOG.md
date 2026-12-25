@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.12.0 - Threshold conditions
+
+- **Only if**: besides *is* and *is not*, the state of an entity can be *above* or *below* a number, for example an illuminance sensor below 30.
+  Together with a time condition: "after 17:00 and only when it is darker than 30 lx". A sensor that gives no number does not let the list run.
+
 ## 0.11.2 - Fixes from a review of the whole app
 
 Saved maps, zones and actions work on unchanged; there is nothing to do after the update.

@@ -121,7 +121,9 @@ class ConditionTest(unittest.TestCase):
         self.assertEqual((conds[0], issues), ({"type": "time", "after": "07:05", "before": None}, []))
         for bad in ({"type": "time"}, {"type": "time", "after": "24:00"}, {"type": "time", "after": "08:00", "before": "08:00"}, 5,
                     {"type": "sun"}, {"type": "state", "entity_id": "x", "value": "on"}, {"type": "state", "entity_id": "a.b", "value": True},
-                    {"type": "state", "entity_id": "a.b", "op": "gt", "value": "1"}, {"type": "time", "after": [1]}):
+                    {"type": "state", "entity_id": "a.b", "op": "gt", "value": "1"}, {"type": "time", "after": [1]},
+                    {"type": "state", "entity_id": "a.b", "op": "above", "value": "dark"},
+                    {"type": "state", "entity_id": "a.b", "op": "below", "value": "nan"}):
             self.assertEqual(len(codes(lst([], [bad])[2])), 1, bad)
         self.assertEqual(codes(lst([], good * 3)[2]), ["too_many"])
 
@@ -145,6 +147,19 @@ class ConditionTest(unittest.TestCase):
         self.assertFalse(holds("is_not", "on", {"a.b": "unavailable"})[0])
         self.assertTrue(holds("is", "unavailable", {"a.b": "unavailable"})[0])
         self.assertIn("a.b was off", holds("is", "on", {"a.b": "off"})[1])
+
+    def test_threshold(self):
+        def holds(op, value, now):
+            states = {} if now is None else {"a.b": now}
+            return M.conditions_hold([{"type": "state", "entity_id": "a.b", "op": op, "value": value}], 0, states)
+        self.assertEqual([holds("below", "30", n)[0] for n in ("0.0", "29.9", "30", "31")], [True, True, False, False])
+        self.assertEqual([holds("above", "30", n)[0] for n in ("31", "30", "-5")], [True, False, False])
+        for now in (None, "unavailable", "unknown", "on", "inf"):                 # no number: the list does not run
+            self.assertFalse(holds("below", "30", now)[0], now)
+            self.assertFalse(holds("above", "30", now)[0], now)
+        self.assertIn("a.b was 45", holds("below", "30", "45")[1])
+        _, conds, issues = lst([], [{"type": "state", "entity_id": "a.b", "op": "below", "value": " 7,5 "}])
+        self.assertEqual((conds[0]["value"], [i.level for i in issues]), ("7.5", ["warning"]))   # a.b is in no catalogue
 
 
 class ZoneTest(unittest.TestCase):

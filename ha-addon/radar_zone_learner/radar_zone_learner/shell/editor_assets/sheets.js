@@ -236,16 +236,20 @@ function actionSheet(A, S) {
 }
 
 // ---------------------------------------------------------------- conditions
+const numeric = (op) => op === "above" || op === "below";
+
 function condSheet(A, S) {
   const cat = A.catalog(), edit = (i, p) => { S.list[i] = { ...S.list[i], ...p }; S.msg = null; A.render(); };
   const time = (c, i, k, label) => field(label, h("input", { type: "time", class: "inp", value: c[k] || "", oninput: (e) => edit(i, { [k]: e.target.value || null }) }));
   const rows = S.list.map((c, i) => h("div", { class: "card", key: "c" + i + c.type }, h("div", { class: "row" }, h("h4", { class: "grow" }, c.type === "time" ? "Time" : "State of an entity"), btn("Remove", () => { S.list.splice(i, 1); A.render(); }, "sm danger")),
     c.type === "time" ? [h("div", { class: "row" }, time(c, i, "after", "From"), time(c, i, "before", "Until")), h("p", { class: "small mut" }, "Over midnight is fine: 17:00 to 01:00. One of the two may stay empty.")]
       : [h("div", { class: "f" }, h("span", null, "Entity"), cat ? picker(A, S, "cond" + i, [["entity_id", null]], c.entity_id ? { entity_id: [c.entity_id] } : {}, (t) => edit(i, { entity_id: (t.entity_id || [])[0] || "" }), true) : input(c.entity_id, (t) => edit(i, { entity_id: t.trim() }), { placeholder: "sun.sun", "aria-label": "Entity" })),
-        h("div", { class: "row under" }, select(c.op, [["is", "is"], ["is_not", "is not"]], (v) => edit(i, { op: v }), { "aria-label": "Comparison", class: "unit" }), input(c.value, (t) => edit(i, { value: t }), { placeholder: "on, off, home, below_horizon \u2026", "aria-label": "Value" }))]));
+        h("div", { class: "row under" }, select(c.op, [["is", "is"], ["is_not", "is not"], ["above", "is above"], ["below", "is below"]], (v) => edit(i, { op: v }), { "aria-label": "Comparison", class: "unit" }),
+          input(c.value, (t) => edit(i, { value: t }), { placeholder: numeric(c.op) ? "a number, for example 30" : "on, off, home, below_horizon \u2026", inputmode: numeric(c.op) ? "decimal" : "text", "aria-label": "Value" }))]));
   const done = async () => {
     const bad = S.list.find((c) => (c.type === "time" ? !c.after && !c.before : !/^[a-z0-9_]+\.[a-z0-9_]+$/.test(c.entity_id) || !String(c.value).trim()));
     if (bad) { S.msg = bad.type === "time" ? "Give at least one of the two times." : "Choose an entity and type the state it should have."; A.render(); return; }
+    if (S.list.some((c) => numeric(c.op) && !Number.isFinite(Number(String(c.value).trim().replace(",", "."))))) { S.msg = "Above and below need a number, for example 30."; A.render(); return; }
     if (S.list.some((c) => c.type === "time" && c.after === c.before)) { S.msg = "The two times are the same."; A.render(); return; }
     S.busy = true; A.render();
     const list = S.list.map((c) => (c.type === "time" ? { type: "time", after: c.after || null, before: c.before || null } : { type: "state", entity_id: c.entity_id, op: c.op, value: String(c.value).trim() }));

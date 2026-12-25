@@ -46,7 +46,7 @@ function stepDetail(step, cat) {
 
 function condText(c, cat) {
   if (c.type === "time") return c.after && c.before ? "between " + c.after + " and " + c.before : c.after ? "after " + c.after : "before " + c.before;
-  return thing(cat, "entity_id", c.entity_id) + (c.op === "is_not" ? " is not " : " is ") + c.value;
+  return thing(cat, "entity_id", c.entity_id) + ({ is_not: " is not ", above: " is above ", below: " is below " }[c.op] || " is ") + c.value;
 }
 
 // ---------------------------------------------------------------- what people paste -> the form of the document
