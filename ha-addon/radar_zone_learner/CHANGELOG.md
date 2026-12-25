@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.1
+
+- The documentation is headed just **Presence Map**. Nothing else changed.
+
 ## 0.13.0 - New name: Presence Map
 
 - The app is now called **Presence Map**, in the app list and in the side panel, and has its own icon. Only the name changed: the internal
