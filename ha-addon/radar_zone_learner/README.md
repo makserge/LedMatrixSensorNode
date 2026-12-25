@@ -1,4 +1,4 @@
-# Presence Map (Home Assistant app)
+# Presence Map
 
 A local Home Assistant app ("add-on" in older Home Assistant versions) that learns the places people use
 in a room from the LED matrix node's LD2454 radar frames. Version 0.11.0. **Start with the next section**; the rest is reference. Learned zones and
