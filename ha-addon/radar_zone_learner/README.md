@@ -1,4 +1,4 @@
-# Radar Zone Learner (Home Assistant app)
+# Presence Map (Home Assistant app)
 
 A local Home Assistant app ("add-on" in older Home Assistant versions) that learns the places people use
 in a room from the LED matrix node's LD2454 radar frames. Version 0.11.0. **Start with the next section**; the rest is reference. Learned zones and
@@ -6,7 +6,7 @@ their entities are in sections 4 to 12.
 
 ## Start here: draw your home, get zones that do something
 
-Open 'Radar zones' in the side panel of Home Assistant (Settings → Apps → Radar Zone Learner → *Show in sidebar*, or *Open web UI*; the
+Open 'Presence Map' in the side panel of Home Assistant (Settings → Apps → Presence Map → *Show in sidebar*, or *Open web UI*; the
 panel is shown to administrators). The first time it leads you through five steps:
 
 1. **Picture.** Choose a screenshot of your vacuum app's map, or a picture of a floor plan. No picture? Draw the rooms as rectangles. Tap one to type
@@ -125,7 +125,7 @@ P7 two on the learner device (section 12.6: a button and a diagnostic sensor for
 2. Keep the LF line endings: copy from the git checkout (its `.gitattributes` keeps every file of this
    folder LF, also on Windows). A `run.sh` with CRLF line endings does not start.
 3. In Home Assistant: Settings → Apps → Install app (the app store) → ⋮ → Check for updates. Refresh the
-   page if needed. "Radar Zone Learner" appears under **Local apps**.
+   page if needed. "Presence Map" appears under **Local apps**.
 4. Open it and press Install. The host builds the image, which takes a few minutes and downloads the
    Home Assistant Python base image and paho-mqtt. Then press Start and turn on **Watchdog** on the Info
    tab.
@@ -454,7 +454,7 @@ Expected: about 20-25 MB and well under 0.1%.
 
 | What you see | What to check |
 |---|---|
-| No "Radar Zone Learner" under Local apps | Settings → System → Logs → Supervisor: a YAML error in `config.yaml`, CRLF line endings, or the folder copied one level too deep (`/local_apps/radar_zone_learner/config.yaml` must exist). |
+| No "Presence Map" under Local apps | Settings → System → Logs → Supervisor: a YAML error in `config.yaml`, CRLF line endings, or the folder copied one level too deep (`/local_apps/radar_zone_learner/config.yaml` must exist). |
 | The app stops at once with `No MQTT service: start the Mosquitto broker app, or set mqtt_host, ...` | Install and start the Mosquitto broker app, then start this app again; or give the app its own broker in the options. |
 | `broker refused the connection` in the log | With the option override: wrong `mqtt_username`/`mqtt_password`. Without it: the login the Supervisor handed out when this app started is no longer valid, for example after the Mosquitto app was reinstalled: **restart this app** (it asks the Supervisor again). After 5 minutes of refusals the app exits (code 72) and the Supervisor's watchdog restarts it by itself. |
 | Status `no_data` | The node is not on the P1 firmware (no frames stream), `node_prefix` does not match the node's prefix, or the node is offline. |

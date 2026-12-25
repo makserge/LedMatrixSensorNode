@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.0 - New name: Presence Map
+
+- The app is now called **Presence Map**, in the app list and in the side panel, and has its own icon. Only the name changed: the internal
+  id, the map, the zones, the actions, the learned data and all entity ids stay as they are.
+
 ## 0.12.0 - Threshold conditions
 
 - **Only if**: besides *is* and *is not*, the state of an entity can be *above* or *below* a number, for example an illuminance sensor below 30.

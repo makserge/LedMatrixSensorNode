@@ -34,7 +34,7 @@ STATUS_CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe
               "form-action 'none'")
 
 _W = {
-    "title": ("Radar zones", "Зоны радара"), "now": ("Now", "Сейчас"), "next": ("What to do", "Что сделать"),
+    "title": ("Presence Map", "Карта присутствия"), "now": ("Now", "Сейчас"), "next": ("What to do", "Что сделать"),
     "zones": ("Zones and why they are on or off", "Зоны и почему они заняты или свободны"),
     "watched": ("Places it is still studying", "Места, которые оно ещё изучает"),
     "journal": ("What happened lately", "Что происходило недавно"), "how": ("How it works", "Как это работает"),
