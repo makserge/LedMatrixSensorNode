@@ -513,6 +513,24 @@ class ActionsTest(PageCase):
         self.assertEqual(self.sent()["zones"][0]["enter"]["conditions"], [{"type": "time", "after": "18:30", "before": "01:00"},
                          {"type": "state", "entity_id": "sun.sun", "op": "is_not", "value": "above_horizon"}])
 
+    def test_a_threshold_condition(self):
+        p = self.open(PHONE)
+        self.sofa()
+        p.click("Change", "[data-list=enter]")
+        p.click("Add a state")
+        p.type("[data-pick=cond1] input", "sun")
+        p.click_css("[data-pick=cond1] .found button")
+        p.choose(".sheet select", "below")
+        p.type(".sheet input[aria-label=Value]", "dark")
+        p.click("Done")
+        p.see("need a number")
+        p.type(".sheet input[aria-label=Value]", "30")
+        p.click("Done")
+        p.see("Sun is below 30.")
+        p.click("Save")
+        self.assertEqual(self.sent()["zones"][0]["enter"]["conditions"][-1],
+                         {"type": "state", "entity_id": "sun.sun", "op": "below", "value": "30"})
+
     def test_a_late_focus_does_not_open_the_list_again(self):
         """A busy computer: the timer that puts the cursor into the first field comes after the action was chosen."""
         p = self.open()

@@ -135,6 +135,7 @@ T.words = () => {
   assert.deepEqual([600, 1, 90, 3661].map(S.fmtWait), ["10 minutes", "1 second", "1 minute 30 seconds", "1 hour 1 minute 1 second"]);
   assert.equal(S.condText({ type: "time", after: "17:00", before: "01:00" }, cat), "between 17:00 and 01:00");
   assert.equal(S.condText({ type: "state", entity_id: "sun.sun", op: "is_not", value: "x" }, cat), "Sun is not x");
+  assert.equal(S.condText({ type: "state", entity_id: "sun.sun", op: "below", value: "30" }, cat), "Sun is below 30");
   assert.equal(S.nearest("light.turn_onn", cat.services.map((s) => s.id)), "light.turn_on"); assert.equal(S.nearest("vacuum.start", cat.services.map((s) => s.id)), null);
 };
 T.step_as_yaml_and_back = () => {

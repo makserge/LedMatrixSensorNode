@@ -311,18 +311,33 @@ def _condition(raw: object, cat: Optional[Index], path: str, issues: list) -> Op
         entity, op, value = raw.get("entity_id"), raw.get("op", "is"), raw.get("value")
         if not isinstance(entity, str) or not ENTITY_RE.match(entity):
             bad("bad_id", "Choose an entity.", "entity_id")
-        elif op not in ("is", "is_not"):
-            bad("bad_condition", "The comparison must be 'is' or 'is not'.", "op")
+        elif op not in ("is", "is_not", "above", "below"):
+            bad("bad_condition", "The comparison must be 'is', 'is not', 'above' or 'below'.", "op")
+        elif op in ("above", "below") and _threshold(value) is None:
+            bad("bad_value", "Give the threshold as a number, for example 30.", "value")
         elif not isinstance(value, str) or not 1 <= len(value) <= MAX_STATE or not _plain(value):
             bad("bad_value", "Give the state as a text, for example on.", "value")
         else:
             if cat is not None and cat.entities and entity not in cat.entities:
                 issues.append(Issue(_join(path, "entity_id"), "unknown_entity",
                                     f"{entity} is not in Home Assistant now; the list will not run without it.", "warning"))
+            if op in ("above", "below"):
+                value = value.strip().replace(",", ".")
             return {"type": "state", "entity_id": entity, "op": op, "value": value}
         return None
     bad("bad_condition", "A condition is a time window or the state of an entity.")
     return None
+
+
+def _threshold(text: object) -> Optional[float]:
+    """The finite number a threshold or a state stands for (a decimal comma is allowed), or None."""
+    if not isinstance(text, str) or len(text) > MAX_STATE or "_" in text:
+        return None
+    try:
+        out = float(text.strip().replace(",", "."))
+    except ValueError:
+        return None
+    return out if math.isfinite(out) else None
 
 
 def _minutes(hhmm: str) -> int:
@@ -340,6 +355,13 @@ def conditions_hold(conditions: list, minute_of_day: int, states: Mapping[str, s
                 return False, f"It was {minute_of_day // 60:02d}:{minute_of_day % 60:02d}; the list runs only {span}."
             continue
         now = states.get(c["entity_id"])
+        if c["op"] in ("above", "below"):
+            got, limit = _threshold(now), _threshold(c["value"])
+            if got is None or limit is None:
+                return False, f"{c['entity_id']} gave no number{'' if now is None else f' (it was {now})'}."
+            if not (got > limit if c["op"] == "above" else got < limit):
+                return False, f"{c['entity_id']} was {now}; the list runs only when it is {c['op']} {c['value']}."
+            continue
         if now is None or (now in _UNKNOWN_STATES and c["value"] not in _UNKNOWN_STATES):
             return False, f"The state of {c['entity_id']} could not be read."
         if (now == c["value"]) != (c["op"] == "is"):
