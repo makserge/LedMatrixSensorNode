@@ -1,7 +1,6 @@
 """``room.json``: the settings of the room light, strict for the page and tolerant for the file (contract, section 4). Pure."""
 from __future__ import annotations
 
-import math
 import re
 from typing import Collection, Optional
 
@@ -23,9 +22,9 @@ NAMES = {"ceiling": "ceiling light", "sconce": "sconce", "cornice": "cornice"}
 
 # ---------------------------------------------------------------- single values: the clean value, or None
 def _int(value: object, lo: int, hi: int) -> Optional[int]:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value != int(value):
-        return None
-    return int(value) if lo <= value <= hi else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not lo <= value <= hi or value != int(value):
+        return None                                  # the range first: NaN is outside, and so is a number too large for a float
+    return int(value)
 
 
 def _minute(value: object) -> Optional[int]:

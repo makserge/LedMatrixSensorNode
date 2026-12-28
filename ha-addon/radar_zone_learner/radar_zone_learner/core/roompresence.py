@@ -9,7 +9,7 @@ import math
 from typing import Optional, Sequence
 
 from .mapgeom import point_in_poly
-from .roomtypes import (ARRIVAL_OPEN_MS, AWAY_MS, BED_CLEAR_MS, BED_EXIT_CM, BED_EXIT_MS, BED_SETTLE_MS, DESK_SETTLE_MS, FRESH_MS, PATH_OFF_MS,
+from .roomtypes import (ARRIVAL_OPEN_MS, AWAY_MS, BED_CLEAR_MS, BED_EXIT_CM, BED_EXIT_MS, BED_LIKELY_MS, BED_SETTLE_MS, DESK_SETTLE_MS, FRESH_MS, PATH_OFF_MS,
                         PLACE_GAP_MS, PLACE_LEFT_MS, PLACE_LOST_MS, SENSOR_STATES, SIGHT_HITS, SLEEPER_MAX_MS, UNCERTAIN_MS, Area, Areas, Now, Sight)
 
 FORGET_MS = 10_000                       # a track not seen for this long never comes back under its number
@@ -106,6 +106,9 @@ class Presence:
         self.out_w = 0
         self.departed = self.empty = False
         self.sleeper = self.up = False
+        self.sleep_why = ""                      # of the last ``sleeper``
+        self.lay = False                         # ``lain`` when the room became empty
+        self.left_mono: Optional[int] = None     # somebody was seen to leave the bed
         self.exit_w: Optional[int] = None        # somebody left the bed, and nobody was seen in it since
         self.arrival_mono: Optional[int] = None
         self.certain = True
@@ -125,15 +128,18 @@ class Presence:
             if not areas.bed:
                 self.sleeper = self.up = False
 
-    def restore(self, unseen: int, last_place: str, empty: bool, sleeper: bool, bed_age: int, blind: int, up: bool, now: Now) -> None:
+    def restore(self, unseen: int, last_place: str, empty: bool, sleeper: bool, bed_age: int, bed_acc: int, blind: int, up: bool,
+                away_ms: int, now: Now) -> None:
         self.seen_w = self.w - unseen
         self.out_w = self.seen_w
         self.last_place = last_place
         self.empty, self.sleeper, self.up = empty, sleeper, up
-        self.departed = unseen >= AWAY_MS and last_place == "other"
+        self.away_ms = away_ms
+        self.departed = unseen >= away_ms and last_place == "other"
         self.blind_mono = now.mono - blind
         if sleeper:
             self.bed.last_w = self.w - bed_age
+        self.bed.acc = bed_acc
 
     # ------------------------------------------------------------ time
     def advance(self, now: Now) -> None:
@@ -195,7 +201,13 @@ class Presence:
             self.events.append(E_EXPIRED)            # RoomLight closes it, with the reason
             self.arrival_mono = None
 
+    @property
+    def lain(self) -> bool:
+        """The last sighting was in the bed, and he had not only walked past it."""
+        return self.last_place == "bed" and (self.bed.settled or self.bed.acc >= BED_LIKELY_MS)
+
     def _gone(self, event: str) -> None:
+        self.lay = self.lain
         self.desk.reset()
         self.bed.reset()
         self.up = False
@@ -206,8 +218,9 @@ class Presence:
             self.sleeper = False
             self.events.append(E_AWAKE)
 
-    def fall_asleep(self) -> None:
+    def fall_asleep(self, why: str = "Seen there for 3 min.") -> None:
         if not self.sleeper:
+            self.sleep_why = why
             self.sleeper = True
             self.exit_w = None
             self.events.append(E_SLEEPER)
@@ -297,6 +310,7 @@ class Presence:
                 t.out_w = w
             elif w - t.out_w >= BED_EXIT_MS:
                 t.was_bed, t.out_w = False, None
+                self.left_mono = self.mono
                 if self.sleeper or self.bed.settled:
                     self.up = True
                 if self.sleeper and (self.bed.last_w is None or w > self.bed.last_w):

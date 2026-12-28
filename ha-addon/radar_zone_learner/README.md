@@ -111,9 +111,11 @@ changes nothing while somebody is in the room. The times, the brightness and the
 **Your own switching wins.** A lamp you switch by hand is left alone until the room has been empty for 15 minutes. *Give back to auto* ends this at once.
 Exceptions, so that nobody ends up in the dark:
 
-- You switch the last lamp off and leave within the minute: the sconce works again when you come back. If you stay, it is kept dark.
+- You switch the last lamp off and leave within the minute: the sconce works again when you come back, but only once nobody has been seen for 2 minutes. Until then the
+  app cannot tell leaving from sitting still, and it is kept dark. If you stay, it is kept dark too.
 - You switch the light off in bed: the faint light still comes on when you get up.
 - You switch the sconce off within 5 seconds after it came on: taken as the old habit at the switch, not as a wish. The next press switches it on.
+- Somebody switches a lamp on for less than 10 minutes while another one sleeps: the sleeper still counts as asleep afterwards, unless somebody was seen leaving the bed.
 - After a night the desk gets its full light only after 5 minutes at the desk, and not before 05:00. Switch a lamp on by hand if that is too slow.
 
 **Who switched a lamp.** The app sees *that* a lamp has changed, not always by whom. It knows its own commands, the lists of its zones, and what Home Assistant says about
@@ -140,8 +142,12 @@ puts everything back as it was. The number of the switch, `Button1#State` instea
   Supervisor passes on Home Assistant's events are not known yet. Without the events the app asks once a second; it then does not learn the names of automations.
 - Somebody counts only after three detections by the radar, so that one false echo does not switch a lamp. That alone takes 0.2 to 0.6 seconds; the network, Home Assistant and
   the lamp come on top. A radar that does not see the door sees you only later.
-- A radar can lose somebody who sits still. After 15 minutes the light goes off over him. Outside the desk and the bed 15 seconds are enough to count as gone: when he moves again in
-  the dark and no lamp is lit, the sconce comes on.
+- A radar can lose somebody who sits still. After 15 minutes the light goes off over him. Outside the desk and the bed 15 seconds are enough to count as gone, or 2 minutes after
+  somebody has switched the last lamp off: when he moves again in the dark and no lamp is lit, the sconce comes on. Watch for this in *Only show*.
+- Somebody last seen in the bed, after at least 20 seconds there, is taken to sleep when the room is dark and the radar has not seen anybody for 15 minutes. If he has really
+  left unseen, the next one to come in gets only the faint light.
+- While the strip fades, a level set by hand is noticed when it goes against the fade, is far ahead of it, or comes from a user of Home Assistant whom the app can tell from
+  itself. A level close to where the fade is at that moment looks like the app's own step: the fade goes on. Switching off always works.
 - It cannot tell reading from sleeping, nor one person from another: what one of you switched by hand holds for all. A second sleeper whom the radar has lost is forgotten when
   the first one gets up.
 - If the radar loses a sleeper and finds him again outside the bed, he counts as asleep for up to 4 hours, or until somebody switches a lamp on by hand. Until then the sconce stays off.

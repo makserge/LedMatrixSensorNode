@@ -90,6 +90,32 @@ class HandTest(RealRig):
         self.until(lambda: self.lamp("sconce")["on"] and len(self.lines("change")) >= 1)
         self.assertNotIn("switch.turn_off", self.sup.names())
 
+    def test_off_by_hand_while_a_step_of_a_fade_is_on_its_way(self):
+        """The call that is under way switches the lamp on again: it must go off again, and stay off."""
+        self.arrive()
+        desk = (R.Sight("s1", 1, 60, 30, 3),)
+
+        def sit(until, step=0.05):
+            end = time.monotonic() + 10
+            while not until() and time.monotonic() < end:
+                self.room.on_batch(desk, 0)
+                self.tick(step)
+                self.pump()
+                time.sleep(0.02)
+            self.assertTrue(until())
+        self.sup.slow["light.turn_on"] = 0.4
+        sit(lambda: "light.turn_on" in self.sup.names(), 1.0)
+        sit(lambda: self.sup.names().count("light.turn_on") >= 4)        # it came a moment ago and is carried out in 0.4 s
+        self.sup.put("light.cornice", "off", ctx=("wall", None, None), brightness=None)
+        sit(lambda: "light.turn_off" in self.sup.names())
+        sit(lambda: self.sup.states["light.cornice"][0] == "off")
+        end = time.monotonic() + 1.5
+        sit(lambda: time.monotonic() > end)
+        self.assertEqual(self.sup.states["light.cornice"][0], "off")
+        self.assertEqual(self.sup.names().count("light.turn_off"), 1)
+        self.assertEqual([x["on"] for x in self.lines("change")], [False])
+        self.assertTrue(self.lamp("cornice")["held"])
+
     def test_a_press_that_was_missed_while_the_connection_was_gone(self):
         self.arrive()
         self.quiet_time(60)

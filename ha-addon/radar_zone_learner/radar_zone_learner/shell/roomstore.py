@@ -67,15 +67,19 @@ class RoomStore:
         except (ValueError, RecursionError):
             out = None
         if not isinstance(out, dict):
-            log.error("%s is damaged: the room light is off until it is set up again", SETTINGS)
-            self.damaged = True
-            self._aside(lambda to: path.replace(to), "corrupt")
+            self.unusable()
             return None
         schema = out.get("schema")
         if isinstance(schema, int) and schema > ROOM_SCHEMA:
             log.warning("%s was written by a newer version of this app: it is kept as %s.newer", SETTINGS, SETTINGS)
             self._aside(lambda to: atomic_write(to, data), "newer")
         return out
+
+    def unusable(self) -> None:
+        """What is in ``room.json`` is no settings."""
+        log.error("%s is damaged: the room light is off until it is set up again", SETTINGS)
+        self.damaged = True
+        self._aside(lambda to: (self.dir / SETTINGS).replace(to), "corrupt")
 
     def _aside(self, do: Callable[[Path], object], suffix: str) -> None:
         try:

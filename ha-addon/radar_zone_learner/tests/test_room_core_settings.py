@@ -129,6 +129,14 @@ class TolerantTest(unittest.TestCase):
         self.assertEqual(one(desk_zones=["m0002"])[0].desk_zones, ())               # it stays the bed
         self.assertEqual(one(later=5), (base, []))
 
+    def test_a_number_too_large_for_a_float(self):
+        huge = 10 ** 400
+        for key, value in (("empty_min", huge), ("empty_min", -huge), ("dark_below_lx", huge), ("levels", {"desk": huge, "bed": 30, "path": 3, "standby": 2})):
+            raw = {**S.to_json(R.RoomSettings()), key: value}
+            got, notes = S.load(raw)
+            self.assertEqual((got, len(notes)), (R.RoomSettings(), 1), key)
+            self.assertIsNone(S.validate(raw, None)[0])
+
     def test_lamps_and_labels(self):
         raw = good()
         raw["lamps"]["sconce"]["entity_id"] = "switch.ceiling"

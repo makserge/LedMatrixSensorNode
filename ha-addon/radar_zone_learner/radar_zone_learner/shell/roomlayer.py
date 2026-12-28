@@ -101,7 +101,12 @@ class RoomLayer:
     def _start(self) -> None:
         raw = self.store.load_settings()
         if raw is not None:
-            self.settings, notes = roomsettings.load(raw)
+            try:
+                self.settings, notes = roomsettings.load(raw)
+            except Exception:                        # it must not: without a core nothing could be repaired from the page
+                log.exception("the settings of the room light cannot be used")
+                self.store.unusable()
+                raw, notes = None, ()
             for text in notes:
                 log.warning("%s", text)
         saved = self.store.load_state() if raw is not None else None

@@ -359,13 +359,13 @@ The light a lamp would have given is missing from the measurement; that is the k
 | P2 | watched (W) | True while at least one sensor of the room is "live". `sensors`: any live -> "live"; else all "off" -> "off"; else "fault" ("warming_up", "silent", "offline", "waiting", none) |
 | P3 | `unseen` (W) | Watched time since anybody was seen anywhere. Stands still while nobody watches |
 | P4 | place of a person | bed if inside a bed area (zone grown by its margin), else desk, else other. Bed wins where they overlap |
-| P5 | `departed` | `unseen >= 15 s` and the last sighting was "other". 60 s instead of 15 s while `wish` (P11) runs |
+| P5 | `departed` | `unseen >= 15 s` and the last sighting was "other". 120 s instead of 15 s while `wish` (P11) runs, until it is known whether he left (`wished`), and in `quiet` without a `sleeper` |
 | P6 | `EMPTY` | `unseen >= <empty_min>` minutes, whatever the last place was |
 | P7 | settled at the desk / in the bed | Sightings there for 20 s / 180 s with gaps of at most 10 s (a gap in which nobody at all is seen does not count and does not start again). Ends: a track last seen there is seen elsewhere for 5 s and nobody else is there; or nobody there for 5 min while somebody is seen elsewhere; or `departed`; or `EMPTY`. The loss of a still person alone does not end it |
-| P8 | `sleeper` | Set when settled in the bed. Ends: a track seen in the bed is then seen more than 30 cm outside every bed for 1 s, and no sighting in a bed for 60 s from there on (watched time); or a hand ON of any lamp (7.6 H3), an alarm excepted; or 4 h watched without a sighting in a bed. A lost target and `EMPTY` do not end it |
+| P8 | `sleeper` | Set when settled in the bed. Ends: a track seen in the bed is then seen more than 30 cm outside every bed for 1 s, and no sighting in a bed for 60 s from there on (watched time); or a hand ON of any lamp (7.6 H3), an alarm excepted; or 4 h watched without a sighting in a bed. Also set without the 180 s: at the end of a `wish` in the dark, last seen in the bed (20 s there, or seen later than 15 s after the switch); at `EMPTY` in the dark or with `need_light`, last seen in the bed after 20 s there; and again within 10 min after a hand ON had ended it, when nothing is lit any more and nobody was seen to leave the bed (`slept`). A lost target and `EMPTY` do not end it |
 | P9 | `up` | Set by the exit from the bed of P8 (if `sleeper` or settled in the bed held at that moment). Also set when `sleeper` holds and a new track is seen outside every bed while nobody is seen in one. Ends: somebody seen in the bed and nobody outside; `departed`; `EMPTY`; a hand OFF; an arrival |
 | P10 | arrival | The first sighting (P1, or the quick message) after `departed` or `EMPTY`. Stays open 30 s; closed earlier by a rule that used it, a hand action, "not dark" (7.4), or somebody settled at a place. `certain` is False when nobody watched for 15 min or more (restart included) and the room was neither `departed` nor `EMPTY` before; then the first sighting is an arrival too |
-| P11 | `wish` | A hand OFF that leaves nothing lit (H4). For 60 s no rule switches anything on. Then: seen later than 15 s after it, or last seen in bed or at the desk: somebody stayed -> `quiet` if it is dark (7.4 True), else nothing. Otherwise he left: the holds of lamps switched off within those 60 s end |
+| P11 | `wish` | A hand OFF that leaves nothing lit (H4). For 60 s no rule switches anything on. Then `quiet` if it is dark (7.4 True). `wished` goes on until somebody is seen later than 60 s after the switch (he stayed), or `departed` comes (he left): then the holds of the lamps he switched off end |
 | P12 | `quiet` | From P11 and P13. Ends: a hand ON; `departed`; `EMPTY` without `sleeper`; `need_light` turns False; settled at the desk for 5 min **and** 05:00 has passed since it was set |
 | P13 | going to bed | When `sleeper` becomes True, nothing is lit and it is dark (7.4 True): holds of lamps that are off end and `quiet` is set. So a cornice switched off by hand at bedtime still gives the faint path light at night |
 | P14 | `bed_day` | The date on which `sleeper` was last set after 18:00 |
@@ -453,7 +453,7 @@ A **change** is a `LampState` that differs from the last one in `on`, or in the 
 | # | Origin | When |
 |---|---|---|
 | O1 | (none) | within 120 s after `HaMark("restarted")` was followed by "back", or `resync` directly after "restarted": the state is taken, the `kind` goes if it differs, no hold; in "control" the lamp rests 10 min |
-| O2 | `app` | matches a command: the same `on` as its target, or still on during a fade to off; level between start and target +- 2; not later than its fade + 10 s (3 s after a newer command replaced it). The state opposite to the newest command never matches |
+| O2 | `app` | matches a command: the same `on` as its target, or still on during a fade to off; level between start and target +- 2; not later than its fade + 10 s (3 s after a newer command replaced it). During a fade not when it goes more than 5 points against its direction, or is more than 20 points ahead of its time; not with an unused label and more than 8 points beside its time; never with a user who is known not to be the app's (two commands were seen with the app's user). The state opposite to the newest command never matches |
 | O3 | `wall` | a "wall" label of this lamp within 1.5 s |
 | O4 | `zone_list` | `HaMark("zone_list")` for this lamp within 10 s before |
 | O5 | `automation` | `ctx.id` or `ctx.parent` belongs to a "automation" or "script" mark (the last 200); without a mark: `ctx.parent` set and `ctx.user` empty, name unknown |
@@ -482,7 +482,7 @@ not older than its fade + 10 s (that ends a fight at once). Every change by hand
 Any other OFF by hand during a light alarm ends the alarm and is a normal hand OFF. "Auto" (`release`): ends the hold, the rest and the wait after
 disobedience of this lamp, or of all, and `quiet` and `wish`; it switches nothing by itself.
 
-Disobedience: `Result(ok=False)`, or no matching state after two tries. The `kind` is lost, the lamp waits 1, 5, then always 15 min; the first obeyed
+Disobedience: `Result(ok=False)`, or no matching state after two tries. The `kind` is again that of the light that is really on (part of the way to `work`: `soft`), so the same rule applies after the wait; the lamp waits 1, 5, then always 15 min; the first obeyed
 command or any change of the lamp starts at 1 min again. Problem `lamp-<role>`.
 
 ### 7.7 Log
@@ -604,5 +604,12 @@ three lamps report hand switching, brightness and transitions; the topics of the
 13. Kept, although it can feel slow: after a night the desk goes to full light only after 5 min at the desk, and not before 05:00 (P12). A lamp switched on by hand ends that at
     once.
 14. Test numbers 46 (dark): the page has a light theme only; the test checks that it stays readable when the device asks for dark.
+
+15. **A fade that is cut off** (failure, pause, lamp unavailable, restart of the app or of Home Assistant). The core keeps what was lit before and where the command leads
+    (`way`, also in `room_state.json`). A lamp found between the two was changed by nobody else: no rest, no hold, and the rules decide again. A lamp that becomes unavailable
+    gets a `Halt`.
+16. **A step under way when somebody switches off.** For 3 s after a hand change in a fade, one further step in its direction is the app's own; if the lamp was off, one OFF is
+    sent again and the hold stays.
+17. The app's own user is learned only from states that reach the target of a command.
 
 `tests/test_room_evening.py` runs a whole evening through the real wiring: frames on the fake broker, a made-up Home Assistant, the page's routes.

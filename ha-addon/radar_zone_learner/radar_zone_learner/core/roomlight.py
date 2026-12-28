@@ -14,10 +14,10 @@ from typing import Optional, Sequence, Union
 from . import origin as G
 from .roomdark import RoomDark
 from .roompresence import E_ARRIVAL, E_AWAKE, E_DEPARTED, E_EMPTY, E_EXPIRED, E_SLEEPER, Presence
-from .roomtypes import (ACTIVE, ALARM_KEEP_MS, AWAY_AFTER_OFF_MS, AWAY_MS, BEDTIME_SEC, BLIND_OFF_MS, CEILING, CONFIRM_MS, CORNICE, FADE_LIGHT_MS,
-                        FADE_NOW_MS, FADE_PLACE_MS, FOREIGN, HABIT_MS, K_ARRIVAL, K_PATH, K_SOFT, K_STANDBY, K_WORK, KINDS, LABEL_KINDS, LABEL_MS,
+from .roomtypes import (ACTIVE, ALARM_KEEP_MS, AWAY_AFTER_OFF_MS, AWAY_MS, BED_LIKELY_MS, BEDTIME_SEC, BLIND_OFF_MS, CEILING, CONFIRM_MS, CORNICE, FADE_LIGHT_MS,
+                        FADE_NOW_MS, FADE_PLACE_MS, FOREIGN, HABIT_MS, K_ARRIVAL, K_PATH, K_SOFT, K_STANDBY, K_WORK, KINDS, LABEL_KINDS, LABEL_MS, LEVEL_NOISE, LEVEL_TOL,
                         MORNING_SEC, NOON_SEC, O_ALARM, O_HA_USER, O_UNKNOWN, O_ZONE_LIST, ORIGINS, PLACES, QUIET_DESK_MS, REST_MS,
-                        RETRY_MS, ROLES, SCONCE, WISH_MS, WISH_SEEN_MS, Areas, Command, CoreView, HaMark, Halt, LabelSeen, LampCfg, LampState, LampView,
+                        RETRY_MS, ROLES, ROUND_TOL, RULES, SCONCE, SLEPT_MS, STEP_LABEL, WISH_MS, WISH_SEEN_MS, Areas, Command, CoreView, HaMark, Halt, LabelSeen, LampCfg, LampState, LampView,
                         LightReading, LogLine, Now, Out, Result, RoomSettings, SaveState, Sight, SunReading)
 
 DAY_MS = 86_400_000
@@ -25,6 +25,7 @@ AWAY_MAX_MS = 7 * DAY_MS                 # an age grows by at most this while th
 CONFLICT_MS = DAY_MS
 BUSY_ARRIVALS, HOUR_MS = 30, 3_600_000
 FAULT_SHOWN_MS = 30_000
+EARLY_OFF_MS = 500
 STEP_LOG_MS = 10_000                     # further steps of somebody else's fade are not logged
 
 NAMES = {CEILING: "ceiling light", SCONCE: "sconce", CORNICE: "cornice"}
@@ -53,6 +54,28 @@ class _Hold:
     sec: int                             # time of day, for the page
 
 
+@dataclass(slots=True)
+class _Way:
+    """A command that was not seen done yet: what was lit before it, and where it leads."""
+    was: tuple                           # (on, level, kind, changed_w) before it
+    start: float
+    on: bool
+    level: Optional[int]
+    kind: Optional[str]
+    rule: str
+
+    def place(self, on: bool, level: Optional[float]) -> str:
+        """Of a lamp nobody has watched meanwhile: "done", "way" (between the start and the target, or not begun), or "" = somebody else."""
+        if on == self.on and (not on or level is None or self.level is None or abs(level - self.level) <= LEVEL_TOL):
+            return "done"
+        if not on:
+            return "" if self.was[0] else "way"
+        if level is None:
+            return "way" if self.was[0] else ""
+        ends = [self.start, float(self.level or 0) if self.on else 0.0] + ([self.was[1]] if self.was[0] and self.was[1] is not None else [])
+        return "way" if min(ends) - LEVEL_TOL <= level <= max(ends) + LEVEL_TOL else ""
+
+
 class _Lamp:
     def __init__(self, role: str, cfg: LampCfg, w: int, mono: int) -> None:
         self.role, self.name, self.entity = role, NAMES[role], cfg.entity_id
@@ -69,6 +92,9 @@ class _Lamp:
         self.fails = 0
         self.failed = ""                         # why, while it counts as not obeying
         self.sent: list = []
+        self.way: Optional[_Way] = None          # of the last command, until it is done
+        self.again = False                       # it was too bright for this lamp, and it did not go off
+        self.label_used = -LABEL_MS              # labels up to here belong to a change that was seen
         self.changed_w = w                       # the last change, watched time
         self.lit_mono: Optional[int] = None      # the arrival light came on
         self.alarm: Optional[int] = None         # a light alarm runs since
@@ -147,6 +173,8 @@ class RoomLight:
         self.origins = G.Origins()
         self.lamps = {r: _Lamp(r, LampCfg(), 0, now.mono) for r in ROLES}
         self.wish: Optional[int] = None          # P11: since
+        self.wished: Optional[int] = None        # the same, until it is known whether he has left or stayed
+        self.slept: Optional[int] = None         # a lamp switched on by hand ended ``sleeper`` then
         self.quiet = False
         self.quiet_day = 0                       # the "day from 05:00 to 05:00" in which it began
         self.lights_out = False                  # P13 was done for this time in bed
@@ -233,6 +261,8 @@ class RoomLight:
         lamp = self.lamps.get(label.role)
         if lamp is not None and lamp.entity is not None and label.kind in LABEL_KINDS:
             self.origins.label(label.role, label.kind, now.mono)
+            if self._undo.get(label.role) is not None:
+                lamp.label_used = now.mono
             self._fix(lamp)
         return self._end()
 
@@ -258,7 +288,7 @@ class RoomLight:
         lamps = [lamp for r, lamp in self.lamps.items() if role in (None, r) and lamp.entity is not None]
         for lamp in lamps:
             lamp.hold = lamp.rest = lamp.wait = None
-        self.wish = None
+        self.wish = self.wished = None
         self._end_quiet("")
         if lamps:
             what = "The lamps are" if role is None else f"The {NAMES[role]} is"
@@ -314,14 +344,18 @@ class RoomLight:
                 self.lights_out = False
                 if self.t.sec >= BEDTIME_SEC:
                     self.bed_day = self.t.day
-                self._log("memory", "Somebody is in bed.", "Seen there for 3 min. The sconce stays off until he has got up.")
+                self._log("memory", "Somebody is in bed.", f"{pres.sleep_why} The sconce stays off until he has got up.")
             elif e == E_AWAKE:
                 self.lights_out = False
                 self._log("memory", "Nobody is taken to be in bed any more.")
             elif e == E_DEPARTED:
                 self._end_quiet("Everybody has left.")
+                self._left()
                 self._end_rests()
             elif e == E_EMPTY:
+                self.wished = None
+                if pres.lay and (self.light.need or self.light.dark):        # the radar has lost him before he counted as a sleeper
+                    pres.fall_asleep("The last sighting was in the bed, and it is dark.")
                 if not pres.sleeper:
                     self._end_quiet("The room is empty.")
                 self._end_rests()
@@ -381,7 +415,8 @@ class RoomLight:
         standby = self.lamps[CORNICE].kind == K_STANDBY and self.lamps[CORNICE].now(t.mono)[0]
         self.light.standby(standby, t.mono)
         self._wish_over()
-        pres.away_ms = AWAY_MS if self.wish is None else AWAY_AFTER_OFF_MS
+        self._still_asleep()
+        pres.away_ms = self._away()
         if self.quiet:
             if self._need_before and not self.light.need:
                 self._end_quiet("It is light enough.")
@@ -409,19 +444,42 @@ class RoomLight:
             self._log("decision", "Somebody came in; the sconce was not switched on.", why, role=SCONCE, rule="S4")
 
     def _wish_over(self) -> None:
+        """P11. Whether he has left is known only when ``departed`` comes: until then it is kept dark."""
+        pres = self.pres
+        seen = pres.seen_mono
+        if self.wished is not None and seen is not None and seen > self.wished + WISH_MS:
+            self.wished = None                               # he has stayed
         if self.wish is None or self.t.mono - self.wish < WISH_MS:
             return
         start, self.wish = self.wish, None
-        pres = self.pres
-        seen = pres.seen_mono
-        if (seen is not None and seen > start + WISH_SEEN_MS) or pres.last_place in ("bed", "desk"):
-            if self.light.dark:
-                self._set_quiet("The last lamp was switched off by hand, and somebody has stayed.")
-            return
-        for lamp in self.lamps.values():
+        if self.light.dark:
+            if pres.last_place == "bed" and (pres.lain or (seen is not None and seen > start + WISH_SEEN_MS)):
+                pres.fall_asleep("The last lamp was switched off by hand, and he was last seen in the bed.")
+            self._set_quiet("The last lamp was switched off by hand.")
+
+    def _left(self) -> None:
+        """Everybody has left. Was it the one who switched the last lamp off, within the minute?"""
+        start, self.wished = self.wished, None
+        for lamp in self.lamps.values() if start is not None else ():
             # also the lamps he switched off on the way to the last one
             if lamp.hold is not None and lamp.off_mono is not None and lamp.off_mono >= start - WISH_MS and not lamp.now(self.t.mono)[0]:
                 self._end_hold(lamp, "It was switched off by somebody who then left.")
+
+    def _away(self) -> int:
+        """How long nobody must be seen to count as gone. Somebody who wants it dark and sits still must not get the sconce."""
+        long = self.wish is not None or self.wished is not None or (self.quiet and not self.pres.sleeper)
+        return AWAY_AFTER_OFF_MS if long else AWAY_MS
+
+    def _still_asleep(self) -> None:
+        """A lamp switched on by hand had ended ``sleeper``; it is off again soon, and nobody was seen to leave the bed."""
+        if self.slept is None:
+            return
+        left = self.pres.left_mono
+        if self.pres.sleeper or self.t.mono - self.slept > SLEPT_MS or (left is not None and left > self.slept) or not self.pres.areas.bed:
+            self.slept = None
+        elif not self._lit() and all(lamp.avail or lamp.entity is None for lamp in self.lamps.values()):      # seen to be off
+            self.slept = None
+            self.pres.fall_asleep("The lamp that was switched on by hand is off again, and nobody was seen to leave the bed.")
 
     def _bedtime(self) -> None:
         """P13. Also for somebody who read in bed after ``sleeper`` had ended by a hand ON: lights out in bed is going to sleep."""
@@ -449,10 +507,43 @@ class RoomLight:
 
     def _halt(self, lamp: _Lamp) -> None:
         if lamp.busy(self.t.mono):
-            lamp.sent[-1].halted = True
-            lamp.sent[-1].replaced = self.t.mono             # what is under way may still be told
-            self.light.halted(self.t.mono)
+            self._end_command(lamp)
             self._put(Halt(lamp.role))
+
+    def _end_command(self, lamp: _Lamp) -> None:
+        """The newest command ends before its time; what is under way may still be told."""
+        lamp.sent[-1].halted = True
+        lamp.sent[-1].replaced = self.t.mono
+        self.light.halted(self.t.mono)
+        self._cut_short(lamp)
+
+    def _cut_short(self, lamp: _Lamp) -> None:
+        """A command was not carried out to its end: ``kind`` is again why the lamp is lit as it is, so that the same rule applies again."""
+        way = lamp.way
+        if way is None:
+            return
+        was_on, was_level, was_kind, changed = way.was
+        place = way.place(lamp.on, lamp.level)
+        lamp.lit_mono = None
+        if not lamp.on:
+            lamp.kind = None
+        elif place == "done":
+            lamp.kind = way.kind
+        elif not was_on:
+            lamp.kind = K_SOFT if way.kind == K_WORK else way.kind
+        else:
+            moved = was_level is not None and lamp.level is not None and abs(lamp.level - was_level) > LEVEL_NOISE
+            lamp.kind = K_SOFT if way.kind == K_WORK and moved else was_kind
+        if place != "done":
+            lamp.changed_w = changed                         # nobody else has changed it: an empty room need not wait again
+            lamp.again = way.rule in ("C3", "S3") and lamp.on
+
+    def _done(self, lamp: _Lamp) -> None:
+        """The lamp does what it was told."""
+        if lamp.run is None:
+            self._cut_short(lamp)
+        lamp.way, lamp.again = None, False
+        lamp.fails, lamp.failed = 0, ""
 
     def _stop_all(self, now: Now) -> list:
         self.t, self._out = now, []
@@ -469,20 +560,21 @@ class RoomLight:
         lamp.known = True
         if not state.available:
             if lamp.avail:
+                self._halt(lamp)                             # the rules decide again when it is back
                 lamp.avail = False
-                lamp.sent = []                               # what it does when it comes back is seen then
+                lamp.sent = [s for s in lamp.sent if s.halted]           # what it does when it comes back is seen then
             return
         lamp.avail = True
         if first or was_away:
             self._taken(lamp, state, first)
             return
         if not G.differs(lamp.on, lamp.level, state):
-            if self._own(lamp, state) or lamp.level is None:      # else the old one stays: slow steps by hand add up to a change
+            if not self._own(lamp, state) and lamp.level is None:      # else the old one stays: slow steps by hand add up to a change
                 lamp.level = level
             return
-        if self._own(lamp, state):
-            lamp.on, lamp.level = state.on, level
-            lamp.changed_w = self.pres.w
+        if self._own(lamp, state) or self._unwatched(lamp, state):
+            if lamp.way is None or lamp.run is not None:
+                lamp.changed_w = self.pres.w
             self.light.lamp_changed(mono, 0, True)
             return
         self._foreign(lamp, state)
@@ -493,6 +585,15 @@ class RoomLight:
         same = old is not None and not G.differs(old[0], old[1], state)
         differs = old is not None and not same
         lamp.on, lamp.level = state.on, state.level
+        place = lamp.way.place(state.on, state.level) if lamp.way is not None else ""
+        if place:                                            # a fade of the app was interrupted
+            self._cut_short(lamp)
+            if place == "done":
+                self._done(lamp)
+            if differs:
+                self.light.lamp_changed(self.t.mono, 0, True)
+            return
+        lamp.way, lamp.again = None, False
         if differs or not state.on:
             lamp.kind = None
         if differs:
@@ -503,19 +604,60 @@ class RoomLight:
                 self._rest(lamp, "It was switched while the app was not running")
 
     def _own(self, lamp: _Lamp, state: LampState) -> bool:
-        """O2. Notes what the state says about the command."""
-        s = G.own(lamp.sent, state, self.t.mono)
-        if s is None:
+        """O2. Notes what the state says about the command, and takes the state."""
+        mono = self.t.mono
+        s = G.own(lamp.sent, state, mono)
+        if s is None or self._somebody(lamp, state, s):
             return False
-        if state.ctx.user and not state.ctx.parent:
-            self.origins.own_user = state.ctx.user
+        was_on, lamp.on, lamp.level = lamp.on, state.on, state.level if state.on else None
+        if s.cut:
+            lamp.sent.remove(s)                              # only one can have been on its way
+            if not was_on and self.active == "control":
+                self._command(lamp, False, None, 0.0, 0, s.cmd.rule)
+                self._log("switch", f"The {lamp.name} is switched off again.", "A step of the app's own fade was already on its way when it was switched off.",
+                          role=lamp.role, rule=s.cmd.rule, on=False)
+            return True
+        if state.on and state.level is not None:
+            s.seen = state.level
         if s is lamp.sent[-1]:
             if not s.matched and s.cmd.on and lamp.kind in (K_ARRIVAL, K_PATH, K_SOFT) and lamp.lit_mono is not None:
                 lamp.lit_mono = self.t.mono
             s.matched = True
             if s.reached(state.on, state.level):
+                if not s.done and state.ctx.user and not state.ctx.parent:
+                    self.origins.users[state.ctx.user] += 1
                 s.done = True
-                lamp.fails, lamp.failed = 0, ""
+                self._done(lamp)
+                if not state.on and s.cmd.fade_ms and not s.halted and mono < s.end - EARLY_OFF_MS:
+                    self._put(Halt(lamp.role))               # off before the fade is over: no further step may switch it on again
+                    s.halted = s.cut = True
+                    s.replaced = mono
+                    self.light.halted(mono)
+        return True
+
+    def _somebody(self, lamp: _Lamp, state: LampState, s: G.Sent) -> bool:
+        """The level could be a step of the app's fade, but it is known to be somebody else's."""
+        if self.origins.stranger(state.ctx):
+            return True
+        if s.cut or not s.cmd.fade_ms or state.level is None or s.reached(state.on, state.level):
+            return False
+        # near its place it stays the app's: the topic may be one that the app's own calls use too
+        return abs(state.level - s.expected(self.t.mono)) > STEP_LABEL and self.origins.labelled(lamp.role, lamp.label_used, self.t.mono)
+
+    def _unwatched(self, lamp: _Lamp, state: LampState) -> bool:
+        """A step of the app's fade that is told only after a gap in the stream or a start of Home Assistant."""
+        if lamp.way is None or not (state.resync or self.origins.in_grace(self.t.mono)) or self.origins.stranger(state.ctx):
+            return False
+        place = lamp.way.place(state.on, state.level)
+        if not place:
+            return False
+        lamp.on, lamp.level = state.on, state.level if state.on else None
+        if place == "done":
+            if lamp.run is not None:
+                lamp.run.done = True
+            self._done(lamp)
+        elif lamp.run is None:
+            self._cut_short(lamp)
         return True
 
     def _rest(self, lamp: _Lamp, why: str) -> None:
@@ -525,12 +667,16 @@ class RoomLight:
     def _foreign(self, lamp: _Lamp, state: LampState) -> None:
         t, mono = self.t, self.t.mono
         grace = self.origins.in_grace(mono)
-        newest = lamp.sent[-1] if lamp.sent else None
+        newest = lamp.sent[-1] if lamp.sent and not lamp.sent[-1].cut else None
         fresh = newest is not None and mono <= newest.end + CONFIRM_MS and newest.cmd.on != state.on
         who, name = (G.O_GRACE, "") if grace else self.origins.foreign(lamp.role, state, mono, lamp.alarm)
         undo = _Undo(state, mono, t.wall, (lamp.on, lamp.level, lamp.kind))
+        steps, lit_mono = lamp.busy(mono) and lamp.sent[-1].cmd.fade_ms > 0, lamp.lit_mono
         self._halt(lamp)
-        lamp.sent = []
+        lamp.sent = lamp.sent[-1:] if steps else []
+        if steps:
+            lamp.sent[-1].cut = True
+        lamp.way, lamp.again, lamp.lit_mono, lamp.label_used = None, False, lit_mono, mono
         lamp.on, lamp.level, lamp.would = state.on, state.level, None
         lamp.changed_w = self.pres.w
         lamp.fails, lamp.failed = 0, ""
@@ -578,14 +724,16 @@ class RoomLight:
             if (pres.sleeper or self.quiet) and fixes is None:
                 self._log("memory", "Nobody is taken to be in bed any more, and it need not be dark." if pres.sleeper else
                           "The wish to keep it dark has ended.", "Somebody has switched a lamp on.")
-            undo.set(self, wish=None, quiet=False)
+            if pres.sleeper:
+                undo.set(self, slept=mono)
+            undo.set(self, wish=None, wished=None, quiet=False)
             undo.set(pres, sleeper=False, exit_w=None)
             undo.set(self, lights_out=False)
         else:
             undo.set(lamp, off_mono=mono)
             undo.set(pres, up=False)
             if not self._lit():                                                        # H4
-                undo.set(self, wish=mono)
+                undo.set(self, wish=mono, wished=mono)
 
     def _conflict(self, lamp: _Lamp, state: LampState, who: str, name: str, undo: _Undo, fixes: Optional[int]) -> None:
         if self.active == "control":
@@ -638,6 +786,10 @@ class RoomLight:
         lamp, mono = self.lamps[role], self.t.mono
         level = level if on and role == CORNICE else None
         start = lamp.at_level(mono) if role == CORNICE else 0.0
+        if self.active == "control":
+            self._cut_short(lamp)                            # one that is still on its way ends here
+            was = (lamp.on, lamp.level, lamp.kind, lamp.changed_w)
+            lamp.way, lamp.again = _Way(was, start, on, level, kind, rule), False
         lamp.kind, lamp.why = kind, why
         lamp.lit_mono = mono if rule in ("S4", "C4", "C5") else None
         lamp.changed_w = self.pres.w
@@ -659,7 +811,10 @@ class RoomLight:
     def _command(self, lamp: _Lamp, on: bool, level: Optional[int], start: float, fade: int, rule: str, tries: int = 1) -> None:
         self._ids += 1
         cmd = Command(self._ids, lamp.role, lamp.entity, on, level, start, fade, rule)
-        lamp.sent.append(G.Sent(cmd, self.t.mono, tries))
+        # a slow lamp may still be behind the place where this fade starts
+        seen = (lamp.level if lamp.level is not None else 100.0) if lamp.on else 0.0
+        seen = min(start, seen) if (level or 0) > start else max(start, seen)
+        lamp.sent.append(G.Sent(cmd, self.t.mono, tries, seen=seen))
         self._put(cmd)
 
     def _overdue(self, lamp: _Lamp) -> None:
@@ -667,9 +822,10 @@ class RoomLight:
         s = lamp.run
         if s is None or s.done or not lamp.avail or self.origins.lost or self.active != "control" or self.t.mono < s.end + CONFIRM_MS:
             return
-        if s.reached(lamp.on, lamp.level) or (s.matched and lamp.on == s.cmd.on):        # it was so already, or it rounds its brightness
+        near = lamp.on == s.cmd.on and (lamp.level is None or s.cmd.level is None or abs(lamp.level - s.cmd.level) <= ROUND_TOL)
+        if s.reached(lamp.on, lamp.level) or (s.matched and near):        # it was so already, or it rounds its brightness
             s.done = True
-            lamp.fails, lamp.failed = 0, ""
+            self._done(lamp)
         elif s.tries == 1:
             s.replaced = self.t.mono
             start = 0.0 if not lamp.on else lamp.level if lamp.level is not None else 100.0
@@ -678,8 +834,7 @@ class RoomLight:
             self._disobeyed(lamp, "")
 
     def _disobeyed(self, lamp: _Lamp, text: str) -> None:
-        lamp.sent = []
-        lamp.kind = lamp.lit_mono = None
+        self._end_command(lamp)
         lamp.wait = self.t.mono + RETRY_MS[min(lamp.fails, len(RETRY_MS) - 1)]
         lamp.fails += 1
         lamp.failed = text or "It was asked twice, and its state did not change."
@@ -713,6 +868,8 @@ class RoomLight:
         strong = k_on or s_on or (c_on and kind not in (K_STANDBY, K_PATH))
         night, free, dark, out = self._night(), not k_on and self.wish is None, light.dark is True, pres.out
         quiet, need = self.quiet, light.need
+        if need:
+            cor.again = sco.again = False
         desk, bed = pres.desk.settled, pres.bed.settled
         dim = night or pres.sleeper or pres.bed_now or not pres.certain
         old = {r: pres.w - lamp.changed_w >= pres.empty_ms and lamp.alarm is None for r, lamp in self.lamps.items()}
@@ -732,7 +889,7 @@ class RoomLight:
                 todo.append(("C2", CORNICE, False, None, None, FADE_PLACE_MS, f"{gone}."))
         elif self._may(cor):
             up = pres.up and pres.arrival_mono is None and out and (night or quiet or pres.sleeper) and dark and free and not lit
-            if light.bright and kind is not None:
+            if (light.bright or cor.again) and kind is not None:
                 todo.append(("C3", CORNICE, False, None, None, FADE_LIGHT_MS, f"It has been bright for 15 min{self._lux()}."))
             elif comes and dim and not lit:
                 todo.append(("C4", CORNICE, True, level.path, K_PATH, FADE_NOW_MS, f"Somebody came in and {dark_words}. {self._why_dim(night)}"))
@@ -762,7 +919,7 @@ class RoomLight:
         if pres.empty and s_on and going[SCONCE]:
             todo.append(("S2", SCONCE, False, None, None, FADE_NOW_MS, f"{gone}."))
         elif self._may(sco):
-            if light.bright and s_on and sco.kind == K_ARRIVAL:
+            if (light.bright or sco.again) and s_on and sco.kind == K_ARRIVAL:
                 todo.append(("S3", SCONCE, False, None, None, FADE_NOW_MS, f"It has been bright for 15 min{self._lux()}."))
             elif comes and not dim and not s_on and not strong:
                 todo.append(("S4", SCONCE, True, None, K_ARRIVAL, FADE_NOW_MS, f"Somebody came in and {dark_words}."))
@@ -942,7 +1099,8 @@ class RoomLight:
     def _signature(self) -> tuple:
         pres = self.pres
         return (tuple((lamp.hold.mono if lamp.hold else None, lamp.kind, lamp.alarm) for lamp in self.lamps.values()), pres.sleeper, self.quiet,
-                pres.departed, pres.empty, self.light.need, self.bed_day, self.declined_day, self.lights_out)
+                pres.departed, pres.empty, self.light.need, self.bed_day, self.declined_day, self.lights_out, self.slept is not None,
+                tuple(lamp.way is None for lamp in self.lamps.values()))
 
     def export(self, now: Now) -> dict:
         """Ages in milliseconds and "wall", from which the next start knows how long the app was not running."""
@@ -961,12 +1119,35 @@ class RoomLight:
                         "kind": lamp.kind if lamp.would is None else None, "changed": pres.w - lamp.changed_w,
                         "hold": {"age": mono - lamp.hold.mono, "origin": lamp.hold.origin, "name": lamp.hold.name, "sec": lamp.hold.sec}
                         if lamp.hold else None, "alarm": None if lamp.alarm is None else mono - lamp.alarm,
+                        "way": self._way_out(lamp.way),
                         "off": None if lamp.off_mono is None else min(DAY_MS, mono - lamp.off_mono)}
         return {"wall": now.wall, "lamps": lamps, "sleeper": pres.sleeper, "bed_age": pres.w - pres.bed.last_w if pres.bed.last_w is not None else 0,
-                "up": pres.up, "unseen": pres.unseen, "last_place": pres.last_place, "empty": pres.empty,
+                "bed_acc": min(BED_LIKELY_MS, pres.bed.acc) if pres.lain else 0, "up": pres.up, "unseen": pres.unseen, "last_place": pres.last_place, "empty": pres.empty,
                 "blind": 0 if pres.blind_mono is None else mono - pres.blind_mono, "wish": None if self.wish is None else mono - self.wish,
+                "wished": None if self.wished is None else mono - self.wished, "slept": None if self.slept is None else mono - self.slept,
                 "quiet": self.quiet, "quiet_day": self.quiet_day, "lights_out": self.lights_out, "need_light": self.light.need, "light_age": min(DAY_MS, max(0, mono - self.light.changed)),
                 "bed_day": self.bed_day, "declined_day": self.declined_day}
+
+    def _way_out(self, way: Optional[_Way]) -> Optional[dict]:
+        if way is None:
+            return None
+        on, level, kind, changed = way.was
+        return {"was_on": on, "was_level": level, "was_kind": kind, "changed": self.pres.w - changed, "start": way.start, "on": way.on, "level": way.level,
+                "kind": way.kind, "rule": way.rule}
+
+    def _way_in(self, raw: object, num) -> Optional[_Way]:
+        if not isinstance(raw, dict) or not isinstance(raw.get("was_on"), bool) or not isinstance(raw.get("on"), bool) or raw.get("rule") not in RULES:
+            return None
+
+        def percent(key: str) -> Optional[float]:
+            v = raw.get(key)
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 100 else None
+
+        def kind(key: str) -> Optional[str]:
+            return raw[key] if raw.get(key) in KINDS else None
+        level = percent("level")
+        return _Way((raw["was_on"], percent("was_level"), kind("was_kind"), self.pres.w - num(raw, "changed", 0)), percent("start") or 0.0, raw["on"],
+                    None if level is None else int(level), kind("kind"), raw["rule"])
 
     def _restore(self, now: Now) -> None:
         """Every field on its own: a wrong or missing one starts fresh."""
@@ -984,7 +1165,6 @@ class RoomLight:
         place = raw.get("last_place") if raw.get("last_place") in PLACES else ""
         unseen = num(raw, "unseen", 0)
         sleeper = flag("sleeper")
-        pres.restore(unseen, place, flag("empty"), sleeper, num(raw, "bed_age", 0), num(raw, "blind", AWAY_MAX_MS) + down, flag("up"), now)
         self.quiet, self.lights_out = flag("quiet"), flag("lights_out") and sleeper
         self.quiet_day = num(raw, "quiet_day", self._from_five())
         self.bed_day, self.declined_day = num(raw, "bed_day", 0), num(raw, "declined_day", 0)
@@ -992,8 +1172,12 @@ class RoomLight:
             self.light.need = True
         if num(raw, "light_age") is not None:
             self.light.changed = mono - raw["light_age"] - down
-        wish = num(raw, "wish")
-        self.wish = mono - wish - down if wish is not None else None
+        for key in ("wish", "wished", "slept"):
+            age = num(raw, key)
+            setattr(self, key, mono - age - down if age is not None else None)
+        pres.sleeper = sleeper                               # ``_away`` asks
+        pres.restore(unseen, place, flag("empty"), sleeper, num(raw, "bed_age", 0), min(BED_LIKELY_MS, num(raw, "bed_acc", 0)),
+                     num(raw, "blind", AWAY_MAX_MS) + down, flag("up"), self._away(), now)
         lamps = raw.get("lamps")
         for role, lamp in self.lamps.items():
             row = lamps.get(role) if isinstance(lamps, dict) else None
@@ -1006,6 +1190,7 @@ class RoomLight:
                 if row["on"] and row.get("kind") in KINDS:
                     lamp.kind = row["kind"]
                 lamp.changed_w = pres.w - num(row, "changed", 0)
+                lamp.way = self._way_in(row.get("way"), num)
             hold = row.get("hold")
             if isinstance(hold, dict) and num(hold, "age") is not None and hold.get("origin") in ORIGINS and isinstance(hold.get("name"), str):
                 lamp.hold = _Hold(mono - hold["age"] - down, hold["origin"], hold["name"][:200], min(86399, num(hold, "sec", 0)))

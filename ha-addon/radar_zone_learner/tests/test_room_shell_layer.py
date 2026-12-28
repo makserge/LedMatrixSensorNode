@@ -422,6 +422,17 @@ class SavingTest(LayerRig):
         self.assertTrue(self.room.apply_mode("off", 0, [])[0])
         self.assertEqual(self.problems(), [])
 
+    def test_settings_that_cannot_be_used_can_be_repaired_from_the_page(self):
+        RoomStore(self.data).save_settings(settings())
+        with mock.patch("radar_zone_learner.core.roomsettings.load", side_effect=OverflowError):
+            self.make()
+        self.assertIsNotNone(self.room.core)
+        self.assertEqual((self.room.active, self.problems()), ("off", ["file"]))
+        self.assertTrue((self.data / "map" / "room.json.corrupt").exists())
+        self.assertTrue(self.room.apply(settings(), 0, [])[0])
+        self.assertEqual(self.room.settings.mode, "control")
+        self.assertNotIn("file", self.problems())
+
 
 if __name__ == "__main__":
     unittest.main()

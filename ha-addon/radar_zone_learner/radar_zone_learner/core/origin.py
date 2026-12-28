@@ -4,15 +4,16 @@
 """
 from __future__ import annotations
 
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
 from .roomtypes import (ALARM_FADE_MS, CONFIRM_MS, HA_GRACE_MS, LABEL_MS, LEVEL_NOISE, LEVEL_TOL, O_ALARM, O_AUTOMATION, O_HA_USER, O_UNKNOWN,
-                        O_WALL, O_ZONE_LIST, SUPERSEDED_MS, Command, Ctx, LampState)
+                        O_WALL, O_ZONE_LIST, STEP_AHEAD, STEP_BACK, SUPERSEDED_MS, Command, Ctx, LampState)
 
 O_GRACE = ""                             # O1: Home Assistant or the app has just started; it is nobody's
 MARKS = 200
+SURE_USER = 2                            # so many commands carried this user: anybody else is not the app
 
 
 @dataclass(slots=True)
@@ -25,6 +26,8 @@ class Sent:
     done: bool = False                   # its target was seen
     replaced: Optional[int] = None       # a newer command came
     halted: bool = False
+    cut: bool = False                    # somebody else changed the lamp in the middle of the fade: one more step may be on its way
+    seen: Optional[float] = None         # the last level of the lamp on this way; None = not known
 
     @property
     def end(self) -> int:
@@ -39,8 +42,29 @@ class Sent:
             return False
         return not on or level is None or self.cmd.level is None or abs(level - self.cmd.level) <= LEVEL_TOL
 
+    def expected(self, mono: int) -> float:
+        """Where the fade should be now."""
+        to = float(self.cmd.level or 100) if self.cmd.on else 0.0
+        return self.cmd.from_level + (to - self.cmd.from_level) * (min(1.0, (mono - self.mono) / self.cmd.fade_ms) if self.cmd.fade_ms else 1.0)
+
+    def _in_time(self, level: float, mono: int) -> bool:
+        """Not against the direction of the fade and not far ahead of it. Behind it is a slow lamp."""
+        if not self.cmd.fade_ms:
+            return True
+        up = 1 if (self.cmd.level or 0) > self.cmd.from_level else -1
+        if self.seen is not None and (self.seen - level) * up > STEP_BACK:
+            return False
+        return (level - self.expected(mono)) * up <= STEP_AHEAD
+
+    def _next_step(self, level: Optional[float], mono: int) -> bool:
+        """After ``cut``: the step that was already on its way. The level it had before is somebody who switches it on again."""
+        up = 1 if (self.cmd.level or 0) > self.cmd.from_level else -1
+        return level is not None and self.seen is not None and (level - self.seen) * up > 0.5 and self._in_time(level, mono)
+
     def explains(self, state: LampState, mono: int) -> bool:
         """On the way from the start to the target?"""
+        if self.cut:
+            return state.on and self._next_step(state.level, mono)
         if self.done and mono > self.end + SUPERSEDED_MS:
             return self.reached(state.on, state.level)       # the way is over
         if self.cmd.on:
@@ -49,10 +73,11 @@ class Sent:
             if state.level is None or self.cmd.level is None:
                 return True
             lo, hi = sorted((self.cmd.from_level, float(self.cmd.level)))
-            return lo - LEVEL_TOL <= state.level <= hi + LEVEL_TOL
+            return lo - LEVEL_TOL <= state.level <= hi + LEVEL_TOL and (self.reached(True, state.level) or self._in_time(state.level, mono))
         if not state.on:
             return True
-        return 0 < self.cmd.fade_ms and mono <= self.end + SUPERSEDED_MS and (state.level is None or state.level <= self.cmd.from_level + LEVEL_TOL)
+        return 0 < self.cmd.fade_ms and mono <= self.end + SUPERSEDED_MS and (
+            state.level is None or (state.level <= self.cmd.from_level + LEVEL_TOL and self._in_time(state.level, mono)))
 
 
 def differs(on: bool, level: Optional[float], state: LampState) -> bool:
@@ -79,7 +104,7 @@ class Origins:
         self.marks: deque = deque(maxlen=MARKS)              # (kind, name, context id)
         self.zone_marks: dict = {}                           # role -> mono
         self.labels: dict = {}                               # role -> [(kind, mono)]
-        self.own_user = ""                                   # the user the app's own calls carry
+        self.users: Counter = Counter()                      # user -> how many commands of the app he was seen to carry out
         self.lost = True                                     # nothing is known of Home Assistant yet
         self.restarted = False
         self.grace: Optional[int] = None                     # until
@@ -104,6 +129,20 @@ class Origins:
 
     def in_grace(self, mono: int) -> bool:
         return self.restarted or (self.grace is not None and mono < self.grace)
+
+    @property
+    def own_user(self) -> str:
+        """The user the app's own calls carry, "" = not known."""
+        return self.users.most_common(1)[0][0] if self.users else ""
+
+    def stranger(self, ctx: Ctx) -> bool:
+        """Surely somebody in Home Assistant, whatever the level says."""
+        own_user = self.own_user
+        return bool(ctx.user) and not ctx.parent and self.users[own_user] >= SURE_USER and ctx.user != own_user
+
+    def labelled(self, role: str, after: int, mono: int) -> bool:
+        """A label that no change before ``after`` has used up."""
+        return any(t > after and abs(mono - t) <= LABEL_MS for _, t in self.labels.get(role, ()))
 
     # ------------------------------------------------------------ O3 to O8
     def foreign(self, role: str, state: LampState, mono: int, alarm: Optional[int]) -> tuple:

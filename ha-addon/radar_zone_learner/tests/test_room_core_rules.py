@@ -906,18 +906,18 @@ class LampTest(unittest.TestCase):
         h.run(60)
         self.assertEqual(h.rules()[2:], ["C6"])                # the others go on
 
-        def again():
+        def again(gone=30):
             p.at = "floor"
             h.run(2)
             h.clear()
             h.go(p)
-            h.run(30)
+            h.run(gone)
             h.people.append(p)
             h.run(30)
             return h.rules().count("S4")
         h.press("cornice", False)
         h.run(100)
-        self.assertEqual(again(), 2)                           # 1 minute is over
+        self.assertEqual(again(130), 2)                        # 1 minute is over; he had switched the last lamp off
         h.run(60)
         self.assertEqual(again(), 0)                           # now 5 minutes
         h.run(200)
@@ -1021,9 +1021,9 @@ class ModeTest(unittest.TestCase):
         self.assertEqual(h.commands, [])
         h.set_active("control")
         h.run(5)
-        self.assertEqual(h.commands, [])
-        h.run(400)
-        self.assertEqual(sorted(h.rules()), ["C2", "S2"])
+        self.assertEqual(h.rules(), ["C6"])                    # the fade that the pause had stopped; he still counts as sitting there
+        h.run(1000)
+        self.assertEqual(sorted(h.rules()), ["C2", "C6", "S2"])
 
     def test_off_forgets(self):
         h = House()
@@ -1256,6 +1256,453 @@ class RestartTest(unittest.TestCase):
             n = h.saves
             fn()
             self.assertGreater(h.saves, n)
+
+
+class Waits(unittest.TestCase):
+    def wait(self, h, cond, secs=4000):
+        for _ in range(secs):
+            if cond():
+                return
+            h.run(1)
+        self.fail("it does not happen; last commands %s" % h.rules()[-4:])
+
+
+class LostInBedTest(unittest.TestCase):
+    """The radar loses somebody who lies still before he counts as settled there."""
+
+    def test_lost_after_the_last_lamp_was_switched_off(self):
+        for secs in (30, 100, 170):
+            h = House(at="22:00")
+            p = h.come()
+            h.run(20)
+            h.move(p, "bed")
+            h.run(20)
+            h.press("sconce", False)
+            h.run(secs - 20)
+            h.lose(p)
+            h.until("22:40", 2000)
+            v = h.view()
+            self.assertEqual((h.rules(), h.level(), v.sleeper, v.quiet, v.empty), (["S4"], 0, True, True, True), secs)
+            self.assertIsNone(h.core.lamps["sconce"].hold)
+            h.come()                                           # somebody else
+            h.run(20)
+            self.assertEqual(h.rules(), ["S4", "C4"], secs)
+
+    def test_lost_while_a_lamp_is_lit(self):
+        for secs in (30, 100, 170):
+            h = House(at="21:00")
+            p = h.come()
+            h.run(20)
+            h.move(p, "bed")
+            h.run(secs)
+            h.lose(p)
+            h.run(1500)
+            self.assertEqual((h.rules(), h.view().sleeper), (["S4", "S2"], True), secs)
+
+    def test_the_same_over_a_restart(self):
+        h = House(at="21:00")
+        p = h.come()
+        h.run(20)
+        h.move(p, "bed")
+        h.run(60)
+        h.lose(p)
+        h.run(60)
+        h.restart(5)
+        h.run(1500)
+        self.assertEqual((h.rules(), h.view().sleeper), (["S4", "S2"], True))
+
+    def test_only_past_the_bed(self):
+        h = House(at="19:00")
+        p = h.come()
+        h.run(60)
+        h.move(p, "bed")
+        h.run(4)
+        h.go(p)
+        h.run(1000)
+        self.assertEqual((h.rules(), h.view().sleeper), (["S4", "S2", "C11"], False))
+        h.come()
+        self.assertEqual(h.rules()[-1], "S4")
+
+    def test_by_day_nobody_is_taken_to_sleep(self):
+        h = House(at="12:00", outside=300)
+        p = h.come()
+        h.move(p, "bed")
+        h.run(100)
+        h.lose(p)
+        h.run(1000)
+        self.assertTrue(h.view().empty)
+        self.assertFalse(h.view().sleeper)
+
+    def partner(self, lamp, on_s, at="floor"):
+        h = House(at="21:00")
+        p = h.come()
+        h.run(20)
+        h.move(p, "bed")
+        h.press("sconce", False)
+        h.run(400)
+        h.lose(p)
+        h.until("21:40")
+        q = h.come()
+        h.run(5)
+        h.press(lamp, True)
+        self.assertFalse(h.view().sleeper)
+        if at != "floor":
+            h.find(p, "bed")
+            h.run(5)
+            p.at = "floor"
+            h.run(5)
+        h.run(on_s)
+        h.press(lamp, False)
+        h.run(5)
+        h.go(q)
+        if at != "floor":
+            h.go(p)
+        h.run(400)
+        h.clear()
+        h.come()
+        return h
+
+    def test_a_lamp_on_and_off_does_not_wake_him(self):
+        for lamp in ("ceiling", "sconce"):
+            h = self.partner(lamp, 40)
+            self.assertEqual((h.rules(), h.view().sleeper), (["C4"], True), lamp)
+
+    def test_a_lamp_for_long_or_somebody_who_got_up(self):
+        for more in ((700,), (40, "bed")):
+            h = self.partner("ceiling", *more)
+            self.assertEqual((h.rules(), h.view().sleeper), (["S4"], False), more)
+
+
+class DarkWishTest(unittest.TestCase):
+    """Who switched the last lamp off: has he left, or does he sit still?"""
+
+    def lit(self):
+        h = House(at="20:00", standby=False)
+        p = h.come()
+        h.run(300)
+        h.clear()
+        return h, p
+
+    def test_left_some_time_after_the_switch(self):
+        for secs in (3, 10, 25, 50):
+            h, p = self.lit()
+            h.press("sconce", False)
+            h.run(secs)
+            h.go(p)
+            h.run(240)
+            self.assertFalse(h.view().quiet)
+            h.come()
+            self.assertEqual(h.rules(), ["S4"], secs)
+
+    def test_left_after_he_had_stayed(self):
+        h, p = self.lit()
+        h.press("sconce", False)
+        h.run(90)
+        h.go(p)
+        h.run(240)
+        h.come()
+        h.run(20)
+        self.assertEqual(h.rules(), [])                        # the hold stays until the room has been empty
+
+    def test_lost_for_a_minute_and_a_half(self):
+        for before, lost in ((5, 70), (5, 90), (120, 20), (120, 90)):
+            h, p = self.lit()
+            h.press("sconce", False)
+            h.run(before)
+            h.lose(p)
+            h.run(lost)
+            h.find(p)
+            h.run(20)
+            self.assertEqual(h.rules(), [], (before, lost))
+            self.assertTrue(h.core.lamps["sconce"].hold and h.view().quiet)
+
+    def test_the_ceiling_light_was_the_last(self):
+        h = House(at="20:00", standby=False)
+        h.press("ceiling", True)
+        p = h.come()
+        h.run(300)
+        h.press("ceiling", False)
+        h.run(120)
+        h.lose(p)
+        h.run(20)
+        h.find(p)
+        h.run(5)
+        self.assertEqual(h.rules(), [])
+
+    def test_a_restart_in_between(self):
+        h, p = self.lit()
+        h.press("sconce", False)
+        h.run(25)
+        h.go(p)
+        h.run(60)
+        h.restart(5)
+        self.assertFalse(h.core.pres.departed)
+        h.run(120)
+        h.come()
+        self.assertEqual(h.rules(), ["S4"])
+
+
+class FailedCommandTest(Waits):
+    """The lamp fails once and works again: the same rule brings it to its level after the wait."""
+
+    def spoil(self, h, rule, obeyed_s=0):
+        self.wait(h, lambda: [c.rule for c in h.commands if c.role == "cornice"][-1:] == [rule])
+        h.run(obeyed_s)
+        h.obey["cornice"] = False
+        self.wait(h, lambda: h.core.lamps["cornice"].failed)
+        h.obey["cornice"] = True
+
+    def test_path_off(self):
+        h = House(at="01:00")
+        p = h.come()
+        h.run(20)
+        h.move(p, "bed")
+        self.spoil(h, "C9")
+        self.assertEqual((h.level(), h.view().lamps[2].kind), (3, "path"))
+        h.run(100)
+        self.assertEqual((h.level(), h.rules()[-1], h.view().problems), (0, "C9", ()))
+
+    def test_standby_off(self):
+        h = House(at="19:00")
+        h.until("19:30")
+        self.assertEqual(h.level(), 2)
+        p = h.come()
+        h.run(20)
+        h.move(p, "bed")
+        h.press("sconce", False)
+        self.spoil(h, "C10")
+        h.run(100)
+        self.assertEqual(h.level(), 0)
+
+    def test_softer_in_bed(self):
+        for obeyed_s in (0, 5):
+            h = House(standby=False)
+            p = h.come("desk")
+            h.run(60)
+            h.move(p, "bed")
+            self.spoil(h, "C8", obeyed_s)
+            self.assertEqual(h.view().lamps[2].kind, "work")
+            h.run(120)
+            self.assertEqual((h.level(), h.view().lamps[2].kind), (30, "soft"))
+
+    def test_bright(self):
+        for obeyed_s in (0, 20):
+            h = House(at="15:00", standby=False)
+            h.come("desk")
+            h.run(60)
+            h.press("sconce", False)
+            h.run(60)
+            h.outside = 300.0
+            self.spoil(h, "C3", obeyed_s)
+            self.assertGreater(h.level(), 20)
+            h.run(180)
+            self.assertEqual(h.level(), 0)
+
+    def test_empty(self):
+        h = House(standby=False)
+        p = h.come("desk")
+        h.run(60)
+        h.go(p)
+        self.spoil(h, "C2", 5)
+        h.run(120)
+        self.assertEqual((h.level(), h.lamps["sconce"][0]), (0, False))
+
+    def test_in_the_middle_of_the_way_to_the_desk_light(self):
+        for refused in (False, True):
+            h = House(standby=False)
+            h.come("desk")
+            h.run(28)
+            self.assertTrue(10 < h.level() < 90)
+            h.obey["cornice"] = False
+            if refused:
+                h.gen["cornice"] += 1                          # the drive has given up
+                h.do(h.core.on_result(R.Result(h.commands[-1].id, False, "refused"), h.now))
+            self.wait(h, lambda: h.core.lamps["cornice"].failed)
+            h.obey["cornice"] = True
+            self.assertEqual(h.view().lamps[2].kind, "soft")
+            h.run(120)
+            self.assertEqual((h.level(), h.view().lamps[2].kind, h.view().problems), (100, "work", ()))
+
+    def test_somebody_else_changes_it_meanwhile(self):
+        h = House(at="01:00")
+        p = h.come()
+        h.run(20)
+        h.move(p, "bed")
+        self.spoil(h, "C9")
+        h.press("cornice", True, 40)
+        h.clear()
+        h.run(600)
+        self.assertEqual((h.rules(), h.level()), ([], 40))
+
+
+class FadeTest(Waits):
+    """What happens to the cornice in the middle of a fade of the app."""
+
+    def to_bed(self):
+        h = House(at="20:00")
+        p = h.come("desk")
+        h.run(60)
+        h.press("sconce", False)
+        h.move(p, "bed")
+        self.wait(h, lambda: "C8" in h.rules())
+        h.run(8)
+        h.clear()
+        self.assertTrue(60 < h.level() < 90)
+        return h
+
+    def hand(self, h, level, ctx=R.Ctx(), on=True):
+        """The drive goes on until the app says halt, unlike with ``press``."""
+        h.lamps["cornice"] = [on, float(level) if on else None]
+        h.tell("cornice", ctx)
+
+    def test_against_the_fade(self):
+        h = self.to_bed()
+        self.hand(h, 90)
+        h.run(60)
+        self.assertEqual((h.level(), [x.role for x in h.halts], h.rules()), (90, ["cornice"], []))
+        self.assertIsNotNone(h.core.lamps["cornice"].hold)
+
+    def test_on_again_while_it_goes_out(self):
+        h = House(at="15:00", standby=False)
+        h.come("desk")
+        h.run(60)
+        h.press("sconce", False)
+        h.run(60)
+        h.outside = 300.0
+        self.wait(h, lambda: "C3" in h.rules())
+        h.run(40)
+        self.hand(h, 100)
+        h.run(100)
+        self.assertEqual(h.level(), 100)
+        self.assertIsNotNone(h.core.lamps["cornice"].hold)
+
+    def test_far_ahead_of_the_fade(self):
+        h = House(standby=False)
+        h.come("desk")
+        h.run(26)
+        self.assertLess(h.level(), 40)
+        self.hand(h, 80)
+        h.run(60)
+        self.assertEqual(h.level(), 80)
+
+    def test_a_known_user_and_a_label(self):
+        h = self.to_bed()
+        self.assertEqual(h.core.origins.own_user, "supervisor")
+        self.hand(h, h.level() - 3, R.Ctx("x", "", "owner"))
+        self.assertEqual(h.lines("change")[-1].origin, "ha_user")
+        self.assertEqual(h.core.origins.own_user, "supervisor")
+        h = self.to_bed()
+        h.label("cornice", "panel")
+        self.hand(h, h.level() - 12)
+        self.assertEqual(h.lines("change")[-1].origin, "panel")
+        h = self.to_bed()                                      # the topic of the lamp itself: also the app's own steps are on it
+        for _ in range(10):
+            h.label("cornice", "panel")
+            h.run(1)
+        h.run(20)
+        self.assertEqual((h.lines("change"), h.level()), ([], 30))
+
+    def test_a_user_on_the_way_is_not_learned(self):
+        h = House(standby=False)
+        h.come("desk")
+        h.run(26)
+        self.hand(h, h.level() + 2, R.Ctx("x", "", "owner"))
+        self.assertEqual(h.core.origins.own_user, "supervisor")
+
+    def test_the_step_after_a_hand_off(self):
+        h = House(standby=False)
+        h.come("desk")
+        h.run(28)
+        level, rule = h.level(), "C6"
+        self.hand(h, 0, on=False)
+        hold = h.core.lamps["cornice"].hold
+        h.clear()
+        self.hand(h, level + 3)                                # it was on its way
+        self.assertEqual([(c.rule, c.on, c.fade_ms) for c in h.commands], [(rule, False, 0)])
+        self.assertEqual(h.lines("change"), [])
+        h.run(300)
+        self.assertEqual((h.level(), len(h.commands)), (0, 1))
+        self.assertIs(h.core.lamps["cornice"].hold, hold)
+
+    def test_off_and_on_by_hand_in_a_fade(self):
+        h = House(standby=False)
+        h.come("desk")
+        h.run(28)
+        level = h.lamps["cornice"][1]
+        self.hand(h, 0, on=False)
+        h.run(1)
+        h.clear()
+        self.hand(h, level)                                    # the lamp comes back as it was: no step of the app
+        h.run(60)
+        self.assertEqual((h.commands, h.lamps["cornice"][1]), ([], level))
+        self.assertEqual(len(h.lines("change")), 1)
+
+    def test_off_by_hand_while_it_goes_out(self):
+        h = House(at="15:00", standby=False)
+        h.come("desk")
+        h.run(60)
+        h.press("sconce", False)
+        h.run(60)
+        h.outside = 300.0
+        self.wait(h, lambda: "C3" in h.rules())
+        h.run(30)
+        h.clear()
+        self.hand(h, 0, on=False)
+        self.assertEqual([x.role for x in h.halts], ["cornice"])
+        h.run(60)
+        self.assertEqual((h.level(), h.commands), (0, []))
+
+    def test_unavailable_for_a_moment(self):
+        for secs in (0, 1, 40):
+            h = House(standby=False)
+            p = h.come("desk")
+            h.run(28)
+            h.clear()
+            level = h.lamps["cornice"][1]
+            h.avail["cornice"] = False
+            h.tell("cornice")
+            self.assertEqual([x.role for x in h.halts], ["cornice"])
+            h.run(secs)
+            h.avail["cornice"] = True
+            h.tell("cornice")
+            if not secs:
+                self.hand(h, level + 2.5)                      # a step that was on its way
+            h.run(60)
+            self.assertEqual((h.lines("change"), h.level()), ([], 100), secs)
+            self.assertEqual([x.kind for x in h.core.lamps.values()][2], "work")
+            h.press("sconce", False)
+            h.move(p, "bed")
+            h.run(300)
+            self.assertEqual(h.level(), 30)
+
+    def test_a_restart_of_the_app_or_of_home_assistant(self):
+        for what in ("app", "ha"):
+            h = House(standby=False)
+            h.come("desk")
+            h.run(28)
+            if what == "app":
+                h.restart(5)
+            else:
+                h.mark("lost")
+                h.gen["cornice"] += 1
+                h.do(h.core.on_result(R.Result(h.commands[-1].id, False, "not there"), h.now))
+                h.lamps["cornice"][1] += 5                     # nobody saw this step
+                h.run(20)
+                h.mark("restarted")
+                h.states()
+                h.mark("back")
+            h.run(150)
+            self.assertEqual((h.level(), h.core.lamps["cornice"].hold, h.lines("change")), (100, None, []), what)
+
+    def test_a_restart_and_a_level_that_is_not_on_the_way(self):
+        h = self.to_bed()
+        h.gen["cornice"] += 1
+        h.lamps["cornice"] = [True, 10.0]
+        h.clear()
+        h.restart(5)
+        h.run(300)
+        self.assertIsNotNone(h.core.lamps["cornice"].rest)
+        self.assertEqual((h.level(), h.rules()), (10, []))
 
 
 class LogTest(unittest.TestCase):
