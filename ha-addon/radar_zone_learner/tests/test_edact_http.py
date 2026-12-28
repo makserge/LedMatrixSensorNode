@@ -64,12 +64,14 @@ class ClientTest(Base):
 
     def test_what_an_entity_can_do(self):
         self.ha.attributes = {"light.lamp": {"supported_features": 44, "supported_color_modes": ["brightness", 5, "x" * 99]},
-                              "light.two": {"supported_features": True, "supported_color_modes": "brightness"}, "scene.tv": {"supported_features": -1}}
+                              "light.two": {"supported_features": True, "supported_color_modes": "brightness", "device_class": 5}, "scene.tv": {"supported_features": -1},
+                              "switch.x": {"device_class": "outlet"}}
         ents = {e["id"]: e for e in self.api.catalog()["entities"]}
         self.assertEqual((ents["light.lamp"]["features"], ents["light.lamp"]["color_modes"][0], len(ents["light.lamp"]["color_modes"])), (44, "brightness", 2))
         self.assertLessEqual(len(ents["light.lamp"]["color_modes"][1]), 32)
         for e in ("light.two", "scene.tv"):
-            self.assertFalse({"features", "color_modes"} & set(ents[e]), e)
+            self.assertFalse({"features", "color_modes", "device_class"} & set(ents[e]), e)
+        self.assertEqual(ents["switch.x"]["device_class"], "outlet")
 
     def test_cache(self):
         self.api.catalog()

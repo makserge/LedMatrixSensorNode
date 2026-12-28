@@ -5,7 +5,8 @@ It is sent to ``base_url`` only: no proxy of the environment is used and no redi
 
 NOT VERIFIED against a real Home Assistant (no contact was allowed): the shape of ``/services`` (read defensively: whatever is not as
 expected is left out), the functions ``device_id``, ``area_id``, ``device_attr`` and ``areas`` and the ``variables`` of ``/template``
-(without them the catalogue has entities only, and a step with a template fails with Home Assistant's own words).
+(without them the catalogue has entities only, and a step with a template fails with Home Assistant's own words). Nor was it checked that
+the Supervisor hands the event stream (``open_stream``) on line by line.
 """
 from __future__ import annotations
 
@@ -13,11 +14,14 @@ import http.client
 import json
 import logging
 import re
+import select
+import socket
 import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Optional
+from typing import Callable, Optional
+from urllib.parse import urlsplit
 
 from ..core.actionmodel import ENTITY_RE, REG_ID_RE, SERVICE_RE, domain_name, service_name
 
@@ -43,13 +47,14 @@ class HaError(Exception):
     """``text`` is English and fit for the page. ``kind``: "no_access" (no token, 401, 403), "unreachable" (nothing was done, worth
     another try), "refused" (Home Assistant answered with an error), "unsure" (the call was sent and the connection broke: it may have
     been done, so it is not repeated). ``not_done``: refused before anything was done, for example an action whose integration is still
-    starting."""
+    starting. ``status``: of the HTTP answer, None when there was none."""
 
-    def __init__(self, kind: str, text: str, *, not_done: bool = False) -> None:
+    def __init__(self, kind: str, text: str, *, not_done: bool = False, status: Optional[int] = None) -> None:
         super().__init__(text)
         self.kind = kind
         self.text = text
         self.not_done = not_done
+        self.status = status
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -72,10 +77,117 @@ def _abilities(attrs: dict) -> dict:
         out["features"] = features
     if isinstance(modes, list):
         out["color_modes"] = [_text(m, 32) for m in modes[:16] if isinstance(m, str)]
+    if isinstance(attrs.get("device_class"), str) and (kind := _text(attrs["device_class"], 32)):
+        out["device_class"] = kind
     return out
 
 
+class _Lines:
+    """The body of an answer that does not end, line by line. One thread reads; ``wake`` and ``close`` may be called from any other."""
+
+    def __init__(self, sock, first: bytes, chunked: bool, read_timeout_s: float) -> None:
+        self.read_timeout_s = read_timeout_s
+        self._sock = sock
+        self._raw = bytearray(first)
+        self._buf = bytearray()                      # without the frames of the chunks
+        self._seen = 0                               # so much of ``_buf`` has no end of line
+        self._left: Optional[int] = 0 if chunked else None       # bytes left of this chunk
+        self._ended = False
+        self._out, self._in = socket.socketpair()
+        self._out.setblocking(False)
+        self._in.setblocking(False)
+        self._lock = threading.Lock()
+        self._closed = False
+
+    def __enter__(self) -> "_Lines":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        with self._lock:
+            self._closed = True
+            for s in (self._sock, self._out, self._in):
+                s.close()
+
+    def wake(self) -> None:
+        """``readline`` returns None once."""
+        with self._lock:
+            if not self._closed:
+                try:
+                    self._out.send(b"x")
+                except OSError:                      # full: it is awake
+                    pass
+
+    def close(self) -> None:
+        """Ends ``readline`` at once, as if the other side had ended it."""
+        with self._lock:
+            if not self._closed:
+                try:
+                    self._sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def _unwrap(self) -> None:
+        """Moves what is complete from ``_raw`` to ``_buf``."""
+        raw = self._raw
+        if self._left is None:
+            self._buf += raw
+            raw.clear()
+            return
+        while raw and not self._ended:
+            if self._left > 0:
+                part = raw[:self._left]
+                self._buf += part
+                del raw[:len(part)]
+                self._left -= len(part)
+                continue
+            end = raw.find(b"\r\n", 0, 1024)
+            if end < 0:
+                if len(raw) >= 1024:
+                    raise OSError("not a chunk")
+                return
+            size = bytes(raw[:end]).partition(b";")[0].strip()
+            del raw[:end + 2]
+            if size:                                 # empty: the end of the chunk before
+                try:
+                    self._left = int(size, 16)
+                except ValueError:
+                    raise OSError("not a chunk") from None
+                self._ended = self._left == 0
+
+    def readline(self, limit: int) -> Optional[bytes]:
+        """A line with its end; without it when it is longer than ``limit`` (the rest follows) or cut off by the end; b"" = the end; None =
+        ``wake`` was called. ``TimeoutError`` when no line came for ``read_timeout_s``; other ``OSError``s when the connection broke."""
+        end = time.monotonic() + self.read_timeout_s
+        while True:
+            self._unwrap()
+            at = self._buf.find(b"\n", self._seen, limit)
+            n = at + 1 if at >= 0 else limit if len(self._buf) >= limit else len(self._buf) if self._ended else None
+            if n is not None:
+                line = bytes(self._buf[:n])
+                del self._buf[:n]
+                self._seen = 0
+                return line
+            self._seen = len(self._buf)
+            left = end - time.monotonic()
+            ready = select.select([self._sock, self._in], [], [], left)[0] if left > 0 else ()
+            if not ready:
+                raise TimeoutError
+            if self._in in ready:
+                try:
+                    self._in.recv(4096)
+                except OSError:
+                    pass
+                return None
+            got = self._sock.recv(65536)
+            if got:
+                self._raw += got
+            else:
+                self._ended = True
+
+
 class HaApi:
+    on_call: Optional[Callable[[str, dict], None]] = None    # (service, target) just before every ``call`` with ``watched``; must be quick
+
     def __init__(self, token: Optional[str], base_url: str = BASE_URL) -> None:
         self._token = token
         self.base_url = base_url
@@ -101,7 +213,7 @@ class HaApi:
                 out = r.read(MAX_BYTES + 1)
         except urllib.error.HTTPError as exc:
             with exc:
-                raise self._http_error(exc) from None
+                raise self._http_error(exc.code, exc.read) from None
         except urllib.error.URLError:                # the connection was not made
             raise HaError("unreachable", "Home Assistant cannot be reached.") from None
         except TimeoutError:                         # sent, no answer yet
@@ -116,13 +228,13 @@ class HaApi:
             raise HaError("refused", "The answer of Home Assistant is too long.")
         return out
 
-    def _http_error(self, exc) -> HaError:
-        if exc.code in (401, 403):
-            return HaError("no_access", "Home Assistant does not allow this app to use its actions.")
-        if exc.code in (502, 503, 504):
-            return HaError("unreachable", "Home Assistant is not ready; it may be starting.")
+    def _http_error(self, code: int, read: Callable[[int], bytes]) -> HaError:
+        if code in (401, 403):
+            return HaError("no_access", "Home Assistant does not allow this app to use its actions.", status=code)
+        if code in (502, 503, 504):
+            return HaError("unreachable", "Home Assistant is not ready; it may be starting.", status=code)
         try:
-            raw = exc.read(8192)
+            raw = read(8192)
         except (OSError, http.client.HTTPException):
             raw = b""
         try:
@@ -131,8 +243,42 @@ class HaApi:
         except (ValueError, RecursionError):
             said = raw.decode("utf-8", "replace")
         said = _text(said).replace(self._token, "***")
-        return HaError("refused", f"Home Assistant refused it: {said}" if said else f"Home Assistant refused it (error {exc.code}).",
-                       not_done=exc.code in (400, 404))
+        return HaError("refused", f"Home Assistant refused it: {said}" if said else f"Home Assistant refused it (error {code}).",
+                       not_done=code in (400, 404), status=code)
+
+    def open_stream(self, path: str, read_timeout_s: float) -> _Lines:
+        """``GET path`` whose answer goes on for ever: a context manager with ``readline``. ``HaError`` when it was not opened. By hand on a
+        socket: ``http.client`` cannot be woken while it waits for a line."""
+        if not self._token:
+            raise HaError("no_access", "This app has no access to Home Assistant actions (homeassistant_api).")
+        url = urlsplit(self.base_url)
+        if url.scheme != "http" or not url.hostname:
+            raise HaError("refused", "Events can be read over plain http only.")
+        ask = "GET %s%s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nAccept: text/event-stream\r\nContent-Type: application/json\r\n\r\n" % (
+            url.path, path, url.netloc, self._token.replace("\r", "").replace("\n", ""))
+        sock = None
+        try:
+            sock = socket.create_connection((url.hostname, url.port or 80), READ_TIMEOUT_S)
+            sock.sendall(ask.encode("utf-8"))
+            got, end = b"", time.monotonic() + READ_TIMEOUT_S
+            while b"\r\n\r\n" not in got:
+                part = sock.recv(65536) if time.monotonic() < end else b""
+                if not part or len(got) > 65536:
+                    raise OSError("no answer")
+                got += part
+            head, _, rest = got.partition(b"\r\n\r\n")
+            first, *headers = head.lower().split(b"\r\n")
+            code = int(first.split()[1])
+            if code != 200:
+                raise self._http_error(code, lambda n: b"")
+            chunked = any(h.partition(b":")[0].strip() == b"transfer-encoding" and b"chunked" in h for h in headers)
+            out, sock = _Lines(sock, rest, chunked, read_timeout_s), None
+            return out
+        except (OSError, ValueError, IndexError):
+            raise HaError("unreachable", "Home Assistant cannot be reached.") from None
+        finally:
+            if sock is not None:
+                sock.close()
 
     def _json(self, path: str, timeout: float) -> object:
         try:
@@ -229,17 +375,39 @@ class HaApi:
                 out[eid] = got["state"]
         return out
 
+    def states_full(self, entity_ids) -> dict:
+        """entity id -> {"state", "attributes", "context", "last_updated"}; a missing entity is left out."""
+        out = {}
+        for eid in entity_ids:
+            if not ENTITY_RE.match(eid):
+                continue
+            try:
+                got = self._json("/states/" + eid, READ_TIMEOUT_S)
+            except HaError as exc:
+                if exc.kind == "refused":
+                    continue
+                raise
+            if isinstance(got, dict) and isinstance(got.get("state"), str):
+                out[eid] = {"state": got["state"], "last_updated": got.get("last_updated"),
+                            **{k: got[k] if isinstance(got.get(k), dict) else {} for k in ("attributes", "context")}}
+        return out
+
     def _template(self, body: dict, timeout: float) -> str:
         return self._request("/template", body, timeout).decode("utf-8", "replace")
 
     def render(self, template: str, variables: dict) -> str:
         return self._template({"template": template, "variables": variables}, READ_TIMEOUT_S)
 
-    def call(self, service: str, target: dict, data: dict) -> str:
+    def call(self, service: str, target: dict, data: dict, *, watched: bool = True) -> str:
         """Calls it and waits for the end; "" or a remark. What takes longer than ``call_timeout_s`` (a script with waits) goes on in Home
         Assistant by itself."""
         if not SERVICE_RE.match(service):
             raise HaError("refused", "This is not an action.")
+        if watched and self.on_call is not None:
+            try:
+                self.on_call(service, target)
+            except Exception:
+                log.exception("error in the watcher of the actions")
         known = self._catalog or {}
         only_data = any(s["id"] == service and s.get("response_only") for s in known.get("services", ()))
         path = "/services/" + service.replace(".", "/") + ("?return_response" if only_data else "")

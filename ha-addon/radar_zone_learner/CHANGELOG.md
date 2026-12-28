@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.14.0 - Room light
+
+- New tab **Room**: the app can look after three lamps of one room together, a ceiling light, a sconce and a cornice strip that can be dimmed, instead of
+  each zone switching them for itself. It is **off** after the update, and nothing changes until you switch it on.
+- *Only show* tells what it would do and why, and switches nothing. Look at it for a few days, then choose *Control*.
+- In the dark: the sconce when somebody comes in (at night, or when somebody sleeps, only the strip at 3 %), full light at the desk, softer light in bed, a
+  faint standby light in the empty room until 23:00, and everything off after 15 minutes without anybody. Times, brightness and the limit for "dark" can be changed.
+- A lamp that you switch by hand is left alone until the room has been empty for 15 minutes, or until you press *Give back to auto*.
+- "Dark" comes from a light sensor of Home Assistant that you choose, else from the sun.
+- A lamp is switched in one place only: one that is in the lists of a zone cannot be controlled on the page Room, and the other way round.
+- The log on the page says which lamp was switched, by whom as far as that can be known, and why. MQTT topics can name a wall switch, a panel or a light alarm.
+- A node with the firmware that sends the quick first sighting is heard a little sooner; without it the app uses the frames as before.
+- The switch *Zone actions* pauses the room light too.
+- **Privacy:** the log says when lamps were switched, when somebody came in and when somebody went to bed. It is in `/data/map`, which is part of the app's
+  backups; nothing is sent to the internet. While the room light is on, the app listens to Home Assistant's events.
+- **Not tried on a real installation yet:** the event stream of Home Assistant through the Supervisor, real lamps, a real panel, and all delays. The README, section
+  *Room light*, has the limits.
+
 ## 0.13.1
 
 - The documentation is headed just **Presence Map**. Nothing else changed.

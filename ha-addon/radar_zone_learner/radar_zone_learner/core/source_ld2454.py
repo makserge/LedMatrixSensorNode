@@ -10,6 +10,7 @@ people on the map or the track summaries. The tracker and the learner see everyt
 """
 from __future__ import annotations
 
+import json
 import math
 from array import array
 from collections import deque
@@ -17,12 +18,13 @@ from typing import Callable, Mapping, Optional, Sequence
 
 from . import mapgeom
 from .behaviours import Behaviours
-from .frames import MAX_PAYLOAD_BYTES, parse_frames
+from .frames import BOOT_ID_RE, MAX_AGE_MS, MAX_PAYLOAD_BYTES, MAX_T_MS, U32, XYV_MAX, parse_frames
 from .grids import GridGeom, decode_array, encode_array
 from .learner import Learner
 from .maptypes import ExtraTopic, HiddenSpell, PersonNow, SourceNow, TrackSummary, ZoneVote
 from .observation import OBSERVING_SM, Censor, Observation, TrackFrames
 from .p6state import Zone6
+from .roomtypes import FRESH_MS, SIGHT_HITS, SIGHT_WINDOW_MS, Sight
 from .suggest import watched_days
 from .tracker import Tracker
 from .types import PayloadError
@@ -39,6 +41,7 @@ EDGE_DEG, EDGE_M = 10.0, 0.5
 WALK_MPS, WALK_M = 0.5, 1.0
 STEP_MS = 250                        # positions of a track are kept this often
 OUT_MS = 3000
+MAX_QUICK_BYTES = 256
 
 
 class Tap:
@@ -261,6 +264,28 @@ def _zid(mid: str) -> str:
     return "z" + mid[1:]
 
 
+def _whole(value: object, lo: int, hi: int) -> bool:
+    return type(value) is int and lo <= value <= hi
+
+
+def _quick(payload: object) -> Optional[dict]:
+    """The quick message of the node (contract of the room light, 6.1), or None. Unknown keys are allowed."""
+    if not isinstance(payload, (bytes, bytearray)) or len(payload) > MAX_QUICK_BYTES:
+        return None
+    try:
+        m = json.loads(bytes(payload).decode("utf-8"))
+    except (ValueError, RecursionError):                     # UnicodeDecodeError is a ValueError
+        return None
+    if not isinstance(m, dict) or not _whole(m.get("v"), 1, 1) or not isinstance(m.get("b"), str) or not BOOT_ID_RE.match(m["b"]):
+        return None
+    if len(m["b"]) != 8 or not all(_whole(m.get(k), 0, hi) for k, hi in (("n", U32), ("t", MAX_T_MS), ("s", U32), ("q", U32), ("a0", MAX_AGE_MS))):
+        return None
+    p = m.get("p")
+    if not _whole(m.get("a1"), 0, m["a0"]) or not isinstance(p, list) or len(p) != 4 or not _whole(p[0], 0, 2):
+        return None
+    return m if all(_whole(v, -XYV_MAX, XYV_MAX) for v in p[1:]) else None
+
+
 class Ld2454Source(Tap):
     TYPE = "ld2454"
     HAS_POSITIONS = True
@@ -292,6 +317,11 @@ class Ld2454Source(Tap):
         self._paths: dict = {}
         self._spells: list = []
         self._tracks: list = []
+        self.on_batch: Optional[Callable[[object], None]] = None         # room light: called at the very end of ``on_time``
+        self._hits: dict = {}                # track id -> its kept detections (dev ms) of the last SIGHT_WINDOW_MS, confirmed or not
+        self._batch: dict = {}               # track id -> (dev ms, x m, y m, hits) of the batch that is running or has just ended
+        self._batch_end = 0
+        self._quick_last: Optional[tuple] = None         # (boot id, n) of the last quick message
 
     # ------------------------------------------------------------ configuration
     def attach(self, learner, hint: Optional[Callable[[], str]] = None) -> None:
@@ -363,10 +393,17 @@ class Ld2454Source(Tap):
     # ------------------------------------------------------------ the tap
     def begin_batch(self, start_dev: int, end_dev: int) -> None:
         self._seen_ms = self.obs.last_frames_ms if self.obs is not None else None
+        self._batch = {}
         self.ev.begin_batch(start_dev, end_dev)
 
     def on_frame(self, dev_ms: int, live) -> None:
-        self.ev.on_frame(dev_ms, [t for t in live if t.last_dev == dev_ms and t.confirmed and self._keep(t)])
+        kept = [t for t in live if t.last_dev == dev_ms and self._allowed(t.rx, t.ry)]
+        for t in kept:
+            self._sighted(t, dev_ms)
+        kept = [t for t in kept if t.confirmed]
+        for t in kept:
+            self._note(t)
+        self.ev.on_frame(dev_ms, kept)
 
     def on_time(self, end_dev: int, now_ms: int) -> None:
         self._now = max(self._now, now_ms)
@@ -374,6 +411,11 @@ class Ld2454Source(Tap):
         for tid in [k for k, p in self._paths.items() if end_dev - p.last > PERSON_MS]:
             self._finish(self._paths.pop(tid), True)
             self._last_people.pop(tid, None)
+        for tid in [k for k, q in self._hits.items() if end_dev - q[-1] > PERSON_MS]:
+            del self._hits[tid]
+        self._batch_end = end_dev
+        if self.on_batch is not None:
+            self.on_batch(self)
 
     def on_censor(self, cls: str, at_dev: int) -> None:
         self.ev.on_censor(cls, at_dev)
@@ -384,17 +426,30 @@ class Ld2454Source(Tap):
         self.ev.on_tick(now_ms)
 
     # ------------------------------------------------------------ filters and tracks
-    def _keep(self, t) -> bool:
-        """Is this detection one for the zones? Also notes the way of the track."""
+    def _allowed(self, x_m: float, y_m: float) -> bool:
+        """Is a detection at this point one for the zones?"""
         if self.pose is None:
             return False
         for a in self.ignore:
-            if math.hypot(t.rx - a.x_m, t.ry - a.y_m) <= a.r_m:
+            if math.hypot(x_m - a.x_m, y_m - a.y_m) <= a.r_m:
                 return False
         if self.floor is not None:
-            at = mapgeom.to_map(self.pose, t.rx, t.ry)
+            at = mapgeom.to_map(self.pose, x_m, y_m)
             if self.floor.distance_cm(*at) > OFF_FLOOR_CM and not any(mapgeom.point_in_poly(*at, p) for p in self._polys):
                 return False
+        return True
+
+    def _sighted(self, t, dev: int) -> None:
+        """For ``sights``: every kept detection from the first one on."""
+        q = self._hits.setdefault(t.id, deque())
+        q.append(dev)
+        while dev - q[0] >= SIGHT_WINDOW_MS:
+            q.popleft()
+        before = self._batch.get(t.id)
+        self._batch[t.id] = (dev, t.x, t.y, max(len(q), before[3] if before else 0))
+
+    def _note(self, t) -> None:
+        """Notes the way of a confirmed track at a kept detection."""
         dev = t.last_dev
         self._last_people[t.id] = (dev, t.x, t.y)
         p = self._paths.get(t.id)
@@ -417,7 +472,6 @@ class Ld2454Source(Tap):
         if dev - p.start >= PART_MS:
             self._finish(p, False)
             p.start, p.pts, p.unseen = dev, [], 0
-        return True
 
     def _at_edge(self, x: float, y: float) -> bool:
         r = math.hypot(x, y)
@@ -444,6 +498,7 @@ class Ld2454Source(Tap):
             self._finish(p, True)
         self._paths = {}
         self._last_people = {}
+        self._hits, self._batch = {}, {}
 
     def note_unseen(self, tracks: Sequence[int], secs: int) -> None:
         for tid in tracks:
@@ -531,6 +586,35 @@ class Ld2454Source(Tap):
             if seen is not None and self._now - seen <= SHOWN_MS:
                 out.append(self._person(tid))
         return tuple(out)
+
+    def sights(self, now_ms: int) -> tuple:
+        """Room light: the tracks with a kept detection in the batch that has just ended, from their first detection on. ``hits`` is the
+        largest number of detections within a second at any moment of the batch."""
+        if self.cfg is None or self.pose is None or not self.cfg["enabled"]:
+            return ()
+        return tuple(Sight(self.id, tid, *mapgeom.to_map(self.pose, x, y), hits, max(0, self._batch_end - dev))
+                     for tid, (dev, x, y, hits) in sorted(self._batch.items()))
+
+    def quick(self, payload: bytes, recv_ms: int) -> Optional[Sight]:
+        """Room light: the node's quick message of a first sighting (it is never retained: the caller drops a retained one)."""
+        m = _quick(payload)
+        if m is None or self.cfg is None or self.pose is None or not self.cfg["enabled"]:
+            return None
+        ep = self.obs.epoch if self.obs is not None else None
+        age = m["a1"]
+        if ep is not None:
+            if ep.boot != m["b"]:
+                return None
+            if ep.offset is not None:                        # what the way took on top of the fastest message of the last time
+                age += max(0, recv_ms - m["t"] - ep.offset)
+        last = self._quick_last
+        if last is not None and last[0] == m["b"] and m["n"] <= last[1]:
+            return None
+        self._quick_last = (m["b"], m["n"])
+        x, y = m["p"][1] / 1000.0, m["p"][2] / 1000.0
+        if age > FRESH_MS or not self._allowed(x, y):
+            return None
+        return Sight(self.id, -1, *mapgeom.to_map(self.pose, x, y), SIGHT_HITS, age)
 
     def explain(self, zid: str) -> dict:
         return self.ev.explain(_zid(zid)) or {}

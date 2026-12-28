@@ -1,7 +1,7 @@
 # Presence Map
 
 A local Home Assistant app ("add-on" in older Home Assistant versions) that learns the places people use
-in a room from the LED matrix node's LD2454 radar frames. Version 0.11.0. **Start with the next section**; the rest is reference. Learned zones and
+in a room from the LED matrix node's LD2454 radar frames. Version 0.14.0. **Start with the next section**; the rest is reference. Learned zones and
 their entities are in sections 4 to 12.
 
 ## Start here: draw your home, get zones that do something
@@ -49,6 +49,8 @@ its own, because today every board uses the same names: change `MQTT_CLIENT_ID` 
 A sector on the map goes through walls, a radar mostly does not. When the radar of a room goes silent, one that has never seen anybody in that
 zone does not switch it off: the zone becomes 'unavailable'.
 
+**Room light.** Three lamps of one room can be looked after together instead of zone by zone: see the section *Room light* below.
+
 **Pausing the actions.** Switching *Zone actions* off stops the running lists at once. The rest of a list that had begun is not run later, also
 not the 'off' after a wait; a leave delay that was still running goes on when the switch is on again.
 
@@ -72,6 +74,80 @@ on one side of the radar: rather than guess, it says that they cannot be told ap
 place seen on 4 days and 3 nights in a row becomes a question on the device 'Radar zone review' (from the 7th night). 'Mark spot here' makes a zone
 of the spot where you are. Such zones switch lights only through an automation (blueprint, section 11.6); on the map you can take one over
 with *Copy as zone*. Their page is at *Activity* → *Status of the learner*.
+
+## Room light
+
+*Since 0.14.0. Off until you switch it on.* The tab *Room* makes one decision for the lamps of a room: a **ceiling light** and a **sconce** (on and off) and a
+**cornice strip** that can be dimmed. Leave out what the room does not have.
+
+**Setting it up**
+
+1. Draw a zone around the desk and one around the bed, and save the map.
+2. *Room* → *Settings*: choose the lamps, say which zone is the desk and which the bed, and choose a light sensor if there is one. Without it the app goes by
+   the sun. With more than one room on the map, choose only the sensors that watch this room. *Save*.
+3. **Dark below** starts at 20 lx, which is only a guess. Look at the number the page shows at the moment when you would switch on a lamp, and type a little more
+   than that. If the light comes on too late in the evening, make the number larger.
+4. Choose *Only show* for a few days: the page says what it would do, and why, and switches nothing.
+5. Remove the three lamps from the lists of the zones (the page names them) and from your automations, then choose *Control*.
+
+**What it does**
+
+| Situation | Lamps |
+|---|---|
+| Somebody comes into the dark room | the sconce, at once |
+| The same, and there is no sconce or it cannot be reached | the strip at 30 % |
+| Somebody comes in from 23:00 to 07:00, or while somebody sleeps | only the strip, at 3 % |
+| Somebody has been at the desk for 20 seconds and it is dark | the strip goes to 100 % within 20 seconds |
+| It gets dark while somebody sits there | the same after 5 minutes, within a minute |
+| Somebody has been in bed for 3 minutes, nobody at the desk | a bright strip goes down to 30 %; nothing is switched on |
+| Somebody gets up at night and no lamp is lit | the strip at 3 %, off a minute after he is back in bed |
+| It has become bright for 15 minutes | what the app had lit goes off |
+| Nobody has been seen for 15 minutes | everything goes off, also what was switched on by hand |
+| The room is empty and dark, from noon until 23:00 | the strip at 2 % (*standby light*); not once somebody has gone to bed that evening |
+
+The ceiling light is never switched on by the app, and while it is on the app adds no light. Going from the desk to the bed switches nothing off. The clock alone
+changes nothing while somebody is in the room. The times, the brightness and the 15 minutes are in the settings.
+
+**Your own switching wins.** A lamp you switch by hand is left alone until the room has been empty for 15 minutes. *Give back to auto* ends this at once.
+Exceptions, so that nobody ends up in the dark:
+
+- You switch the last lamp off and leave within the minute: the sconce works again when you come back. If you stay, it is kept dark.
+- You switch the light off in bed: the faint light still comes on when you get up.
+- You switch the sconce off within 5 seconds after it came on: taken as the old habit at the switch, not as a wish. The next press switches it on.
+- After a night the desk gets its full light only after 5 minutes at the desk, and not before 05:00. Switch a lamp on by hand if that is too slow.
+
+**Who switched a lamp.** The app sees *that* a lamp has changed, not always by whom. It knows its own commands, the lists of its zones, and what Home Assistant says about
+automations and users. Everything else is "not known" and counts as by hand. An automation is not taken as a hand: the lamp rests for 10 minutes and the page shows the conflict.
+If a wall switch, a panel or a light alarm sends an MQTT message, add its topic under *Telling who switched a lamp* and the log can name it. Give a light alarm its topic: switching
+the alarm's lamp off then does not count as "keep it dark".
+
+**A wall button on a Tasmota relay: an untested example.** Tasmota can send a message when its own switch is used, and still switch the lamp by itself, also without the
+network. In the console of the relay (`stat/sconce/RZL` is a name you choose, and the topic to type on the page, with *Wall switch*):
+
+```
+Rule1 ON Switch1#State DO Backlog Power1 TOGGLE; Publish stat/sconce/RZL wall ENDON
+Rule1 1
+```
+
+This was written from Tasmota's documentation and **has not been tried on any relay**. While such a rule is on, Tasmota leaves the switching to the rule, so a mistake in
+it means a wall switch that does nothing. **Try it on one relay first**, one whose lamp you can do without, and press the switch 20 times, also with Home Assistant stopped. `Rule1 0`
+puts everything back as it was. The number of the switch, `Button1#State` instead of `Switch1#State` for a push button, and the right `SwitchMode` depend on the relay. If
+`Rule1` is already in use there, take `Rule2`. No rewiring is needed, and none should be done for this.
+
+**What it cannot do**
+
+- It was tested with made-up radars, lamps and a made-up Home Assistant only. How fast a real lamp comes on, whether your lamps report being switched by hand, and whether the
+  Supervisor passes on Home Assistant's events are not known yet. Without the events the app asks once a second; it then does not learn the names of automations.
+- Somebody counts only after three detections by the radar, so that one false echo does not switch a lamp. That alone takes 0.2 to 0.6 seconds; the network, Home Assistant and
+  the lamp come on top. A radar that does not see the door sees you only later.
+- A radar can lose somebody who sits still. After 15 minutes the light goes off over him. Outside the desk and the bed 15 seconds are enough to count as gone: when he moves again in
+  the dark and no lamp is lit, the sconce comes on.
+- It cannot tell reading from sleeping, nor one person from another: what one of you switched by hand holds for all. A second sleeper whom the radar has lost is forgotten when
+  the first one gets up.
+- If the radar loses a sleeper and finds him again outside the bed, he counts as asleep for up to 4 hours, or until somebody switches a lamp on by hand. Until then the sconce stays off.
+- A lamp without power cannot be switched on. A lamp used through a scene, a script or a group cannot be found by the page: look at those yourself.
+- When Home Assistant does not answer, or the radar has a fault, the lamps stay as they are. When the radar has been switched off for an hour, the lamps that the app had lit go off.
+- One room only. The switch *Zone actions* stops the room light too.
 
 ## 1. What it is
 
@@ -147,6 +223,8 @@ offers an update only when `version` in `config.yaml` is higher than the install
 
 ### Privacy changes (read before you update)
 
+- **0.14.0: the room light keeps a log of the room**, once you switch it on: when lamps were switched, when somebody came in and went to bed. It is stored in `/data/map`, which is in
+  the app's backups. While it is on, the app also listens to Home Assistant's events. It is off after the update. Section 6 has the details.
 - **0.9.0: access to Home Assistant's API, and a map of your home.** The app can now call any action of Home Assistant (needed for the actions of
   the zones); it calls only what you saved, and refuses system actions unless `allow_system_actions` is on. Home Assistant shows
   the page to administrators only; do not take that for a lock: whether other users of your Home Assistant who know the address are kept out
@@ -312,6 +390,12 @@ What is stored where:
   itself, where people walked and stayed as seen by further radars (a grid without times; since 0.11.0 also a stay list like the one above, with times
   rounded to 5 minutes), the places you said are none, and when each zone's last list ran. 'Forget all
   learned data' keeps the map and forgets the learned part; *Map* → *Delete map* removes the map.
+- `/data/map/room.json`, `room_state.json`, `room_log.jsonl` (0.14.0, only once *Room* has been used; in every backup): the settings of the room light, what it
+  remembers (which lamp was switched by hand, whether somebody is in bed), and its log. **The log is a diary of the room**: with date and time it says when somebody came in, when somebody
+  went to bed, which lamp was switched, by whom as far as that is known, and the names of automations. It is kept until it has 1 MB, then one older file of that size is kept
+  beside it. Neither 'Forget all learned data' nor *Delete map* removes these files, and the daily export does not copy them. The app's own log names the lamps it switched, conflicts and problems.
+- While the room light is on, the app reads from Home Assistant the states of the chosen lamps, of the light sensor and of the sun, and when automations and scripts start. It subscribes to
+  the MQTT topics you typed. Nothing is published by this part and nothing is sent to the internet.
 - `/data/snapshots/`: one daily copy of the state, 7 kept.
 - In memory only: raw tracks and stay fragments (24 h at most), the LD2412 and context timelines. A
   restart forgets them.

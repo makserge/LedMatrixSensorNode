@@ -1,6 +1,7 @@
 """Routes of the map editor: which request goes to which part (FROZEN). ``webpage.PageServer`` is the transport (address list, body
 limits, headers); what an answer contains is made by ``api_map.MapApi`` (part A) and ``api_actions.ActionsApi`` (part B); the files are
-``editor_assets/`` (part C). The table and the bodies are in ``docs/EDITOR_CONTRACT.md``.
+``editor_assets/`` (part C). The table and the bodies are in ``docs/EDITOR_CONTRACT.md``; ``api/room...`` (``api_room.RoomApi``) in
+``docs/ROOM_LIGHT_CONTRACT.md``.
 
 The token of ``X-RZL-Token`` is what keeps other sites out: only a page of the same origin can read it from ``api/state``.
 """
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..core import maptypes as T
+from ..core.roomtypes import MAX_ROOM_BYTES
 
 log = logging.getLogger("radar_zone_learner.editor")
 
@@ -27,10 +29,11 @@ MIME = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "j
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; "
        "form-action 'none'")
 ACTIVITY_MAX = 60
-GET_ROUTES = ("api/state", "api/live", "api/catalog", "api/heat", "picture.png")
+GET_ROUTES = ("api/state", "api/live", "api/catalog", "api/heat", "picture.png", "api/room", "api/room/live", "api/room/log")
 POST_ROUTES = {"api/picture": T.MAX_PICTURE_BYTES, "api/map": T.MAX_DOC_BYTES + 1024, "api/map/delete": 4096, "api/scan": 4096,
                "api/check": T.MAX_DOC_BYTES, "api/test": 4096, "api/learn/undo": 4096, "api/suggest": T.MAX_DOC_BYTES + 1024,
-               "api/suggest/no": 4096, "api/suggest/again": 4096, "api/actions/pause": 4096}
+               "api/suggest/no": 4096, "api/suggest/again": 4096, "api/actions/pause": 4096,
+               "api/room": MAX_ROOM_BYTES, "api/room/mode": 4096, "api/room/auto": 4096}
 
 
 @dataclass(frozen=True)
@@ -56,10 +59,11 @@ def _no_nan(_):
 
 
 class EditorHttp:
-    def __init__(self, map_api, actions_api, version: str, *, assets: Path = ASSETS,
+    def __init__(self, map_api, actions_api, version: str, *, assets: Path = ASSETS, room_api=None,
                  clock_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000) -> None:
         self.map_api = map_api
         self.actions_api = actions_api
+        self.room_api = room_api
         self.version = version
         self.clock_ms = clock_ms
         self.token = secrets.token_urlsafe(24)
@@ -104,6 +108,9 @@ class EditorHttp:
             out["adjusted"] = sorted(a["adjusted"] + b["adjusted"], key=lambda e: e["ms"], reverse=True)[:ACTIVITY_MAX]
             out["problems"] = a["problems"] + b["problems"]
             return Reply(200, out)
+        if path.startswith("api/room"):
+            room = self._room()
+            return room.get() if path == "api/room" else room.live() if path == "api/room/live" else room.log(q("n"))
         if path == "api/catalog":
             return self.actions_api.catalog(q("fresh") == "1")
         if path == "api/heat":
@@ -112,6 +119,11 @@ class EditorHttp:
                 return error(400, "bad_query", "Unknown sensor.")
             return self.map_api.heat(q("source"), kind)
         return self.map_api.picture(q("v"))
+
+    def _room(self):
+        if self.room_api is None:
+            raise NotImplementedError                            # 501
+        return self.room_api
 
     def post(self, path: str, data: bytes) -> Reply:
         """The transport has checked ``refuse`` and the size."""
@@ -144,6 +156,9 @@ class EditorHttp:
             return self.actions_api.test(body)
         if path == "api/actions/pause":
             return self.actions_api.pause(body)
+        if path.startswith("api/room"):
+            room = self._room()
+            return room.save(body) if path == "api/room" else room.mode(body) if path == "api/room/mode" else room.auto(body)
         aid = body.get("id")
         if not isinstance(aid, str) or not 1 <= len(aid) <= 80:
             return error(400, "bad_id", "Unknown adjustment.")
