@@ -1811,6 +1811,22 @@ class FadeAndHandTest(Waits):
         self.assertEqual((h.level(), h.rules()), (0, ["S4", "C6"]))
         self.assertIsNotNone(h.core.lamps["cornice"].hold)
 
+    def test_off_by_hand_before_the_first_step_of_a_fade_to_off(self):
+        h = House(at="15:00", standby=False)
+        h.come("desk")
+        h.run(60)
+        h.press("sconce", False)
+        h.run(60)
+        h.clear()
+        h.outside = 300.0
+        self.wait(h, lambda: "C3" in h.rules())
+        self.assertGreater(h.level(), 0)
+        self.hand(h, 0, on=False)                              # the steps of the drive are not stopped by the hand
+        h.run(5)
+        self.assertEqual(h.level(), 0)
+        h.run(70)
+        self.assertEqual((h.level(), [x.role for x in h.halts], h.rules()), (0, ["cornice"], ["C3"]))
+
     def test_a_hand_ends_what_the_drive_may_still_try(self):
         h = House(standby=False)
         h.come()

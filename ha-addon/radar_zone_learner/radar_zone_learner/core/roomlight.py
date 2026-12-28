@@ -633,11 +633,12 @@ class RoomLight:
                     self.origins.users[state.ctx.user] += 1
                 s.done = True
                 self._done(lamp)
-                if not state.on and s.cmd.fade_ms and not s.told and not s.halted and mono < s.end - EARLY_OFF_MS:
+                if not state.on and s.cmd.fade_ms and not s.halted and mono < s.end - EARLY_OFF_MS:
                     self._put(Halt(lamp.role))               # off before the fade is over: no further step may switch it on again
-                    s.halted = s.cut = True
-                    s.replaced = mono
-                    self.light.halted(mono)
+                    if not s.told:                           # told: maybe the lamp's own fade, which a halt leaves alone
+                        s.halted = s.cut = True
+                        s.replaced = mono
+                        self.light.halted(mono)
         return True
 
     def _somebody(self, lamp: _Lamp, state: LampState, s: G.Sent) -> bool:
