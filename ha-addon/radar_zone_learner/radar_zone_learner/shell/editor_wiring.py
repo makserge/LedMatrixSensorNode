@@ -11,9 +11,12 @@ from ..core.types import APP_VERSION
 from .actions import ActionRunner
 from .api_actions import ActionsApi
 from .api_map import MapApi
+from .api_room import RoomApi
 from .editor_http import EditorHttp
 from .haapi import HaApi
 from .persistence import atomic_write
+from .roomlayer import RoomLayer
+from .roomstore import RoomStore
 from .workercall import WorkerCaller
 
 log = logging.getLogger("radar_zone_learner.editor")
@@ -53,4 +56,10 @@ def wire_editor(layer, mqtt, events, settings, time_model, *, token=None, api=No
     runner = ActionRunner(api, time_model, settings.data_dir, clock_ms=clock_ms, monotonic=monotonic)
     layer.attach_map(runner, learning, mqtt)
     actions_api = ActionsApi(runner, learning, api, settings, call)
-    return EditorHttp(MapApi(layer, settings, actions_api, call), actions_api, APP_VERSION, clock_ms=clock_ms)
+    room = RoomLayer(api, call, events, time_model, RoomStore(settings.data_dir), clock_ms=clock_ms, monotonic=monotonic,
+                     node_prefix=layer.node_prefix)
+    layer.attach_room(room)
+    actions_api.room_lamps = room.lamps_in_control
+    api.on_call = room.zone_call
+    room_api = RoomApi(room, api, call, taken=[t for t, _ in layer.topics.subscriptions()], clock_ms=clock_ms)
+    return EditorHttp(MapApi(layer, settings, actions_api, call), actions_api, APP_VERSION, clock_ms=clock_ms, room_api=room_api)

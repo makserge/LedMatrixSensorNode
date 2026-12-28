@@ -1,15 +1,19 @@
 """The actions' side of the HTTP API (part B). Methods run on page threads and may wait for Home Assistant (at most 10 s)."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional
 
 from ..core import actionmodel as M
+from ..core import roomsettings
+from ..core.maptypes import Issue
 from .actions import CannotTest
 from .editor_http import Reply, error
 from .haapi import HaError
 
 
 class ActionsApi:
+    room_lamps: Callable[[], frozenset] = frozenset      # the lamps the room light controls: no list may switch them; set by the wiring
+
     def __init__(self, runner, learning, api, settings, call) -> None:
         self.runner = runner
         self.learning = learning
@@ -67,9 +71,19 @@ class ActionsApi:
             return out, issues
         needed = any(isinstance(z.get(e), dict) and (z[e].get("steps") or z[e].get("conditions")) for z in zones for e in ("enter", "leave"))
         clean, issues, _ = self._checked(needed, run)
+        issues = list(issues) + self._room_uses(doc)
         if any(i.level == "error" for i in issues):
             return None, issues
         return {**doc, "zones": clean}, issues
+
+    def _room_uses(self, doc: dict) -> list:
+        lamps = self.room_lamps()
+        if not lamps:
+            return []
+        cat = self.api.known()
+        names = {e["id"]: e["name"] for e in (cat or {}).get("entities", ())}
+        return [Issue(u["path"], "room_lamp", "%s is controlled on the page Room. Remove it there first." % names.get(u["entity_id"], u["entity_id"]))
+                for u in roomsettings.find_uses(doc, lamps, cat)]
 
     # ------------------------------------------------------------ routes
     def catalog(self, fresh: bool) -> Reply:

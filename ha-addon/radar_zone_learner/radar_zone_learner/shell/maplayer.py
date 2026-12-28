@@ -3,7 +3,8 @@
 Without a saved map it does nothing: every topic, entity and file of 0.8.0 stays as it was. Everything here runs on the worker
 thread; the page's threads read ``self.view`` (replaced as a whole) and change things only through ``workercall``.
 
-The calls to part B (``self.actions``, ``self.learning``) and their order are part of the contract; what is between them is part A's.
+The calls to part B (``self.actions``, ``self.learning``) and their order are part of the contract; what is between them is part A's. The room
+light (``self.room``, ``docs/ROOM_LIGHT_CONTRACT.md``) comes last in every second.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from ..core.fusion import COVER_MIN, MERGE_M, Fusion, clusters
 from ..core.mapports import NullActions, NullLearning
 from ..core.maptypes import ExtraTopic, LogEntry, SourceMessage, ZoneNow
 from ..core.params import DEFAULT_PARAMS
+from ..core.roomtypes import NullRoom
 from ..core.source_ld2454 import stays_of, walk_heat
 from ..core.sources import registry
 from ..core.suggest import clean_no
@@ -56,6 +58,9 @@ class MapLayer(ExplainLayer):
         super().__init__(*args, **kw)
         self.actions = NullActions()
         self.learning = NullLearning()
+        self.room = NullRoom()                # the room light
+        self._room_states: dict = {}          # source id -> SourceNow of this second
+        self._left_out: set = set()           # topics of the room light that cannot be had, once in the log
         self.mqtt = None
         self.doc = None                       # the validated document in force, or None
         self.view = None                      # part A's immutable snapshot for ``api_map``
@@ -95,6 +100,12 @@ class MapLayer(ExplainLayer):
         self.learning = learning
         self.mqtt = mqtt
 
+    def attach_room(self, room) -> None:
+        """Before ``start``."""
+        self.room = room
+        room.topics_changed = self._set_topics
+        room.is_paused = lambda: self.actions.paused
+
     # ------------------------------------------------------------ containment
     def _map_safe(self, fn, *args):
         try:
@@ -107,6 +118,7 @@ class MapLayer(ExplainLayer):
     def start(self, now_ms: int) -> None:
         super().start(now_ms)
         self._map_safe(self._load_map, now_ms)
+        self._map_safe(self.room.start, now_ms)
         self._map_safe(self.actions.start)
 
     def bind(self, core_call, learner) -> None:
@@ -118,6 +130,7 @@ class MapLayer(ExplainLayer):
         self._map_safe(self._save_sources)
 
     def shutdown(self, now_ms: int) -> None:
+        self._map_safe(self.room.stop)
         self._map_safe(self.actions.stop)
         self._map_safe(self.mpub.update, {}, self.actions.paused)          # nobody watches the zones any more
         super().shutdown(now_ms)
@@ -154,6 +167,12 @@ class MapLayer(ExplainLayer):
         self._map_safe(self._map_tick, now_ms)
 
     def _map_tick(self, now_ms: int) -> None:
+        try:
+            self._zones_tick(now_ms)
+        finally:                                            # an error in the zones must not leave the lamps of the room alone
+            self._map_safe(self.room.tick, now_ms, self._room_states, self.actions.paused)
+
+    def _zones_tick(self, now_ms: int) -> None:
         events, zones, spells, tracks = self._map_step(now_ms)
         if spells:
             self._map_safe(self.learning.on_spells, spells)
@@ -170,6 +189,7 @@ class MapLayer(ExplainLayer):
         self.doc = doc
         self._map_safe(self.learning.set_map, doc, now_ms)     # first: the sources are configured with its overrides
         self._map_safe(self.actions.set_map, doc, now_ms)
+        self._map_safe(self.room.set_map, doc, now_ms)
 
     # ------------------------------------------------------------ start
     def _load_map(self, now_ms: int) -> None:
@@ -233,6 +253,7 @@ class MapLayer(ExplainLayer):
             src = old.get(s["id"])
             if src is None or (src.TYPE, src.attached) != (s["type"], s["attached"]) or src.cfg["node_prefix"] != s["node_prefix"]:
                 src = types[s["type"]](s["id"], s["attached"], params, self.p6params, self.time_model)
+                src.on_batch = self._room_batch
                 fresh.append(src)
             self.sources[s["id"]] = src
         self.poses.keep(self.sources)
@@ -284,6 +305,12 @@ class MapLayer(ExplainLayer):
             extra += topics
         if self.doc is not None:
             extra.append(ExtraTopic(M.ACTIONS_SET, "map", "actions", 1, 16))
+        for t in self.room.topics():
+            if t.topic not in taken:
+                extra.append(t)
+            elif t.topic not in self._left_out:
+                self._left_out.add(t.topic)
+                log.warning("the topic %s belongs to the app itself and cannot say who switched a lamp", t.topic)
         if self._scan_until is not None:
             extra.append(ExtraTopic(M.SCAN, "scan", "frames", 0, 4096))
         self.mqtt.set_extra(extra)
@@ -316,8 +343,26 @@ class MapLayer(ExplainLayer):
             if not msg.retain and text in ("ON", "OFF"):
                 self.actions.set_paused(text == "OFF")
                 self.mpub.update(self._zones, self.actions.paused)
+        elif msg.key == "room":
+            self._room_message(msg, now_ms)
         elif msg.key in self.sources:
             self.sources[msg.key].on_message(msg, now_ms)
+
+    def _room_message(self, msg: SourceMessage, now_ms: int) -> None:
+        """The quick first sighting of a node, or somebody who says that they switched a lamp."""
+        if not msg.channel.startswith("quick:"):
+            self.room.on_message(msg, now_ms)
+            return
+        src = self.sources.get(msg.channel[6:])
+        sight = src.quick(msg.payload, msg.recv_ms) if src is not None and not msg.retain else None
+        if sight is not None:
+            self.room.on_batch((sight,), now_ms)
+
+    def _room_batch(self, src) -> None:
+        """A batch of frames of this sensor went through its tracker."""
+        if getattr(self.room, "wants_sights", False):
+            now_ms = self._clock_ms()
+            self._map_safe(self.room.on_batch, src.sights(now_ms), now_ms)
 
     # ------------------------------------------------------------ once a second
     def _map_step(self, now_ms: int) -> tuple:
@@ -327,6 +372,7 @@ class MapLayer(ExplainLayer):
             self._state_part = None
             self._set_topics()
         if self.doc is None:
+            self._room_states = {}
             self.mpub.update({}, False)                      # removals that could not be sent yet
             self._make_view(now_ms)
             return [], {}, [], []
@@ -340,6 +386,7 @@ class MapLayer(ExplainLayer):
             s.tick(now_ms)
             states[sid] = s.now(now_ms)
             self._note_source(states[sid], now_ms)
+        self._room_states = states
         self._note_unseen(states, now_ms)
         events, zones = self.fusion.step(now_ms, {sid: s.votes() for sid, s in self.sources.items()})
         spells, tracks = [], []

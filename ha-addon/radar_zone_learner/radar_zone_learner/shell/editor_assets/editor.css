@@ -85,6 +85,13 @@ pre.yaml{margin:6px 0;background:#f6f7f9;border:1px solid var(--line);border-rad
 .devadd{display:flex;gap:8px;align-items:center;width:100%;min-height:48px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;margin:4px 0;background:#fff;text-align:left}.devadd:hover{border-color:var(--acc)}
 .devadd b{display:block;font-weight:600;font-size:14px;overflow-wrap:anywhere}.devadd small{color:var(--mut);display:block;overflow-wrap:anywhere}.devadd.in{background:var(--accbg);border-color:var(--acc)}
 .mark2{font-size:20px;color:var(--acc);width:24px;text-align:center;flex:none}
+/* the room light */
+.card.mode{display:flex;gap:10px;align-items:flex-start}.mode b,.mode small{display:block}.mode .held{color:var(--held)}.card.mode:disabled{background:var(--bg)}
+.ring{width:20px;height:20px;border-radius:50%;border:2px solid var(--edge);flex:none;margin-top:1px}.ring.on{border:6px solid var(--acc)}
+.nowcard{border-color:var(--acc);background:var(--accbg)}.nowcard p:first-child{font-size:16px}.heldcard{border-color:var(--held)}.small.held{color:var(--held)}span.held{color:var(--held)}
+.choose{display:flex;align-items:center;gap:8px;text-align:left}.choose .grow{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.inp.search{margin-top:6px}
+.zoneplace{padding:6px 0;border-top:1px solid var(--line)}.zoneplace>.grow{overflow-wrap:anywhere}.useline{display:flex;gap:8px;align-items:center;margin-top:6px}.useline .btn{flex:none;margin:0}
+.labelrow{border-top:1px solid var(--line);padding-bottom:10px;margin-top:10px}.labelrow .btn{margin-top:8px}.inp.time{text-align:left}
 /* the map */
 .map{flex:1;min-height:0;background:#fafafa;border:1px solid var(--line);border-radius:var(--r);position:relative;overflow:hidden}
 .scene{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grab}
@@ -110,7 +117,8 @@ pre.yaml{margin:6px 0;background:#f6f7f9;border:1px solid var(--line);border-rad
  .body{flex-direction:column}.body.scroll{display:block}
  .mapbox{flex:none;padding:8px;gap:6px}
  .map{flex:none;aspect-ratio:var(--shape,1.3);min-height:200px;max-height:42vh}.drawing .map{max-height:56vh}
- .picking .mapbox{display:none}
+ .picking .mapbox,.roomtab .mapbox{display:none}.roomtab .side{border-top:0;border-radius:0;box-shadow:none}
+ .bottabs .tab{min-width:0}
  .side{width:auto;flex:1;min-height:0;border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;padding:14px 14px 20px;box-shadow:0 -3px 10px #0001}
  .bottabs{display:flex;background:var(--card);border-top:1px solid var(--line);flex:none;padding-bottom:env(safe-area-inset-bottom)}
  .bottabs .tab{flex:1;padding:0;min-height:50px;font-size:13px;border-top:3px solid transparent}.bottabs .tab.sel{border-color:var(--acc);font-weight:600}

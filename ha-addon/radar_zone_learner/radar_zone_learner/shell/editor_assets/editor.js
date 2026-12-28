@@ -1,5 +1,5 @@
 // The editor (part C): its state, saving, the once-a-second reading and the gestures. What the tabs show is in panels.js, zones.js,
-// wizard.js and sheets.js. The document is never changed in place: every edit makes a new A.doc, so that a gesture can be taken back.
+// room.js, wizard.js and sheets.js. The document is never changed in place: every edit makes a new A.doc, so that a gesture can be taken back.
 import { read, send } from "./api.js";
 import { firstHeading, floorReader, headingTo, makeFloor } from "./geom.js";
 import { LIMITS, check, cleaned, copy, freshId, newSource, newZone, rescale, scaleOf } from "./docmodel.js";
@@ -10,14 +10,15 @@ import { zonesPanel } from "./zones.js";
 import { picking } from "./devpanel.js";
 import { foundPose, outline, reshape, shown, stretched } from "./suggest.js";
 import { leaveSheet, sheet } from "./sheets.js";
+import { forgetRoom, roomBar, roomDirty, roomPanel, roomPoll } from "./room.js";
 import { startWizard, wizard, wizardStart, wizardMove, wizardEnd, wizardTap } from "./wizard.js";
 
-const DRAFT = "rzl-map-draft", TABS = [["live", "Live"], ["zones", "Zones"], ["sensors", "Sensors"], ["map", "Map"], ["activity", "Activity"]];
+const DRAFT = "rzl-map-draft", TABS = [["live", "Live"], ["zones", "Zones"], ["room", "Room"], ["sensors", "Sensors"], ["map", "Map"], ["activity", "Activity"]];
 const root = document.getElementById("app");
 
 const A = { state: null, live: null, cat: null, catBusy: null, catAt: 0, doc: null, rev: 0, savedJson: "", floorSrc: null, blob: null, blobUrl: null, tab: "live", sel: null,
   srcSel: null, roomSel: null, corner: null, tool: null, draft: [], rect: null, points: [], pointsM: "", placing: null, heatOn: true, heat: {}, sheet: null, wiz: null, issues: [], saveErr: "",
-  busy: "", toast: null, lost: false, theirs: false, raw: {}, units: {}, menu: null, more: {}, drag: null, restored: false, adv: {}, idle: {}, pick: null, whole: false, sug: { data: null, q: "", at: 0, busy: false, err: "", seq: 0, edits: {} }, sugSel: null, sugShow: null };
+  busy: "", toast: null, lost: false, theirs: false, raw: {}, units: {}, menu: null, more: {}, drag: null, restored: false, adv: {}, idle: {}, pick: null, whole: false, sug: { data: null, q: "", at: 0, busy: false, err: "", seq: 0, edits: {} }, sugSel: null, sugShow: null, room: null };
 
 let queued = false;
 A.render = () => {
@@ -122,6 +123,7 @@ function adopt(map, rev) {
   A.rev = rev;
   A.floorSrc = map && map.floor ? { floor: map.floor, ppm: ppmOf(map) } : null;
   A.doc = map ? copy(map) : null;
+  if (!map) forgetRoom(A);
   A.savedJson = map ? JSON.stringify(A.clean()) : "";
   if (A.blobUrl) { URL.revokeObjectURL(A.blobUrl); A.blobUrl = null; }
   if (A.toast && A.toast.undo) A.toast = null;
@@ -391,6 +393,7 @@ const hooks = {
       }
     } else if (A.tool === "place") putSensor(p);
     else if (A.tool === "measure") A.points = A.points.length > 1 ? [clamp(p)] : [...A.points, clamp(p)];
+    else if (!A.tool && A.tab === "room" && !A.wiz) return;                              // the map only shows there: a tap does not lead away from the settings
     else if (!A.tool && hit) {
       const [what, id] = hit.split(":");
       if (what === "zone") { A.sel = id; A.corner = null; if (!A.wiz) A.tab = "zones"; else if (A.wiz.step === 4) A.sel = null; }
@@ -499,7 +502,7 @@ A.key = (e) => {
 };
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (A.sheet) { if (!A.sheet.busy) leaveSheet(A); } else if (A.tool) A.leaveTool(); else A.menu = null;
+  if (A.sheet) { if (!A.sheet.busy) leaveSheet(A); } else if (A.tool) A.leaveTool(); else if (A.room && A.room.pick) A.room.pick = null; else A.menu = null;
   A.render();
 });
 
@@ -515,11 +518,14 @@ function topChip() {
   const all = A.live ? A.live.sources.filter((s) => s.state !== "disabled") : [], up = all.filter((s) => s.state === "live").length;
   const state = !all.length ? null : up === all.length && up ? chip("on", up + (up === 1 ? " sensor live" : " sensors live"), true)
     : chip(all.some((s) => ["silent", "offline"].includes(s.state)) ? "warn" : "held", up + " of " + all.length + " sensors live", true);
-  return [A.dirty() && !A.wiz && chip("held", "Unsaved changes"), h("span", { class: A.dirty() && !A.wiz ? "hide-ph" : "" }, state)];
+  const open = !A.wiz && (A.dirty() || roomDirty(A));
+  return [open && chip("held", A.dirty() ? "Unsaved changes" : "Room: unsaved"), h("span", { class: open ? "hide-ph" : "" }, state)];
 }
 
 let barShown = null;
 function saveBar() {
+  const room = A.tab === "room" && !A.wiz && roomBar(A);                                      // the room light is saved apart from the map
+  if (room) { barShown = true; return room; }
   if (A.wiz || (!A.dirty() && !A.saveErr) || (A.drag && !barShown)) return barShown = null;           // never under a finger that drags
   barShown = true;
   const text = A.saveErr ? A.saveErr + (A.issues.filter((x) => x.level === "error").length > 1 ? " " + A.issues.filter((x) => x.level === "error").length + " things to correct." : "")
@@ -531,7 +537,7 @@ function saveBar() {
 
 function tabBar(cls) {
   return h("nav", { class: cls }, TABS.map(([id, t]) => h("button", { type: "button", class: "tab" + (A.tab === id ? " sel" : ""), "data-tab": id, "aria-current": A.tab === id ? "page" : null,
-    onclick: () => { if (A.tab !== id) { A.leaveTool(); A.menu = null; } else if (id === "zones") A.sel = null; A.tab = id; side.top = true; A.render(); } }, t)));
+    onclick: () => { if (A.tab !== id) { A.leaveTool(); A.menu = null; } else if (id === "zones") A.sel = null; A.tab = id; side.top = true; A.render(); roomPoll(A); } }, t)));
 }
 
 const side = { el: null, top: false, ref: (el) => { side.el = el; } };
@@ -546,12 +552,12 @@ function paint() {
     A.busy && h("div", { class: "busy", key: "busy" })];
   let body, now;
   if (A.wiz) { body = wizard(A, side.ref, (s) => view.draw(s)); now = "wiz" + A.wiz.step + A.sel; } else {
-    const panel = { live: livePanel, zones: zonesPanel, sensors: sensorsPanel, map: mapPanel, activity: activityPanel }[A.tab];
+    const panel = { live: livePanel, zones: zonesPanel, room: roomPanel, sensors: sensorsPanel, map: mapPanel, activity: activityPanel }[A.tab];
     now = A.tab + "/" + (A.tab === "zones" ? A.sel : "");
     body = [h("div", { class: "body", key: "main" }, h("div", { class: "mapbox" }, view.draw(scene(A)), h("div", { class: "tools" }, tools(A), view.zoomButtons())),
       h("div", { class: "side", ref: side.ref }, panel(A))), saveBar(), tabBar("bottabs")];
   }
-  draw(root, [h("div", { class: "app" + (A.tool || (A.drag && A.drag.tool) ? " drawing" : "") + (picking(A) ? " picking" : ""), key: "app" }, h("header", { class: "top" }, h("b", null, "Radar zones"), A.wiz ? h("span", { class: "mut hide-ph" }, "Set-up") : tabBar("tabs"), h("span", { class: "sp" }), topChip()),
+  draw(root, [h("div", { class: "app" + (A.tool || (A.drag && A.drag.tool) ? " drawing" : "") + (picking(A) ? " picking" : "") + (A.tab === "room" && !A.wiz ? " roomtab" : ""), key: "app" }, h("header", { class: "top" }, h("b", null, "Radar zones"), A.wiz ? h("span", { class: "mut hide-ph" }, "Set-up") : tabBar("tabs"), h("span", { class: "sp" }), topChip()),
     A.lost && h("div", { class: "strip", role: "alert", key: "lost" }, "Connection to the app lost, trying again; your changes are kept in this browser."),
     body, over())]);
   if ((place !== now || side.top) && side.el) side.el.scrollTop = 0;
@@ -583,8 +589,9 @@ async function begin() {
   try { restore(); } catch (e) { adopt(A.state.map, A.state.rev); }
   A.render();
   live();
-  setInterval(() => { if (document.visibilityState === "visible") live(); }, 1000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") live(); });
+  const again = () => { if (document.visibilityState === "visible") { live(); roomPoll(A); } };
+  setInterval(again, 1000);
+  document.addEventListener("visibilitychange", again);
   window.addEventListener("beforeunload", keepDraft);
 }
 begin();

@@ -6,6 +6,7 @@ import copy
 from radar_zone_learner.shell.editor_http import EditorHttp, Reply
 from radar_zone_learner.shell.webpage import PageServer
 from tests import editor_fixtures as F
+from tests.room_fixtures import FakeRoomApi
 
 
 class Layer:
@@ -103,10 +104,13 @@ class Actions(F.FakeActionsApi):
 
 class Server:
     def __init__(self, empty: bool = False, port: int = 0) -> None:
-        self.map, self.actions = Map(empty), Actions()
-        self.http = EditorHttp(self.map, self.actions, "0.0.0")
+        self.map, self.actions, self.room = Map(empty), Actions(), FakeRoomApi()
+        self.http = self._http()
         self.page = None
         self.start(port)
+
+    def _http(self) -> EditorHttp:
+        return EditorHttp(self.map, self.actions, "0.0.0", room_api=self.room)
 
     def start(self, port: int = 0) -> None:
         self.page = PageServer(Layer(), port, "127.0.0.1")
@@ -121,5 +125,5 @@ class Server:
     def restart(self) -> None:
         """A new process: a new token, the same data."""
         port = self.page.port
-        self.http = EditorHttp(self.map, self.actions, "0.0.0")
+        self.http = self._http()
         self.start(port)
