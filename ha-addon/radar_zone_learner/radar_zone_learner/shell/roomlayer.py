@@ -30,6 +30,7 @@ ASK_AGAIN_MS = 30_000                    # for what devices and areas contain
 HA_DOWN_MS = 15_000                      # a short gap is no problem to show
 LAMP_NAMES = {"ceiling": "ceiling light", "sconce": "sconce", "cornice": "cornice"}
 SIGHTING = "/radar/ld2454/sighting"
+NOT_KEPT = "It is in force now, but after a restart of the app the old mode is back. Is the disk full?"
 
 
 class RoomLayer:
@@ -67,6 +68,7 @@ class RoomLayer:
         self._save_wanted = False
         self._saved_ms: Optional[int] = None         # monotonic
         self._down_since: Optional[int] = None       # monotonic
+        self.unsaved = False                         # the mode in force could not be written: a restart brings the old one back
         self._told: dict = {}                        # problem id -> text, of the problems found here
         self._errors: set = set()
         self._blank_view()
@@ -282,12 +284,16 @@ class RoomLayer:
         areas = roomsettings.areas(self.settings, self.doc) if self.doc is not None else Areas()
         wanted = (self.settings, areas, active)
         if wanted != self._in_force:
+            before = self.active
             self._in_force, self.active = wanted, active
             if active != "off":
                 self._open()
             self._do(self.core.configure(self.settings, areas, active, self._now()))
             if active == "off":
                 self._close()
+            elif before == "control" != active and self.drive is not None:
+                for role in ROLES:                   # a second try may still wait for a command that is done for the core
+                    self.drive.halt(role)
         if self.stream is not None:
             self.stream.watch(self._entities(), self.settings.light_entity)
         topics = self._make_topics()
@@ -401,6 +407,8 @@ class RoomLayer:
         out = []
         if self.store.damaged:
             out.append(("file", "The settings of this page could not be read.", "The room light is off. Set it up again; the old file is kept beside it."))
+        if self.unsaved:
+            out.append(("unsaved", "The mode of the room light could not be written to the disk.", NOT_KEPT))
         if self.active == "off":
             return out
         if self.store.failed:
@@ -424,6 +432,8 @@ class RoomLayer:
         if self.doc is not None:
             have = {z["id"] for z in self.doc["zones"]}
             gone = [self._names.get(i, i) for i in (*self.settings.desk_zones, *self.settings.bed_zones) if i not in have]
+            if self.settings.sources is not None and not set(self.settings.sources) <= {s["id"] for s in self.doc["sources"]}:
+                out.append(("sensor_gone", "A sensor chosen for this room is no longer on the map.", "Choose the sensors of this room again."))
             if gone:
                 out.append(("zone_gone", "The map has no zone %s any more." % ", ".join(gone), "Choose the places of the desk and the bed again."))
         return out
@@ -479,14 +489,22 @@ class RoomLayer:
         return self._take(new, uses)
 
     def apply_mode(self, mode: str, base_rev: int, uses: list) -> tuple:
-        """As ``apply``, but only the mode: also when a zone of the settings is gone from the map, so that "off" always works."""
+        """As ``apply``, but only the mode: also when a zone of the settings is gone from the map, so that "off" always works. "off", and "show" after
+        "control", are in force also when they cannot be stored; ``unsaved`` says so."""
         if self.core is None or base_rev != self.settings.rev:
             return False, self.settings_json()
-        return self._take(replace(self.settings, mode=mode), uses)
+        return self._take(replace(self.settings, mode=mode), uses, mode == "off" or (mode == "show" and self.settings.mode == "control"))
 
-    def _take(self, new: RoomSettings, uses: list) -> tuple:
+    def _take(self, new: RoomSettings, uses: list, anyway: bool = False) -> tuple:
         new = replace(new, rev=self.settings.rev + 1)
-        self.store.save_settings(roomsettings.to_json(new))
+        try:
+            self.store.save_settings(roomsettings.to_json(new))
+            self.unsaved = False
+        except OSError as exc:
+            if not anyway:
+                raise
+            log.error("room.json cannot be written: %s; the mode %s holds until the app restarts", exc.__class__.__name__, new.mode)
+            self.unsaved = True
         self.settings = new
         self._look(uses)
         self._safe(self._refresh)

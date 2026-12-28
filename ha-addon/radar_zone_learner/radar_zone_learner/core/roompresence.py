@@ -128,7 +128,7 @@ class Presence:
             if not areas.bed:
                 self.sleeper = self.up = False
 
-    def restore(self, unseen: int, last_place: str, empty: bool, sleeper: bool, bed_age: int, bed_acc: int, blind: int, up: bool,
+    def restore(self, unseen: int, last_place: str, empty: bool, sleeper: bool, bed_age: Optional[int], bed_acc: int, blind: int, up: bool,
                 away_ms: int, now: Now) -> None:
         self.seen_w = self.w - unseen
         self.out_w = self.seen_w
@@ -137,8 +137,8 @@ class Presence:
         self.away_ms = away_ms
         self.departed = unseen >= away_ms and last_place == "other"
         self.blind_mono = now.mono - blind
-        if sleeper:
-            self.bed.last_w = self.w - bed_age
+        if bed_age is not None or sleeper:
+            self.bed.last_w = self.w - (bed_age or 0)
         self.bed.acc = bed_acc
 
     # ------------------------------------------------------------ time
@@ -223,6 +223,8 @@ class Presence:
             self.sleep_why = why
             self.sleeper = True
             self.exit_w = None
+            if self.bed.last_w is None:              # SLEEPER_MAX_MS counts from here
+                self.bed.last_w = self.w
             self.events.append(E_SLEEPER)
 
     # ------------------------------------------------------------ sightings

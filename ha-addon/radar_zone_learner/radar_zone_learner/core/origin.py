@@ -8,7 +8,7 @@ from collections import Counter, deque
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
-from .roomtypes import (ALARM_FADE_MS, CONFIRM_MS, HA_GRACE_MS, LABEL_MS, LEVEL_NOISE, LEVEL_TOL, O_ALARM, O_AUTOMATION, O_HA_USER, O_UNKNOWN,
+from .roomtypes import (ALARM_FADE_MS, CONFIRM_MS, HA_GRACE_MS, LABEL_MS, LATE_STEP, LATE_STEP_MS, LEVEL_NOISE, LEVEL_TOL, O_ALARM, O_AUTOMATION, O_HA_USER, O_UNKNOWN,
                         O_WALL, O_ZONE_LIST, STEP_AHEAD, STEP_BACK, SUPERSEDED_MS, Command, Ctx, LampState)
 
 O_GRACE = ""                             # O1: Home Assistant or the app has just started; it is nobody's
@@ -28,6 +28,8 @@ class Sent:
     halted: bool = False
     cut: bool = False                    # somebody else changed the lamp in the middle of the fade: one more step may be on its way
     seen: Optional[float] = None         # the last level of the lamp on this way; None = not known
+    moved: bool = False                  # a level on the way was seen before the target
+    told: bool = False                   # the lamp makes the fade itself and has told the target first: the levels of the way still come
 
     @property
     def end(self) -> int:
@@ -47,9 +49,9 @@ class Sent:
         to = float(self.cmd.level or 100) if self.cmd.on else 0.0
         return self.cmd.from_level + (to - self.cmd.from_level) * (min(1.0, (mono - self.mono) / self.cmd.fade_ms) if self.cmd.fade_ms else 1.0)
 
-    def _in_time(self, level: float, mono: int) -> bool:
+    def in_time(self, level: float, mono: int) -> bool:
         """Not against the direction of the fade and not far ahead of it. Behind it is a slow lamp."""
-        if not self.cmd.fade_ms:
+        if not self.cmd.fade_ms or self.told:
             return True
         up = 1 if (self.cmd.level or 0) > self.cmd.from_level else -1
         if self.seen is not None and (self.seen - level) * up > STEP_BACK:
@@ -59,7 +61,8 @@ class Sent:
     def _next_step(self, level: Optional[float], mono: int) -> bool:
         """After ``cut``: the step that was already on its way. The level it had before is somebody who switches it on again."""
         up = 1 if (self.cmd.level or 0) > self.cmd.from_level else -1
-        return level is not None and self.seen is not None and (level - self.seen) * up > 0.5 and self._in_time(level, mono)
+        return (level is not None and self.seen is not None and self.replaced is not None and mono - self.replaced <= LATE_STEP_MS
+                and 0.5 < (level - self.seen) * up <= LATE_STEP and self.in_time(level, mono))
 
     def explains(self, state: LampState, mono: int) -> bool:
         """On the way from the start to the target?"""
@@ -73,11 +76,11 @@ class Sent:
             if state.level is None or self.cmd.level is None:
                 return True
             lo, hi = sorted((self.cmd.from_level, float(self.cmd.level)))
-            return lo - LEVEL_TOL <= state.level <= hi + LEVEL_TOL and (self.reached(True, state.level) or self._in_time(state.level, mono))
+            return lo - LEVEL_TOL <= state.level <= hi + LEVEL_TOL and (self.reached(True, state.level) or self.in_time(state.level, mono))
         if not state.on:
             return True
         return 0 < self.cmd.fade_ms and mono <= self.end + SUPERSEDED_MS and (
-            state.level is None or (state.level <= self.cmd.from_level + LEVEL_TOL and self._in_time(state.level, mono)))
+            state.level is None or (state.level <= self.cmd.from_level + LEVEL_TOL and self.in_time(state.level, mono)))
 
 
 def differs(on: bool, level: Optional[float], state: LampState) -> bool:

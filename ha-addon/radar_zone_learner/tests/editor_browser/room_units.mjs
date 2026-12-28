@@ -43,6 +43,17 @@ T.deleted_things_are_not_sent = () => {
   assert.deepEqual([c.desk_zones, c.bed_zones, c.sources], [["m0001"], ["m0002"], ["s1"]]);
   assert.deepEqual(Object.keys(c).sort(), [...facts.keys].sort());
 };
+T.sensors_that_are_gone = () => {
+  const s = { ...S(), sources: ["s9"] };
+  assert.deepEqual(M.lostSensors(s, facts.map), ["s9"]); assert.deepEqual(M.lostSensors(S(), facts.map), []);
+  assert.deepEqual(M.check(s, facts.map).map((x) => x.path), ["sources"]);
+  assert.deepEqual(M.check({ ...s, sources: ["s9", "s1"] }, facts.map), []);
+};
+T.topics_of_a_lamp_that_is_not_chosen = () => {
+  const s = S();
+  s.lamps.sconce = { entity_id: null, labels: [{ topic: "", kind: "wall", text: "" }] };
+  assert.deepEqual(paths(s), []); assert.deepEqual(M.cleaned(s, facts.map).lamps.sconce, { entity_id: null, labels: [] });
+};
 T.what_is_a_change = () => {
   const s = S();
   assert.equal(M.essence({ ...s, mode: "off", rev: 99 }), M.essence(s));

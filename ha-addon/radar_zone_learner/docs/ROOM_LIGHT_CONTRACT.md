@@ -257,7 +257,7 @@ force, `store.save_settings` (the one small write on the worker, as for the map)
 `lamps` always has three entries in the order of `ROLES`; one that is not configured has `available: false` and the text "Not chosen.". The page
 shows `now`, `because`, `text` and `why` as they are and never makes up a reason. Everything goes in as text nodes.
 
-Problem ids: `no_map`, `no_access`, `ha_down`, `no_lamps`, `lamp_in_lists`, `lists_unknown`, `zone_gone`, `lamp-<role>` (unavailable, or does not obey),
+Problem ids: `no_map`, `no_access`, `ha_down`, `no_lamps`, `lamp_in_lists`, `lists_unknown`, `zone_gone`, `sensor_gone`, `unsaved`, `lamp-<role>` (unavailable, or does not obey),
 `light_sensor`, `no_sun`, `radar`, `conflict-<role>` (24 h after the last conflict), `file`.
 
 ### 5.3 `active`: what is in force (the first that applies)
@@ -608,8 +608,15 @@ three lamps report hand switching, brightness and transitions; the topics of the
 15. **A fade that is cut off** (failure, pause, lamp unavailable, restart of the app or of Home Assistant). The core keeps what was lit before and where the command leads
     (`way`, also in `room_state.json`). A lamp found between the two was changed by nobody else: no rest, no hold, and the rules decide again. A lamp that becomes unavailable
     gets a `Halt`.
-16. **A step under way when somebody switches off.** For 3 s after a hand change in a fade, one further step in its direction is the app's own; if the lamp was off, one OFF is
-    sent again and the hold stays.
+16. **A step under way when somebody switches off.** For 1 s after a hand change in a fade, one further step in its direction, at most 6 points on and without a label or
+    another user, is the app's own; if the lamp was off, one OFF is sent again and the hold stays. Anything else is the hand.
 17. The app's own user is learned only from states that reach the target of a command.
+18. **A lamp that makes the fade itself** may tell the target first and then its real levels. When the target came before any level on the way, every level between the start
+    and the target is the app's until 3 s after the fade; no direction or lead is judged. An OFF told so early in a fade to off is therefore not taken for a hand.
+19. **A `Halt` also for a lamp whose command is done**, at every change by somebody else and when the core gives up: the drive may still wait for its second try. When `active`
+    leaves "control", the shell halts every lamp, whatever the core says.
+20. **Off, and Only show after Control, need no disk.** When `room.json` cannot be written they are in force all the same, the answer is 200 with the warning `not_stored`, and the
+    problem `unsaved` stays until a save works; a restart brings the old mode back. Every other change is refused with a 500 as written.
+21. **A lamp that cannot be as faint as the path or the standby light**: told twice, gone down, and still at the same level of at most 25 %: that is its faint light.
 
 `tests/test_room_evening.py` runs a whole evening through the real wiring: frames on the fake broker, a made-up Home Assistant, the page's routes.

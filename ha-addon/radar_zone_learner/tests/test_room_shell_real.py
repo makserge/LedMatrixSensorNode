@@ -116,6 +116,38 @@ class HandTest(RealRig):
         self.assertEqual([x["on"] for x in self.lines("change")], [False])
         self.assertTrue(self.lamp("cornice")["held"])
 
+    def second_try_pending(self):
+        """The call got no answer, the lamp is on all the same: done for the core, while the drive waits to try again."""
+        self.sup.refuse["switch.turn_on"] = (504, "")
+        self.room.on_batch(DOOR, 0)
+        self.until(lambda: "switch.turn_on" in self.sup.names())
+        self.sup.put("switch.sconce", "on", ctx=("w", None, None))
+        self.until(lambda: self.lamp("sconce")["on"] and self.room.core.lamps["sconce"].sent[-1].done)
+        return self.sup.names().count("switch.turn_on")
+
+    def later(self, secs=2.6):
+        end = time.monotonic() + secs
+        while time.monotonic() < end:
+            self.pump()
+            time.sleep(0.01)
+        return self.sup.names().count("switch.turn_on")
+
+    def test_no_second_try_once_it_only_shows(self):
+        n = self.second_try_pending()
+        self.assertTrue(self.room.apply_mode("show", self.room.settings.rev, [])[0])
+        self.assertEqual((self.later(), self.room.active), (n, "show"))
+
+    def test_no_second_try_in_a_pause(self):
+        n = self.second_try_pending()
+        self.paused = True
+        self.tick()
+        self.assertEqual((self.later(), self.room.active), (n, "paused"))
+
+    def test_no_second_try_after_a_hand_off(self):
+        n = self.second_try_pending()
+        self.press("switch.sconce", "off", ("w2", None, None))
+        self.assertEqual((self.later(), self.sup.states["switch.sconce"][0]), (n, "off"))
+
     def test_a_press_that_was_missed_while_the_connection_was_gone(self):
         self.arrive()
         self.quiet_time(60)

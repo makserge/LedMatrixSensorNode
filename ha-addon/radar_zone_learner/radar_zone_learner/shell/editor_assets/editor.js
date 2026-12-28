@@ -519,7 +519,7 @@ function topChip() {
   const state = !all.length ? null : up === all.length && up ? chip("on", up + (up === 1 ? " sensor live" : " sensors live"), true)
     : chip(all.some((s) => ["silent", "offline"].includes(s.state)) ? "warn" : "held", up + " of " + all.length + " sensors live", true);
   const open = !A.wiz && (A.dirty() || roomDirty(A));
-  return [open && chip("held", "Unsaved changes"), h("span", { class: open ? "hide-ph" : "" }, state)];
+  return [open && chip("held", A.dirty() ? "Unsaved changes" : "Room: unsaved"), h("span", { class: open ? "hide-ph" : "" }, state)];
 }
 
 let barShown = null;

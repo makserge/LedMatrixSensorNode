@@ -26,6 +26,7 @@ CONFLICT_MS = DAY_MS
 BUSY_ARRIVALS, HOUR_MS = 30, 3_600_000
 FAULT_SHOWN_MS = 30_000
 EARLY_OFF_MS = 500
+FLOOR_MAX = 25.0                         # a lamp that cannot be made fainter than this counts as faint all the same
 STEP_LOG_MS = 10_000                     # further steps of somebody else's fade are not logged
 
 NAMES = {CEILING: "ceiling light", SCONCE: "sconce", CORNICE: "cornice"}
@@ -609,6 +610,7 @@ class RoomLight:
         s = G.own(lamp.sent, state, mono)
         if s is None or self._somebody(lamp, state, s):
             return False
+        news = G.differs(lamp.on, lamp.level, state)
         was_on, lamp.on, lamp.level = lamp.on, state.on, state.level if state.on else None
         if s.cut:
             lamp.sent.remove(s)                              # only one can have been on its way
@@ -617,7 +619,10 @@ class RoomLight:
                 self._log("switch", f"The {lamp.name} is switched off again.", "A step of the app's own fade was already on its way when it was switched off.",
                           role=lamp.role, rule=s.cmd.rule, on=False)
             return True
-        if state.on and state.level is not None:
+        if s.cmd.fade_ms and not s.done and not s.moved and mono < s.end - EARLY_OFF_MS and s.reached(state.on, state.level):
+            s.told = True
+        s.moved = s.moved or news
+        if state.on and state.level is not None and not s.told:
             s.seen = state.level
         if s is lamp.sent[-1]:
             if not s.matched and s.cmd.on and lamp.kind in (K_ARRIVAL, K_PATH, K_SOFT) and lamp.lit_mono is not None:
@@ -628,7 +633,7 @@ class RoomLight:
                     self.origins.users[state.ctx.user] += 1
                 s.done = True
                 self._done(lamp)
-                if not state.on and s.cmd.fade_ms and not s.halted and mono < s.end - EARLY_OFF_MS:
+                if not state.on and s.cmd.fade_ms and not s.told and not s.halted and mono < s.end - EARLY_OFF_MS:
                     self._put(Halt(lamp.role))               # off before the fade is over: no further step may switch it on again
                     s.halted = s.cut = True
                     s.replaced = mono
@@ -639,7 +644,9 @@ class RoomLight:
         """The level could be a step of the app's fade, but it is known to be somebody else's."""
         if self.origins.stranger(state.ctx):
             return True
-        if s.cut or not s.cmd.fade_ms or state.level is None or s.reached(state.on, state.level):
+        if s.cut:                                            # a hand has just been there: its next change is told on the topic too
+            return self.origins.labelled(lamp.role, lamp.label_used, self.t.mono)
+        if not s.cmd.fade_ms or state.level is None or s.reached(state.on, state.level):
             return False
         # near its place it stays the app's: the topic may be one that the app's own calls use too
         return abs(state.level - s.expected(self.t.mono)) > STEP_LABEL and self.origins.labelled(lamp.role, lamp.label_used, self.t.mono)
@@ -648,8 +655,10 @@ class RoomLight:
         """A step of the app's fade that is told only after a gap in the stream or a start of Home Assistant."""
         if lamp.way is None or not (state.resync or self.origins.in_grace(self.t.mono)) or self.origins.stranger(state.ctx):
             return False
-        place = lamp.way.place(state.on, state.level)
-        if not place:
+        if lamp.way.on and not state.on:
+            return False                                     # it was seen lit, so this is not "not begun": somebody has switched it off
+        run, place = lamp.run, lamp.way.place(state.on, state.level)
+        if not place or (place == "way" and run is not None and state.level is not None and not run.in_time(state.level, self.t.mono)):
             return False
         lamp.on, lamp.level = state.on, state.level if state.on else None
         if place == "done":
@@ -673,6 +682,8 @@ class RoomLight:
         undo = _Undo(state, mono, t.wall, (lamp.on, lamp.level, lamp.kind))
         steps, lit_mono = lamp.busy(mono) and lamp.sent[-1].cmd.fade_ms > 0, lamp.lit_mono
         self._halt(lamp)
+        if lamp.sent and not lamp.sent[-1].halted:
+            self._put(Halt(lamp.role))                       # done for the core, but the drive may still wait for its second try
         lamp.sent = lamp.sent[-1:] if steps else []
         if steps:
             lamp.sent[-1].cut = True
@@ -823,7 +834,7 @@ class RoomLight:
         if s is None or s.done or not lamp.avail or self.origins.lost or self.active != "control" or self.t.mono < s.end + CONFIRM_MS:
             return
         near = lamp.on == s.cmd.on and (lamp.level is None or s.cmd.level is None or abs(lamp.level - s.cmd.level) <= ROUND_TOL)
-        if s.reached(lamp.on, lamp.level) or (s.matched and near):        # it was so already, or it rounds its brightness
+        if s.reached(lamp.on, lamp.level) or (s.matched and near) or self._at_its_floor(lamp, s):      # it was so already, or it rounds its brightness
             s.done = True
             self._done(lamp)
         elif s.tries == 1:
@@ -833,8 +844,17 @@ class RoomLight:
         else:
             self._disobeyed(lamp, "")
 
+    @staticmethod
+    def _at_its_floor(lamp: _Lamp, s: G.Sent) -> bool:
+        """Told twice to be faint, it went down and stays above that: it cannot go lower. Only for faint light: a brighter lamp may have got stuck."""
+        way = lamp.way
+        if s.tries < 2 or way is None or way.kind not in (K_PATH, K_STANDBY) or not (lamp.on and s.cmd.on and way.was[0]) or None in (lamp.level, way.was[1]):
+            return False
+        return s.cmd.level < lamp.level <= FLOOR_MAX and lamp.level < way.was[1] - LEVEL_NOISE and abs(lamp.level - s.cmd.from_level) <= LEVEL_NOISE
+
     def _disobeyed(self, lamp: _Lamp, text: str) -> None:
         self._end_command(lamp)
+        self._put(Halt(lamp.role))                           # the drive may still be trying
         lamp.wait = self.t.mono + RETRY_MS[min(lamp.fails, len(RETRY_MS) - 1)]
         lamp.fails += 1
         lamp.failed = text or "It was asked twice, and its state did not change."
@@ -1121,7 +1141,7 @@ class RoomLight:
                         if lamp.hold else None, "alarm": None if lamp.alarm is None else mono - lamp.alarm,
                         "way": self._way_out(lamp.way),
                         "off": None if lamp.off_mono is None else min(DAY_MS, mono - lamp.off_mono)}
-        return {"wall": now.wall, "lamps": lamps, "sleeper": pres.sleeper, "bed_age": pres.w - pres.bed.last_w if pres.bed.last_w is not None else 0,
+        return {"wall": now.wall, "lamps": lamps, "sleeper": pres.sleeper, "bed_age": pres.w - pres.bed.last_w if pres.bed.last_w is not None else None,
                 "bed_acc": min(BED_LIKELY_MS, pres.bed.acc) if pres.lain else 0, "up": pres.up, "unseen": pres.unseen, "last_place": pres.last_place, "empty": pres.empty,
                 "blind": 0 if pres.blind_mono is None else mono - pres.blind_mono, "wish": None if self.wish is None else mono - self.wish,
                 "wished": None if self.wished is None else mono - self.wished, "slept": None if self.slept is None else mono - self.slept,
@@ -1176,7 +1196,7 @@ class RoomLight:
             age = num(raw, key)
             setattr(self, key, mono - age - down if age is not None else None)
         pres.sleeper = sleeper                               # ``_away`` asks
-        pres.restore(unseen, place, flag("empty"), sleeper, num(raw, "bed_age", 0), min(BED_LIKELY_MS, num(raw, "bed_acc", 0)),
+        pres.restore(unseen, place, flag("empty"), sleeper, num(raw, "bed_age"), min(BED_LIKELY_MS, num(raw, "bed_acc", 0)),
                      num(raw, "blind", AWAY_MAX_MS) + down, flag("up"), self._away(), now)
         lamps = raw.get("lamps")
         for role, lamp in self.lamps.items():

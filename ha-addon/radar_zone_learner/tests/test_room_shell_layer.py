@@ -13,6 +13,7 @@ from radar_zone_learner.core import roomtypes as R
 from radar_zone_learner.core.maptypes import SourceMessage, SourceNow
 from radar_zone_learner.core.types import FixedOffsetTime
 from radar_zone_learner.shell import hastream, roomlayer
+from radar_zone_learner.shell.api_room import RoomApi
 from radar_zone_learner.shell.haapi import HaApi, HaError
 from radar_zone_learner.shell.roomlayer import RoomLayer
 from radar_zone_learner.shell.roomstore import RoomStore
@@ -283,6 +284,17 @@ class InForceTest(LayerRig):
         self.assertEqual((self.room.settings.bed_zones, self.core.of("configure")[-1][1].bed), (("m0002",), ()))
 
 
+    def test_a_sensor_is_deleted(self):
+        self.make(settings(sources=["s2"]))
+        self.tick()
+        self.assertNotIn("sensor_gone", self.problems())
+        doc = json.loads(json.dumps(DOC))
+        del doc["sources"][1]
+        self.room.set_map(doc, 0)
+        self.tick()
+        self.assertIn("sensor_gone", self.problems())
+
+
 class DoingTest(LayerRig):
     def test_a_command_is_sent_in_control_only(self):
         self.make(settings())
@@ -413,6 +425,22 @@ class SavingTest(LayerRig):
         self.assertEqual((self.room.settings.rev, self.room.settings.mode, self.room.active), (4, "show", "show"))
         self.assertTrue(self.room.apply(settings(), 4, [])[0])
         self.assertEqual((self.room.view["rev"], self.room.view["mode"]), (5, "control"))
+
+    def test_off_and_only_show_with_a_full_disk(self):
+        self.make(settings(rev=4))
+        api = RoomApi(self.room, self.api, lambda fn, *args: fn(*args))
+        full = mock.patch.object(RoomStore, "save_settings", side_effect=OSError(28, "full"))
+        for mode in ("show", "off"):
+            with full, self.assertLogs("radar_zone_learner.room", "ERROR"):
+                r = api.mode({"mode": mode})
+            self.assertEqual((r.status, self.room.active, self.room.settings.mode, self.room.lamps_in_control()), (200, mode, mode, frozenset()))
+            self.assertEqual([i["code"] for i in r.body["issues"]], ["not_stored"])
+            self.assertIn("unsaved", self.problems())
+        with full, self.assertLogs("radar_zone_learner.room", "ERROR"):
+            self.assertEqual(api.mode({"mode": "show"}).status, 500)            # from off: this can wait
+        self.assertEqual(self.room.active, "off")
+        self.assertEqual(api.mode({"mode": "show"}).body["issues"], [])
+        self.assertNotIn("unsaved", self.problems())
 
     def test_a_damaged_file(self):
         (self.data / "map").mkdir()

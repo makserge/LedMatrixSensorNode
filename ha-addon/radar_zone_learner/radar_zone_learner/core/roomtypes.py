@@ -94,6 +94,7 @@ LABEL_MS = 1_500                         # a label message belongs to a change t
 LEVEL_TOL = 2.0                          # percent points, around the way of a fade
 STEP_BACK = 5.0                          # during a fade: so far against its direction ...
 STEP_AHEAD = 20.0                        # ... or so far ahead of its time is no step of the app
+LATE_STEP, LATE_STEP_MS = 6.0, 1_000     # after somebody else's change in a fade: one step this near and this soon is still the app's
 STEP_LABEL = 8.0                         # ... and with a label message: so far from where the fade should be
 ROUND_TOL = 10.0                         # a lamp that rounds its brightness: this near the target is obeyed
 LEVEL_NOISE = 1.0                        # a change of brightness not above this is none

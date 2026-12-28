@@ -154,6 +154,7 @@ puts everything back as it was. The number of the switch, `Button1#State` instea
 - A lamp without power cannot be switched on. A lamp used through a scene, a script or a group cannot be found by the page: look at those yourself.
 - When Home Assistant does not answer, or the radar has a fault, the lamps stay as they are. When the radar has been switched off for an hour, the lamps that the app had lit go off.
 - One room only. The switch *Zone actions* stops the room light too.
+- When the disk is full, *Off* and going back to *Only show* work, but only until the app restarts; the page says so.
 
 ## 1. What it is
 

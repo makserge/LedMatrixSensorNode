@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -327,7 +328,58 @@ class RoomTest(_PageCase):
         self.srv.room.settings.update(rev=9, dark_below_lx=44)
         p.see("Somebody else changed these settings meanwhile.")
         p.click("Discard", ".foot")
+        p.see("The room light goes back to what was saved last.")
+        self.assertEqual(self.value("[data-num=empty]"), "30")
+        p.click("Discard", ".sheet")
         p.until("document.querySelector('[data-num=dark]').value === '44' && document.querySelector('[data-num=empty]').value === '25'")
+
+    def test_only_the_mode_is_changed_elsewhere(self):
+        p = self.room()
+        self.settings()
+        p.type("[data-num=empty]", "25")
+        self.srv.room.settings.update(rev=5, mode="control")
+        p.until("document.querySelector('[data-mode=control]').getAttribute('aria-checked') === 'true'")
+        time.sleep(1.5)
+        self.assertNotIn("Somebody else", p.text())
+        self.srv.room.settings.update(rev=6, mode="show")                                      # and once more, just before "Save"
+        p.click("Save", ".foot")
+        p.until("!document.querySelector('.foot')")
+        self.assertFalse(p.js("!!document.querySelector('.sheet')"))
+        got = self.srv.room.saved[-1]
+        self.assertEqual((got["rev"], got["settings"]["mode"], got["settings"]["empty_min"]), (6, "show", 25))
+
+    def test_typed_while_it_is_being_saved(self):
+        p = self.room()
+        self.settings()
+        p.type("[data-num=empty]", "25")
+        save, go = self.srv.room.save, threading.Event()
+        self.addCleanup(go.set)
+        self.srv.room.save = lambda body: (go.wait(10), save(body))[1]
+        p.click("Save", ".foot")
+        p.until("!!document.querySelector('.busy')")
+        p.js("(() => { const e = document.querySelector('[data-num=empty]'); e.focus(); e.value = '40'; e.dispatchEvent(new Event('input', {bubbles: true})); })()")
+        go.set()
+        p.until("!document.querySelector('.busy')")
+        time.sleep(1.5)
+        self.assertEqual((self.value("[data-num=empty]"), self.srv.room.settings["empty_min"]), ("40", 25))
+        p.click("Save", ".foot")
+        p.until("!document.querySelector('.foot')")
+        self.assertEqual(self.srv.room.settings["empty_min"], 40)
+
+    def test_errors_after_the_first_reading(self):
+        p = self.room()
+        p.see("The cornice would be")
+        self.srv.room.answer = error(500, "x", "Broken.")
+        p.see("The room light cannot be read now; this is the state of")
+        self.srv.room.answer = None
+        p.until("!document.body.innerText.includes('cannot be read now')")
+
+    def test_where_the_unsaved_changes_are(self):
+        p = self.room(PHONE)
+        self.settings()
+        p.type("[data-num=empty]", "25")
+        self.tab("Zones")
+        p.see("Room: unsaved")
 
     def test_another_page_changes_what_is_only_looked_at(self):
         p = self.room()
@@ -416,6 +468,48 @@ class RoomTest(_PageCase):
         p.click("Remove", "[data-settings]")
         p.click("Save", ".foot")
         self.assertEqual(self.wait(self.srv.room.saved)["settings"]["bed_zones"], [])
+
+    def sensor_gone(self, left):
+        """``left`` sensors are on the map; the one that was chosen is not."""
+        def gone(srv):
+            srv.map.doc["sources"] = srv.map.doc["sources"][:left]
+            srv.room.settings.update(sources=["s9"])
+        p = self.room(PHONE, gone)
+        self.settings()
+        p.see("A deleted sensor")
+        p.type("[data-num=empty]", "25")
+        p.click("Save", ".foot")
+        p.until("document.querySelector('[data-issue=sources]')?.innerText === 'Choose at least one sensor.'")
+        self.assertEqual(self.srv.room.saved, [])
+        time.sleep(0.5)                                                                        # the page scrolls to the mistake
+        return p
+
+    def test_the_chosen_sensor_was_deleted_and_one_is_left(self):
+        p = self.sensor_gone(1)
+        p.click("All", "[aria-label='Sensors that watch this room']")
+        p.click("Save", ".foot")
+        self.assertEqual(self.wait(self.srv.room.saved)["settings"]["sources"], "auto")
+
+    def test_the_chosen_sensor_was_deleted_and_two_are_left(self):
+        p = self.sensor_gone(2)
+        p.click("Remove", "[data-settings] [data-gone=sensor]")
+        p.js("[...document.querySelectorAll('.tick')].find(e => e.innerText === 'Living room radar').querySelector('input').click()")
+        p.click("Save", ".foot")
+        self.assertEqual(self.wait(self.srv.room.saved)["settings"]["sources"], ["s1"])
+
+    def test_an_empty_topic_of_a_lamp_that_is_taken_out(self):
+        p = self.room(PHONE)
+        self.settings()
+        p.click("Telling who switched a lamp (optional)")
+        p.click("Add a topic", "[data-labels=cornice]")
+        p.click("Remove Cornice strip")
+        p.click("Save", ".foot")
+        self.assertEqual(self.wait(self.srv.room.saved)["settings"]["lamps"]["cornice"], {"entity_id": None, "labels": []})
+
+    def test_a_lamp_is_chosen_but_not_saved(self):
+        p = self.room(prepare=self.blank, now="", because="", log=[], problems=[])
+        self.pick("sconce", "switch.sconce")
+        p.until("document.querySelector('[data-mode=control]').innerText.includes('Save or discard your changes first.')")
 
     def test_a_part_that_is_not_built(self):
         def off(srv):

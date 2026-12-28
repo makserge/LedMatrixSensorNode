@@ -4,11 +4,11 @@ import { read, send } from "./api.js";
 import { btn, chip, clock, field, h, input, note, seg, select, tick } from "./ui.js";
 import { copy } from "./docmodel.js";
 import { number } from "./panels.js";
-import { ACTIVE, LABELS, LEVELS, LIMITS, MODES, PLACES, ROLES, check, chosen, cleaned, essence, gone, lampChip, logLines, offer, placeOf, roleName, setPlace, useLines, usesOf, whyNoControl } from "./room_model.js";
+import { ACTIVE, LABELS, LEVELS, LIMITS, MODES, PLACES, ROLES, check, chosen, cleaned, essence, gone, lampChip, logLines, lostSensors, offer, placeOf, roleName, setPlace, useLines, usesOf, whyNoControl } from "./room_model.js";
 
 const DRAFT = "rzl-room-draft";
 const fresh = () => ({ data: null, form: null, defaults: null, uses: [], live: null, mapRev: null, err: "", asking: false, theirs: false, restored: false, issues: [], saveErr: "", busy: false,
-  open: null, more: false, pick: null, all: false, long: null });
+  open: null, more: false, pick: null, all: false, long: null, fails: 0 });
 const state = (A) => (A.room = A.room || fresh());
 const saved = (A) => (A.state && A.state.map) || null;
 
@@ -52,14 +52,20 @@ async function roomPoll(A, again = false) {
   if (r.status !== 200) {
     if (r.status && !R.data) R.err = r.body.text || "The room light cannot be read now.";
     else if (!r.status) A.lost = true;
+    else R.fails++;
     A.render();
     return;
   }
+  R.fails = 0;
   if (whole) {
-    const was = R.data && R.data.rev;
+    const old = R.data, was = old && old.rev;
     R.stale = false;
     takeAnswer(A, r.body);
-    if (R.form && was !== null && R.data.rev !== R.form.rev) { if (roomDirty(A)) R.theirs = true; else R.form = null; }
+    if (R.form && was !== null && R.data.rev !== R.form.rev) {
+      if (!roomDirty(A)) R.form = null;
+      else if (R.form.rev === was && essence(old) === essence(R.data)) { R.form = { ...R.form, rev: R.data.rev }; keep(A); }         // only the mode is new
+      else R.theirs = true;
+    }
   } else {
     R.live = r.body;
     if (r.body.rev !== R.data.rev) R.stale = true;
@@ -103,17 +109,24 @@ async function post(A, path, body) {
 async function save(A, rev) {
   const R = state(A);
   if (A.busy) return;
-  R.issues = check(R.form);
+  R.issues = check(R.form, saved(A));
   if (R.issues.length) { R.open = true; if (R.issues.some((x) => x.path.includes("/labels/"))) R.more = true; R.saveErr = "Not saved. " + R.issues[0].text; R.show = true; A.render(); return; }
   if (document.activeElement) document.activeElement.blur();
   R.saveErr = "";
-  const base = rev === undefined ? R.form.rev : rev, r = await post(A, "api/room", { rev: base, settings: { ...cleaned(R.form, saved(A)), mode: R.data.mode, rev: base } }), b = r.body;
+  const mine = R.form, base = rev === undefined ? R.form.rev : rev, r = await post(A, "api/room", { rev: base, settings: { ...cleaned(R.form, saved(A)), mode: R.data.mode, rev: base } }), b = r.body;
   if (r.status === 200) {
-    Object.assign(R, { data: b.settings, form: null, issues: b.issues || [], theirs: false, restored: false, stale: true, pick: null });
-    dropRaw(A); keep(A);
+    const more = R.form !== mine;                                                       // typed while it was being saved
+    Object.assign(R, { data: b.settings, form: more ? { ...R.form, rev: b.settings.rev } : null, issues: b.issues || [], theirs: false, restored: false, stale: true, pick: null });
+    if (!more) dropRaw(A);
+    keep(A);
     A.say(R.issues.length ? "Saved. " + R.issues[0].text : "Saved.");
     roomPoll(A);
     return;
+  }
+  if (r.status === 409 && b.error === "conflict" && b.settings && b.settings.rev !== base && base === R.data.rev && essence(b.settings) === essence(R.data)) {
+    R.data = b.settings; R.form = { ...R.form, rev: b.settings.rev };                    // only the mode was changed elsewhere, and a save keeps that
+    keep(A);
+    return save(A);
   }
   R.saveErr = "Not saved. " + (b.text || "");
   if (r.status === 409 && b.error === "conflict" && b.settings) {
@@ -179,7 +192,7 @@ function nowCard(A, L) {
 
 function modeCards(A, R, uses) {
   const now = R.live ? R.live.mode : R.data.mode, dirty = roomDirty(A), no = whyNoControl(R.data, uses.filter((u) => chosen(R.data).some((x) => x.id === u.entity_id)));
-  const why = { off: "", show: dirty ? "Save or discard your changes first." : !chosen(R.data).length ? "Choose at least one lamp below first." : "", control: no || (dirty ? "Save or discard your changes first." : "") };
+  const why = { off: "", show: dirty ? "Save or discard your changes first." : !chosen(R.data).length ? "Choose at least one lamp below first." : "", control: dirty ? "Save or discard your changes first." : no };
   return h("div", { key: "mode", role: "radiogroup", "aria-label": "Mode" }, MODES.map(([id, name, text]) => {
     const on = now === id, off = !on && !!why[id];
     return h("button", { type: "button", role: "radio", "aria-checked": String(on), "data-mode": id, class: "card pick mode" + (on ? " sel" : ""), disabled: off, onclick: () => { if (!on) askMode(A, id); } },
@@ -234,7 +247,7 @@ function lampsPart(A, R, s) {
 }
 
 function placesPart(A, R, s) {
-  const map = saved(A), zones = map ? map.zones : [], lost = gone(s, map), full = (k) => s[k].length >= LIMITS.zones;
+  const map = saved(A), zones = map ? map.zones : [], lost = gone(s, map), away = lostSensors(s, map), full = (k) => s[k].length >= LIMITS.zones;
   const put = (id, v) => { if (v && placeOf(s, id) !== v && full(v + "_zones")) { A.say("At most " + LIMITS.zones + " zones can be a " + v + "."); return; } edit(A, (x) => setPlace(x, id, v), v ? v + "_zones" : undefined); };
   const own = Array.isArray(s.sources), sources = map ? map.sources : [];
   return h("div", { key: "s-places" }, h("h3", null, "Desk and bed"), !zones.length && note("info", "There are no zones yet. Draw one around the desk and one around the bed, and save the map. ", btn("Draw a zone", () => { A.tab = "zones"; A.sel = null; A.useTool("draw"); }, "sm")),
@@ -243,9 +256,10 @@ function placesPart(A, R, s) {
     A.doc.zones.some((z) => z.id.startsWith("new")) && h("p", { class: "small mut" }, "A zone you have just drawn appears here once the map is saved."),
     zones.length > 0 && !s.bed_zones.length && h("p", { class: "small held", key: "nobed" }, "Without a bed the sconce also comes on when somebody sleeps."),
     issuesAt(R, "desk_zones"), issuesAt(R, "bed_zones"),
-    sources.length > 1 && h("div", { class: "f", key: "sources" }, h("span", null, "Sensors that watch this room"), seg("Sensors that watch this room", [["auto", "All"], ["own", "Choose"]], own ? "own" : "auto",
+    (sources.length > 1 || own) && h("div", { class: "f", key: "sources" }, h("span", null, "Sensors that watch this room"), seg("Sensors that watch this room", [["auto", "All"], ["own", "Choose"]], own ? "own" : "auto",
       (v) => edit(A, (x) => ({ ...x, sources: v === "auto" ? "auto" : sources.filter((q) => q.enabled).map((q) => q.id) }), "sources")),
     own && sources.map((q) => tick(s.sources.includes(q.id), q.name, (v) => edit(A, (x) => ({ ...x, sources: v ? [...x.sources, q.id] : x.sources.filter((o) => o !== q.id) }), "sources"))),
+    away.map((id) => h("div", { class: "row zoneplace", key: "away" + id, "data-gone": "sensor" }, h("span", { class: "grow held" }, "A deleted sensor"), btn("Remove", () => edit(A, (x) => ({ ...x, sources: x.sources.filter((o) => o !== id) }), "sources"), "sm"))),
     h("small", { class: "mut" }, "With more than one room on the map, choose only the sensors of the room with these lamps."), issuesAt(R, "sources")));
 }
 
@@ -327,6 +341,7 @@ function roomPanel(A) {
   if (toIssue) setTimeout(() => { const el = document.querySelector(".side [data-issue]"); if (el) el.scrollIntoView({ block: "center" }); }, 0);
   return [h("div", { class: "row", key: "head" }, h("h2", { class: "grow" }, "Room light"), act && chip(act[0], act[1], L.active === "control")),
     !chosen(R.data).length && h("p", { class: "small mut", key: "intro" }, "One decision for the lamps of a room: light when you come in, at the desk, faint light at night, and off when the room is empty. Choose the lamps in the settings, save, and begin with \u201cOnly show\u201d."),
+    R.fails >= 3 && note("warn", "The room light cannot be read now; this is the state of " + (L ? clock(L.now_ms, A.now()) : "some time ago") + "."),
     L && L.active === "paused" && note("held", h("b", null, "All actions are paused."), " The lamps are left alone. ", btn("Resume", () => A.pause(false), "sm")),
     nowCard(A, L), h("div", { key: "bad" }, problems.map(problemCard), usesNote(A, uses)),
     modeCards(A, R, uses), lampCards(A, R), settingsPart(A, R), logPart(A, R)];
@@ -339,7 +354,7 @@ function roomBar(A) {
   const many = R.issues.filter((x) => x.level === "error").length;
   const text = R.saveErr ? R.saveErr + (many > 1 ? " " + many + " things to correct." : "") : R.theirs ? "Somebody else changed these settings meanwhile. Saving will ask what to do." : R.restored ? "Changes you had not saved are back." : "Room light: not saved yet.";
   return h("div", { class: "foot", key: "roomsave" }, h("span", { class: R.saveErr ? "bad small" : "mut small", role: "status" }, text),
-    h("span", { class: "row" }, btn("Discard", () => discard(A)), btn(A.busy || "Save", () => save(A), "pri", { disabled: !!A.busy })));
+    h("span", { class: "row" }, btn("Discard", () => { A.sheet = { type: "confirm", title: "Discard your changes?", text: "The room light goes back to what was saved last.", ok: "Discard", danger: true, run: () => { A.sheet = null; discard(A); } }; A.render(); }), btn(A.busy || "Save", () => save(A), "pri", { disabled: !!A.busy })));
 }
 
 export { forgetRoom, roomBar, roomDirty, roomPanel, roomPoll };

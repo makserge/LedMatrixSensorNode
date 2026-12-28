@@ -23,17 +23,19 @@ const essence = (s) => JSON.stringify({ ...s, mode: undefined, rev: undefined, s
 const chosen = (s) => ROLES.map(([role]) => ({ role, id: s.lamps[role].entity_id })).filter((x) => x.id);
 const gone = (s, map) => ["desk_zones", "bed_zones"].flatMap((k) => s[k]).filter((id) => !map || !map.zones.some((z) => z.id === id));
 
-// What is sent: zones and sensors that were deleted meanwhile are left out.
+const lostSensors = (s, map) => (Array.isArray(s.sources) ? s.sources.filter((id) => !map || !map.sources.some((q) => q.id === id)) : []);
+
+// What is sent: zones and sensors that were deleted meanwhile are left out, and the topics of a lamp that is not chosen: the page does not show them.
 function cleaned(s, map) {
-  const have = (list, id) => !!map && map[list].some((x) => x.id === id), lamp = (l) => ({ ...l, labels: l.labels.map((x) => ({ ...x, topic: x.topic.trim(), text: x.text.trim() })) });
+  const have = (list, id) => !!map && map[list].some((x) => x.id === id), lamp = (l) => ({ ...l, labels: (l.entity_id ? l.labels : []).map((x) => ({ ...x, topic: x.topic.trim(), text: x.text.trim() })) });
   return { ...s, lamps: Object.fromEntries(ROLES.map(([role]) => [role, lamp(s.lamps[role])])), desk_zones: s.desk_zones.filter((id) => have("zones", id)),
     bed_zones: s.bed_zones.filter((id) => have("zones", id)), sources: Array.isArray(s.sources) ? s.sources.filter((id) => have("sources", id)) : "auto" };
 }
 
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
-function check(s) {
+function check(s, map) {
   const out = [], bad = (path, text) => out.push({ path, code: "page", text, level: "error" }), whole = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
-  for (const [role] of ROLES) {
+  for (const { role } of chosen(s)) {
     s.lamps[role].labels.forEach((l, i) => {
       const at = "lamps/" + role + "/labels/" + i, t = l.topic.trim(), parts = t.split("/");
       if (!t) bad(at + "/topic", "Type the topic, or remove this line.");
@@ -41,7 +43,7 @@ function check(s) {
       else if (parts[0] === "radar_zones") bad(at + "/topic", "This topic belongs to this app itself.");
     });
   }
-  if (Array.isArray(s.sources) && !s.sources.length) bad("sources", "Choose at least one sensor.");
+  if (Array.isArray(s.sources) && s.sources.length <= (map ? lostSensors(s, map).length : 0)) bad("sources", "Choose at least one sensor.");
   if (!(s.dark_below_lx >= LIMITS.luxMin && s.dark_below_lx <= LIMITS.luxMax)) bad("dark_below_lx", "Type a number from 1 to 500.");
   const L = s.levels, wrong = LEVELS.filter(([k]) => !whole(L[k], 1, 100));
   for (const [k] of wrong) bad("levels/" + k, "Type a whole number from 1 to 100.");
@@ -126,4 +128,4 @@ function lampChip(l, active) {
   return l.would ? ["acc", "would be " + (l.on ? "on" : "off") + pct] : [l.on ? "on" : "off", (l.on ? "on" : "off") + pct];
 }
 
-export { ACTIVE, LABELS, LEVELS, LIMITS, MODES, ORIGINS, PLACES, ROLES, check, chosen, cleaned, essence, gone, lampChip, logLines, offer, placeOf, roleName, setPlace, useLines, usesOf, whyNoControl };
+export { ACTIVE, LABELS, LEVELS, LIMITS, MODES, ORIGINS, PLACES, ROLES, check, chosen, cleaned, essence, gone, lampChip, logLines, lostSensors, offer, placeOf, roleName, setPlace, useLines, usesOf, whyNoControl };

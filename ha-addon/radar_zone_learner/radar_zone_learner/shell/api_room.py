@@ -11,6 +11,7 @@ from ..core.maptypes import Issue
 from ..core.roomtypes import LOG_ROUTE_MAX, MODES, ROLES
 from .editor_http import Reply, error
 from .haapi import HaError
+from .roomlayer import NOT_KEPT
 
 log = logging.getLogger("radar_zone_learner.room")
 
@@ -100,6 +101,8 @@ class RoomApi:
         except OSError as exc:
             log.error("room.json cannot be written: %s", exc.__class__.__name__)
             return error(500, "not_stored", "This could not be written to the disk; nothing was changed. Is the disk full?")
+        if ok and self.room.unsaved:
+            issues = [*issues, Issue("", "not_stored", NOT_KEPT, "warning")]
         return Reply(200, {"ok": True, "settings": now, "issues": [i.json() for i in issues]}) if ok else self._conflict(now)
 
     @staticmethod
