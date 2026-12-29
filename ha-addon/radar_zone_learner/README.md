@@ -80,15 +80,48 @@ with *Copy as zone*. Their page is at *Activity* → *Status of the learner*.
 *Since 0.14.0. Off until you switch it on.* The tab *Room* makes one decision for the lamps of a room: a **ceiling light** and a **sconce** (on and off) and a
 **cornice strip** that can be dimmed. Leave out what the room does not have.
 
-**Setting it up**
+**Setting it up, step by step**
 
-1. Draw a zone around the desk and one around the bed, and save the map.
-2. *Room* → *Settings*: choose the lamps, say which zone is the desk and which the bed, and choose a light sensor if there is one. Without it the app goes by
-   the sun. With more than one room on the map, choose only the sensors that watch this room. *Save*.
-3. **Dark below** starts at 20 lx, which is only a guess. Look at the number the page shows at the moment when you would switch on a lamp, and type a little more
-   than that. If the light comes on too late in the evening, make the number larger.
-4. Choose *Only show* for a few days: the page says what it would do, and why, and switches nothing.
-5. Remove the three lamps from the lists of the zones (the page names them) and from your automations, then choose *Control*.
+Before you start: the three lamps and the light sensor are entities in Home Assistant, and the radar sees the desk and the bed (tab *Live*).
+
+1. **Zones.** Tab *Zones*: draw one zone around the desk with its chair and one around the bed, give each a name, and save the map.
+2. **Lamps.** Tab *Room* → *Settings: lamps, places, light, times*. Under *Which lamp is which* choose *Ceiling light*, *Sconce* and *Cornice strip*. The strip
+   has to be a lamp that can be dimmed. Leave out what the room does not have.
+3. **Desk and bed.** Set each of your two zones to *Desk* or *Bed*. With more than one room on the map, set *Sensors that watch this room* to *Choose* and tick
+   only the sensors of this room.
+4. **Light.** Under *When it is dark* choose the light sensor of the wall panel. Leave *Dark below* at 20 lx for now; step 8 sets it. Press *Save*.
+5. **Free the lamps.** Remove the three lamps from the lists of the zones (the page names them) and **save the map**. Switch off your own automations for these
+   lamps, and look at your scenes, scripts and groups: the page cannot see them. Until step 10 you switch the lamps by hand.
+6. **Only show.** Choose this mode. The app switches nothing and says what it would do, and why.
+7. **Walk it through** on a dark evening between 18:00 and 23:00, with all three lamps off, watching the card at the top of the tab (a phone helps). First let
+   the radar see you in the room once, and go out for at least 15 seconds.
+
+   | Do | The page should say |
+   |---|---|
+   | Come into the dark room | the sconce would come on |
+   | Sit down at the desk, wait half a minute | the strip would go to 100 % |
+   | Sit still at the desk for 5 minutes | still somebody at the desk |
+   | Lie down on the bed, wait 3 minutes | somebody in the bed; the strip would go down to 30 %, nothing is switched on |
+   | Leave the room, wait 15 minutes | everything would go off |
+
+8. **Set *Dark below*.** At the moment when you would switch on a lamp yourself, read the number the page shows, type a little more under *Settings* and press
+   *Save*. Light too late: make it larger.
+9. **Watch for a few days.** Read the log under *Who switched*. Nothing should be decided that you would not want.
+10. **Control.** Choose *Control* and confirm with *Control the lamps*. To stop, choose *Off* or *Only show*. A lamp you switched by hand is given back with
+    *Give back to auto*.
+
+**If something is wrong**
+
+| Problem | What to do |
+|---|---|
+| You are not seen, or lost while you sit still | look at the tab *Live*; draw the zone a little larger, or move the radar |
+| The sconce comes on late | the radar does not see the door; see *What it cannot do* |
+| Light in the daytime, or none in the evening | change *Dark below* (step 8) and press *Save* |
+| Everything goes off while you are there | make *The room counts as empty after* longer |
+| *Control* cannot be chosen | a chosen lamp is still in a list of a zone, or changes or the map are not saved |
+
+The brightness of the strip and the times are under *Settings* too. *Use the usual times and numbers* (shown when something differs) puts them back, and also
+*Dark below*, the faint evening light and the time after which the room counts as empty; press *Save* afterwards.
 
 **What it does**
 
