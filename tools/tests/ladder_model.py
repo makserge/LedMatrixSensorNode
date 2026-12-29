@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""P2 host-side model of the GPIO8 button ladder (board revision 2, -D BOARD_REV2): the decoder LadderButtons in
+"""Host-side model of the GPIO8 button ladder (board revision 2, -D BOARD_REV2): the decoder LadderButtons in
 src/display_manager.cpp. Both buttons share one ADC pin: idle about 3.3 V, the mode button 0 V (both pressed also reads
 0 V), the power / LED-off button about 1.65 V (through R8). The decoder reads analogReadMilliVolts() on every
 DisplayTask poll (10-50 ms), classifies the reading into a band, confirms a press edge with a second read 3 ms later,
@@ -8,7 +8,7 @@ fires once per press and re-arms after BUTTON_DEBOUNCE_MS of idle.
 The model mirrors LadderButtons::classify() and ::poll() line by line (docstrings name the C++), is driven by simulated
 voltage signals (clean presses, contact bounce, a mode edge passing through the power band, both buttons, holds, a
 button held at boot, release bounce, the UNSURE band, and 2000 random presses), and is tied to the C++ mechanically: the
-band edges and times are parsed from include/radar_constants.h / constants.h, and the classify() and poll() statements
+band edges and times are parsed from include/constants.h, and the classify() and poll() statements
 and the REV2 / default variants of the button code are read from src/display_manager.cpp and include/pins.h.
 
 Run: python -I -B tools/tests/ladder_model.py        (standard library only; exit code 0 = all passed)
@@ -109,7 +109,6 @@ def parse_constants(text, env):
 
 ENV = {}
 parse_constants(read_src("include/constants.h"), ENV)
-parse_constants(read_src("include/radar_constants.h"), ENV)
 
 LADDER_MODE_MAX_MV = ENV["LADDER_MODE_MAX_MV"]
 LADDER_POWER_MIN_MV = ENV["LADDER_POWER_MIN_MV"]
@@ -287,7 +286,7 @@ def test_random_presses():
 
 # ============================================================================ links to the C++
 def test_cpp_links():
-    print("C++ link: display_manager.cpp, pins.h, radar_constants.h (REV2 and default variants)")
+    print("C++ link: display_manager.cpp, pins.h, constants.h (REV2 and default variants)")
     src = read_src("src/display_manager.cpp")
     rev2 = flat(strip_comments(preprocess(src, {"BOARD_REV2"})))
     default = flat(strip_comments(preprocess(src, set())))
@@ -313,10 +312,9 @@ def test_cpp_links():
     pins = read_src("include/pins.h")
     p_rev2 = strip_comments(preprocess(pins, {"BOARD_REV2"}))
     p_def = strip_comments(preprocess(pins, set()))
-    check("#define BUTTON_LADDER_PIN D9" in re.sub(r"\s+", " ", p_rev2) and "#define RADAR_PWR_EN_PIN D10" in re.sub(r"\s+", " ", p_rev2)
-          and "MODE_BUTTON_PIN" not in p_rev2 and "SWITCH_OFF_LED_PIN" not in p_rev2, "pins.h REV2: GPIO8 (D9) is the ladder, GPIO9 (D10) the radar enable; the old names do not exist")
+    check("#define BUTTON_LADDER_PIN D9" in re.sub(r"\s+", " ", p_rev2) and "MODE_BUTTON_PIN" not in p_rev2 and "SWITCH_OFF_LED_PIN" not in p_rev2, "pins.h REV2: GPIO8 (D9) is the ladder; the current board's button pin names do not exist")
     check("#define MODE_BUTTON_PIN D9" in re.sub(r"\s+", " ", p_def) and "#define SWITCH_OFF_LED_PIN D10" in re.sub(r"\s+", " ", p_def)
-          and "BUTTON_LADDER_PIN" not in p_def and "RADAR_PWR_EN_PIN" not in p_def, "pins.h default: the current board's button pins; no GPIO9 output name")
+          and "BUTTON_LADDER_PIN" not in p_def, "pins.h default: the current board's button pins; no ladder pin")
     hdr = read_src("include/display_manager.h")
     check("extern std::atomic<uint16_t> g_ladderMv;" in flat(strip_comments(preprocess(hdr, {"BOARD_REV2"})))
           and "g_ladderMv" not in preprocess(hdr, set()), "display_manager.h: g_ladderMv exists only under REV2")

@@ -3,8 +3,6 @@
 
 SpectrumAnalyzer spectrumAnalyzer;
 
-extern Ld2412Sensor ld2412Sensor;
-extern Ld2454Sensor ld2454Sensor;
 
 static const uint32_t INITIAL_SAMPLE_RATE = 44100; // until a stream's WAV header says otherwise
 
@@ -382,7 +380,6 @@ void SpectrumAnalyzer::updateAudio() {
     bool audioActive = isAudioActive();
     DisplayView currentView = DisplayManager::getCurrentView();
     uint32_t nowMs = millis();
-    bool presenceDetected = ld2412Sensor.isPresent() || ld2454Sensor.hasAnyTarget();
 
     // A spectrum session lasts from entering spectrum (automatically or by the user)
     // until another base view takes over; a message/icon/CO2 popup on top of it and
@@ -405,9 +402,9 @@ void SpectrumAnalyzer::updateAudio() {
         }
         _pendingSpectrumEntry = false;
         bool minDisplayElapsed = (nowMs - _spectrumEnteredMs) >= MIN_SPECTRUM_DISPLAY_MS;
-        bool longSilence = (nowMs - _silenceStartMs) >= SPECTRUM_PRESENCE_OVERRIDE_MS;
+        bool longSilence = (nowMs - _silenceStartMs) >= SPECTRUM_SILENCE_HOLD_MS;
 
-        if (currentView == VIEW_SPECTRUM && minDisplayElapsed && (!presenceDetected || longSilence)) {
+        if (currentView == VIEW_SPECTRUM && minDisplayElapsed && longSilence) {
             // Compare-and-set: a message/icon that arrived since getCurrentView() stays.
             if (DisplayManager::trySetView(VIEW_SPECTRUM, _previousView)) {
                 _spectrumShown = false;

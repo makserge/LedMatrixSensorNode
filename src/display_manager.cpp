@@ -1,7 +1,4 @@
 #include "display_manager.h"
-#ifdef BOARD_REV2
-#include "radar_constants.h"
-#endif
 
 extern Co2Sensor co2Sensor;
 

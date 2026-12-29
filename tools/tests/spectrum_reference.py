@@ -1158,7 +1158,7 @@ def music_report(seconds=12.0, skip_s=2.0, levels=(-30.0, -18.0, -6.0)):
 # ---------------------------------------------------------------------------------------------- panel with sleep
 # Not part of the generated header either: the chain together with the firmware's sleep logic (spectrum_analyzer.cpp:
 # activity measure, 2 s average, SPECTRUM_SLEEP_* thresholds, fades) and its choice of the AGC move per tick, for
-# the on-device test signals of TESTING.md section 9.  python3 -I -B tools/tests/spectrum_reference.py --panel
+# the on-device test signals of TESTING.md section 8.  python3 -I -B tools/tests/spectrum_reference.py --panel
 SLEEP_ENTER_MAG, SLEEP_EXIT_MAG = 0.12, 0.18
 SLEEP_AVG_S, SLEEP_FADE_S, WAKE_FADE_S = 2.0, 2.0, 0.25
 

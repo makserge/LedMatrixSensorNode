@@ -8,7 +8,6 @@
 static const uint16_t MQTT_PORT = 1883;
 static const char* MQTT_CLIENT_ID = "Led_Matrix_Node";
 static const unsigned long MQTT_PUBLISH_INTERVAL = 10000;
-static const unsigned long MQTT_RADAR_PUBLISH_INTERVAL = 1000;
 // Home Assistant marks a sensor unavailable when no state arrived for this long.
 static const uint16_t MQTT_EXPIRE_AFTER_S = 3 * MQTT_PUBLISH_INTERVAL / 1000;
 static const unsigned long MQTT_RECONNECT_MIN_MS = 2000;   // gap between connect attempts, doubled after each failure ...
@@ -30,10 +29,6 @@ static const char* const MQTT_DISPLAY_ICON_TOPIC  = "led_matrix_node/display/ico
 
 static const char* const MQTT_BEEPER_TOPIC        = "led_matrix_node/beeper";
 
-static const char* const MQTT_LD2412_TOPIC = "led_matrix_node/radar/ld2412";
-static const char* const MQTT_LD2454_TOPIC = "led_matrix_node/radar/ld2454";
-static const char* const MQTT_LD2454_FRAMES_TOPIC = "led_matrix_node/radar/ld2454/frames";
-
 static const unsigned long CO2_SENSOR_INTERVAL = 30000;
 static const unsigned long CO2_FAST_POLL_MS = 5000;        // poll interval while there is no fresh value (boot, after a
                                                            // watchdog restart): the SCD4x's own measurement period
@@ -48,25 +43,6 @@ static const unsigned long LIGHT_SENSOR_RETRY_MS = 30000;  // BH1750 begin() ret
 static const uint8_t LIGHT_SENSOR_MAX_FAILED_READS = 3;    // failed reads in a row -> re-run begin()
 static const unsigned long TEMP_HUM_SENSOR_INTERVAL = 15000;
 static const unsigned long TEMP_HUM_DATA_STALE_MS = 60000; // 4 read intervals without a good value -> unknown
-static const unsigned long LD2412_SENSOR_INTERVAL = 500;
-static const unsigned long LD2454_SENSOR_INTERVAL = 50;
-
-static const unsigned long LD2454_DATA_TIMEOUT_MS = 10000;
-static const unsigned long LD2454_CONFIG_RETRY_MIN_MS = 2000; // first retry after a failed attempt, doubles each time
-static const unsigned long LD2454_CONFIG_RETRY_MS = 60000;    // backoff ceiling
-static const unsigned long LD2454_ACK_TIMEOUT_MS = 1500;
-static const unsigned long LD2454_COMMAND_GAP_MS = 25;
-static const unsigned long LD2454_RESTART_GAP_MS = 1000;
-
-// LD2454 frames stream (MQTT_LD2454_FRAMES_TOPIC): every parsed frame goes through a ring from
-// LD2454Task to MqttTask, which publishes the frames in batches. A batch never spans a pause of
-// LD2454_RESTART_GAP_MS between two frames.
-static const uint16_t LD2454_RING_FRAMES = 64;            // 6.4 s at 10 frames/s; a power of two
-static const uint32_t LD2454_STREAM_BATCH_MS = 500;       // while targets exist: one batch per 500 ms
-static const uint32_t LD2454_STREAM_IDLE_MS = 5000;       // no targets: a heartbeat batch this often
-static const uint8_t LD2454_STREAM_MAX_FRAMES = 20;       // frames with targets listed in one batch, at most
-static const uint32_t LD2412_HEARTBEAT_MS = 60000;        // legacy LD2412 topic: on change, else this often
-
 static const uint8_t CO2_SENSOR_ADDRESS = 0x62;
 
 static const char* const WIFI_PORTAL_NAME = "Led Matrix Node";
@@ -83,7 +59,6 @@ static const unsigned long WIFI_PRIMARY_CONNECT_TIMEOUT_MS = 20000; // switch no
 
 static const uint8_t DISPLAY_BRIGHTNESS = 20;
 
-static const uint32_t LD2454_STARTUP_DELAY_MS = 5000;
 static const uint32_t SENSOR_TASK_STACK_SIZE = 4096;
 static const uint8_t SENSOR_TASK_PRIORITY = 1;
 
@@ -183,7 +158,7 @@ static const uint32_t SPECTRUM_FRAME_STALE_MS = 200;      // no FFT frame for th
 
 static const uint32_t AUDIO_SILENCE_TIMEOUT_MS = 2000;
 static const uint32_t MIN_SPECTRUM_DISPLAY_MS = 5000;
-static const uint32_t SPECTRUM_PRESENCE_OVERRIDE_MS = 5000;
+static const uint32_t SPECTRUM_SILENCE_HOLD_MS = 5000;     // silent this long -> back to the previous view
 
 // Band level -> LED rows: the signal chain and the fixed look are implemented in
 // spectrum_dsp.h / .cpp. A band's dBFS value (FFT magnitude / FFT size, Blackman window) gets a tilt of
@@ -204,6 +179,14 @@ static const uint8_t MSG_SCROLL_MAX_CATCHUP_STEPS = 4;      // a longer gap (pan
 static const unsigned long MSG_EXPIRY_MARGIN_MS = 2000;     // backstop after the last pass is due, for a message that
                                                             // isn't scrolling (panel off, WiFi down)
 static const unsigned long BUTTON_DEBOUNCE_MS = 30;         // released this long before a button can fire again
+#ifdef BOARD_REV2
+// Button ladder on GPIO8 (analogReadMilliVolts() at ADC_11db).
+static const uint32_t LADDER_MODE_MAX_MV  = 500;       // <= : MODE (about 0 V; both pressed also reads 0 V)
+static const uint32_t LADDER_POWER_MIN_MV = 1150;      // 1150..2150 : POWER (about 1.65 V through R8)
+static const uint32_t LADDER_POWER_MAX_MV = 2150;
+static const uint32_t LADDER_IDLE_MIN_MV  = 2600;      // >= : IDLE (about 3.3 V); between the bands: UNSURE
+static const uint32_t LADDER_CONFIRM_MS   = 3;         // second read this long after a press edge
+#endif
 static const uint16_t CO2_WARNING_THRESHOLD = 1200;
 static const uint16_t CO2_ALARM_LOW_THRESHOLD = 1000;
 static const uint8_t CO2_ALARM_BEEP_COUNT = 3;

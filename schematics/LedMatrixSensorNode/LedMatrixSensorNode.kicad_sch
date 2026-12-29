@@ -3191,28 +3191,10 @@
 		)
 	)
 	(junction
-		(at 218.44 81.28)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "0648de29-018c-4a2a-ad31-0c17cb5578b3")
-	)
-	(junction
-		(at 134.62 121.92)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "0815f70a-959a-4976-b8c3-04d63464739b")
-	)
-	(junction
 		(at 199.39 49.53)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "10340aa2-cc05-4d2a-8759-727e67183097")
-	)
-	(junction
-		(at 181.61 132.08)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "130e3cbc-34eb-4e27-921c-e1bc2c048dc8")
 	)
 	(junction
 		(at 237.49 62.23)
@@ -3227,18 +3209,6 @@
 		(uuid "2f720bd7-bf81-44c3-8f4b-d5da0b1874bb")
 	)
 	(junction
-		(at 165.1 116.84)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "3a861242-6cd3-440c-86d2-de1e76680f1c")
-	)
-	(junction
-		(at 203.2 96.52)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "485d364a-b78b-49e9-93b4-ebe777bc5a01")
-	)
-	(junction
 		(at 199.39 132.08)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -3249,18 +3219,6 @@
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "5d930e54-a74c-4dda-848d-bf8bd2461d42")
-	)
-	(junction
-		(at 144.78 106.68)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "67850012-4a80-4944-a42d-64d2163cb1e3")
-	)
-	(junction
-		(at 218.44 91.44)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "6ac9c8ba-19d2-403a-a010-5b1d00c80553")
 	)
 	(junction
 		(at 196.85 67.31)
@@ -3287,18 +3245,6 @@
 		(uuid "8380b76b-3090-401c-ade5-064a6c1e1966")
 	)
 	(junction
-		(at 165.1 99.06)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "8bda8fe8-e5c4-4c48-b67e-c76f9a4b632e")
-	)
-	(junction
-		(at 251.46 116.84)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "a141caf7-40a7-4b58-a435-8a1161e30465")
-	)
-	(junction
 		(at 213.36 121.92)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -3323,22 +3269,10 @@
 		(uuid "cee6142e-b0ac-4e9e-a053-a82ce51bb47d")
 	)
 	(junction
-		(at 149.86 106.68)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "cfab6fd8-2dc0-4eda-83d7-8e8d3878c884")
-	)
-	(junction
 		(at 203.2 121.92)
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "da651343-d612-4126-9942-5c0c2afc7453")
-	)
-	(junction
-		(at 241.3 86.36)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "dfd54b18-816e-4400-a374-b0af4a6bbc8f")
 	)
 	(junction
 		(at 212.09 52.07)
@@ -3352,21 +3286,21 @@
 		(color 0 0 0 0)
 		(uuid "fcb2cfaa-151a-44bf-9f6e-6f0191a56467")
 	)
-	(junction
-		(at 181.61 99.06)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "fe609ad9-1414-482b-be83-db64f61d4e34")
+	(no_connect
+		(at 113.03 33.02)
+		(uuid "7f015766-c50e-4ee1-b83c-1849c59c10c4")
 	)
-	(wire
-		(pts
-			(xy 231.14 93.98) (xy 231.14 88.9)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "015d0588-28ad-4937-965e-b2fc41f5867f")
+	(no_connect
+		(at 173.99 52.07)
+		(uuid "44abc14b-3b30-421d-afc4-68eb66ce93f1")
+	)
+	(no_connect
+		(at 173.99 40.64)
+		(uuid "37f11175-901d-4075-9f6a-5e60320ed896")
+	)
+	(no_connect
+		(at 173.99 57.15)
+		(uuid "1464a49a-b3d8-4f40-bb4a-c96beae51c5a")
 	)
 	(wire
 		(pts
@@ -3490,16 +3424,6 @@
 	)
 	(wire
 		(pts
-			(xy 185.42 57.15) (xy 185.42 78.74)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "1a921a68-4a92-4843-8891-30828b3b9d5b")
-	)
-	(wire
-		(pts
 			(xy 212.09 59.69) (xy 234.95 59.69)
 		)
 		(stroke
@@ -3527,16 +3451,6 @@
 			(type default)
 		)
 		(uuid "1fc8ba76-f17e-4559-9652-5a8e34886704")
-	)
-	(wire
-		(pts
-			(xy 149.86 106.68) (xy 157.48 106.68)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "200f1efb-db16-4c12-a660-bf1a074eeaf0")
 	)
 	(wire
 		(pts
@@ -3577,26 +3491,6 @@
 			(type default)
 		)
 		(uuid "2469fe2d-a2f2-4d05-9ac8-4bc92ca5de1b")
-	)
-	(wire
-		(pts
-			(xy 144.78 106.68) (xy 149.86 106.68)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "2571eba2-40cb-4457-9dc1-27552eaa937c")
-	)
-	(wire
-		(pts
-			(xy 173.99 40.64) (xy 180.34 40.64)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "2636d53e-db42-4a96-aa09-8d7984202ed5")
 	)
 	(wire
 		(pts
@@ -3660,26 +3554,6 @@
 	)
 	(wire
 		(pts
-			(xy 104.14 93.98) (xy 231.14 93.98)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "351bea69-add9-4ce9-a553-c18d13b0b9a4")
-	)
-	(wire
-		(pts
-			(xy 185.42 57.15) (xy 173.99 57.15)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "372f3552-70af-44c9-9e1a-e5c578d59b42")
-	)
-	(wire
-		(pts
 			(xy 237.49 62.23) (xy 250.19 62.23)
 		)
 		(stroke
@@ -3700,16 +3574,6 @@
 	)
 	(wire
 		(pts
-			(xy 144.78 127) (xy 144.78 132.08)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "39167dc9-a50a-4c14-84dd-8c55ba827b71")
-	)
-	(wire
-		(pts
 			(xy 214.63 54.61) (xy 209.55 54.61)
 		)
 		(stroke
@@ -3727,16 +3591,6 @@
 			(type default)
 		)
 		(uuid "40b92d4b-9164-484d-9adc-a3cded694883")
-	)
-	(wire
-		(pts
-			(xy 165.1 99.06) (xy 165.1 101.6)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "40ddfad9-f329-45e8-86f1-6ae97b55e909")
 	)
 	(wire
 		(pts
@@ -3780,16 +3634,6 @@
 	)
 	(wire
 		(pts
-			(xy 176.53 86.36) (xy 241.3 86.36)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "46505d48-ccdd-471e-833c-d226c19f2785")
-	)
-	(wire
-		(pts
 			(xy 247.65 99.06) (xy 246.38 99.06)
 		)
 		(stroke
@@ -3800,16 +3644,6 @@
 	)
 	(wire
 		(pts
-			(xy 248.92 86.36) (xy 241.3 86.36)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "4e96d74e-bfa8-4b3a-afb3-37cb3cce1bec")
-	)
-	(wire
-		(pts
 			(xy 57.15 39.37) (xy 34.29 39.37)
 		)
 		(stroke
@@ -3817,16 +3651,6 @@
 			(type default)
 		)
 		(uuid "5373ba12-4854-4405-9004-6cf7bcfc7b37")
-	)
-	(wire
-		(pts
-			(xy 185.42 78.74) (xy 248.92 78.74)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "53fd7a15-a28e-4d41-94f6-a8e9dc8eecc5")
 	)
 	(wire
 		(pts
@@ -3900,16 +3724,6 @@
 	)
 	(wire
 		(pts
-			(xy 149.86 116.84) (xy 165.1 116.84)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "6368c950-7273-410f-9c18-4759c0458a93")
-	)
-	(wire
-		(pts
 			(xy 194.31 44.45) (xy 194.31 121.92)
 		)
 		(stroke
@@ -3960,16 +3774,6 @@
 	)
 	(wire
 		(pts
-			(xy 144.78 115.57) (xy 144.78 116.84)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "6b72b4bf-b278-4d70-89ef-5362702e8b5f")
-	)
-	(wire
-		(pts
 			(xy 113.03 64.77) (xy 57.15 64.77)
 		)
 		(stroke
@@ -4007,16 +3811,6 @@
 			(type default)
 		)
 		(uuid "70763b41-c503-47b5-9b12-673217decba0")
-	)
-	(wire
-		(pts
-			(xy 231.14 88.9) (xy 248.92 88.9)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "721a501a-1e57-45ed-b446-3a705e2f1c92")
 	)
 	(wire
 		(pts
@@ -4060,17 +3854,7 @@
 	)
 	(wire
 		(pts
-			(xy 124.46 92.71) (xy 124.46 121.92)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "79069308-fd19-454e-920b-d9ca1772b841")
-	)
-	(wire
-		(pts
-			(xy 199.39 91.44) (xy 248.92 91.44)
+			(xy 199.39 91.44) (xy 218.44 91.44)
 		)
 		(stroke
 			(width 0)
@@ -4097,16 +3881,6 @@
 			(type default)
 		)
 		(uuid "79e9e97b-8f6e-4df5-8cd0-ede3c6ee5ba9")
-	)
-	(wire
-		(pts
-			(xy 113.03 33.02) (xy 104.14 33.02)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "7a69bf6e-43a1-45f1-a40c-69ae123098bf")
 	)
 	(wire
 		(pts
@@ -4190,16 +3964,6 @@
 	)
 	(wire
 		(pts
-			(xy 189.23 52.07) (xy 173.99 52.07)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "81420cf6-ebdc-4ca3-b622-9700b305fd28")
-	)
-	(wire
-		(pts
 			(xy 209.55 62.23) (xy 237.49 62.23)
 		)
 		(stroke
@@ -4220,7 +3984,7 @@
 	)
 	(wire
 		(pts
-			(xy 144.78 132.08) (xy 199.39 132.08)
+			(xy 199.39 132.08) (xy 181.61 132.08)
 		)
 		(stroke
 			(width 0)
@@ -4250,16 +4014,6 @@
 	)
 	(wire
 		(pts
-			(xy 241.3 73.66) (xy 241.3 86.36)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "8a50c670-408e-485a-a144-8144dd710c1f")
-	)
-	(wire
-		(pts
 			(xy 231.14 49.53) (xy 231.14 67.31)
 		)
 		(stroke
@@ -4267,36 +4021,6 @@
 			(type default)
 		)
 		(uuid "8c022007-d8d3-4b3c-bee5-a9dad2001c08")
-	)
-	(wire
-		(pts
-			(xy 176.53 86.36) (xy 176.53 116.84)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "8ea72c53-4823-40ed-87f0-e15199041fe5")
-	)
-	(wire
-		(pts
-			(xy 38.1 58.42) (xy 38.1 57.15)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "90052148-cb51-48d5-88f1-bf37fc3fd4c0")
-	)
-	(wire
-		(pts
-			(xy 241.3 73.66) (xy 248.92 73.66)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "93531a60-5f39-4a9c-8bf3-3b9d8af9f24c")
 	)
 	(wire
 		(pts
@@ -4317,26 +4041,6 @@
 			(type default)
 		)
 		(uuid "97b20529-73a3-4f8b-bc74-092b8b9053c7")
-	)
-	(wire
-		(pts
-			(xy 132.08 121.92) (xy 134.62 121.92)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "988b5092-1958-49e5-977d-90e9e925f982")
-	)
-	(wire
-		(pts
-			(xy 134.62 96.52) (xy 134.62 114.3)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "99793586-7d8b-4a71-9342-5240251ce57a")
 	)
 	(wire
 		(pts
@@ -4380,26 +4084,6 @@
 	)
 	(wire
 		(pts
-			(xy 165.1 99.06) (xy 181.61 99.06)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "a5b57fd3-5207-485c-a020-6e2195b32a4c")
-	)
-	(wire
-		(pts
-			(xy 134.62 96.52) (xy 203.2 96.52)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "a91aef7e-0145-4781-8d11-577549dc0a7f")
-	)
-	(wire
-		(pts
 			(xy 247.65 116.84) (xy 251.46 116.84)
 		)
 		(stroke
@@ -4437,16 +4121,6 @@
 			(type default)
 		)
 		(uuid "b570a9b7-2f93-4246-9aa0-43bc7aa75ceb")
-	)
-	(wire
-		(pts
-			(xy 104.14 33.02) (xy 104.14 93.98)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "b5751ab8-9873-43c5-a936-29a05a745a12")
 	)
 	(wire
 		(pts
@@ -4490,16 +4164,6 @@
 	)
 	(wire
 		(pts
-			(xy 149.86 114.3) (xy 149.86 116.84)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "cbe0b080-e289-4ae1-b7c0-f9a2cdf7662a")
-	)
-	(wire
-		(pts
 			(xy 68.58 31.75) (xy 34.29 31.75)
 		)
 		(stroke
@@ -4507,16 +4171,6 @@
 			(type default)
 		)
 		(uuid "cc489518-f73b-4b59-b455-c47d8cde8109")
-	)
-	(wire
-		(pts
-			(xy 180.34 92.71) (xy 124.46 92.71)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "cc6e3634-a87b-4b13-b565-8cfa861306cf")
 	)
 	(wire
 		(pts
@@ -4530,16 +4184,6 @@
 	)
 	(wire
 		(pts
-			(xy 189.23 76.2) (xy 189.23 52.07)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "ce82760a-838e-4244-a5b1-1ecfe95031de")
-	)
-	(wire
-		(pts
 			(xy 113.03 57.15) (xy 68.58 57.15)
 		)
 		(stroke
@@ -4547,16 +4191,6 @@
 			(type default)
 		)
 		(uuid "cf32ad90-fbb5-43e6-8415-b061c067de6f")
-	)
-	(wire
-		(pts
-			(xy 165.1 111.76) (xy 165.1 116.84)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "d220d251-ab58-4942-bb60-4793399a4629")
 	)
 	(wire
 		(pts
@@ -4590,16 +4224,6 @@
 	)
 	(wire
 		(pts
-			(xy 218.44 81.28) (xy 248.92 81.28)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "d60272a8-bca1-4ffe-b1c9-1fc1a8bb73da")
-	)
-	(wire
-		(pts
 			(xy 173.99 59.69) (xy 191.77 59.69)
 		)
 		(stroke
@@ -4610,26 +4234,6 @@
 	)
 	(wire
 		(pts
-			(xy 165.1 116.84) (xy 176.53 116.84)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "db6ab9d9-16e2-45da-b80e-1f8b2e7ff8b9")
-	)
-	(wire
-		(pts
-			(xy 144.78 106.68) (xy 144.78 107.95)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "e28bf932-fa1c-4841-8cd1-1e0047a35834")
-	)
-	(wire
-		(pts
 			(xy 254 55.88) (xy 254 59.69)
 		)
 		(stroke
@@ -4637,16 +4241,6 @@
 			(type default)
 		)
 		(uuid "e302ff93-a114-4b11-82e9-66bdd95eb8bb")
-	)
-	(wire
-		(pts
-			(xy 144.78 99.06) (xy 165.1 99.06)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "e31feb21-7715-4563-82b3-c4456b1ad597")
 	)
 	(wire
 		(pts
@@ -4710,16 +4304,6 @@
 	)
 	(wire
 		(pts
-			(xy 252.73 116.84) (xy 251.46 116.84)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "f2b7ec38-e05d-42a4-b898-19813535b4bf")
-	)
-	(wire
-		(pts
 			(xy 254 33.02) (xy 254 50.8)
 		)
 		(stroke
@@ -4750,46 +4334,6 @@
 	)
 	(wire
 		(pts
-			(xy 180.34 40.64) (xy 180.34 92.71)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "fa5e39d7-30d0-4a93-8f7a-ebf0d85b3e7c")
-	)
-	(wire
-		(pts
-			(xy 189.23 76.2) (xy 248.92 76.2)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "fa6b4470-0297-463a-9a7f-aded7947f3c1")
-	)
-	(wire
-		(pts
-			(xy 173.99 68.58) (xy 179.07 68.58)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "fab8b190-ec50-4c36-9361-9238f1c5ddc6")
-	)
-	(wire
-		(pts
-			(xy 134.62 121.92) (xy 137.16 121.92)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "fd717390-b953-429c-896e-7307dcad324d")
-	)
-	(wire
-		(pts
 			(xy 196.85 29.21) (xy 196.85 67.31)
 		)
 		(stroke
@@ -4807,201 +4351,6 @@
 			(justify left bottom)
 		)
 		(uuid "5034684a-9577-474d-afde-b6f4e8ac8ad1")
-	)
-	(label "RADAR_T"
-		(at 236.22 78.74 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "9bbbeb6a-3415-473b-b5ac-169fd1e456f7")
-	)
-	(label "RADAR_R"
-		(at 236.22 76.2 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "d0d60dfe-1908-4712-b048-3fb299f649b0")
-	)
-	(symbol
-		(lib_id "Transistor_FET:AO3401A")
-		(at 162.56 106.68 0)
-		(mirror x)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "10327140-f5a0-4317-b682-045e1b76f63c")
-		(property "Reference" "Q1"
-			(at 167.64 105.41 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Value" "AO3401A"
-			(at 167.64 107.95 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
-			(at 162.56 106.68 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-					(italic yes)
-				)
-			)
-		)
-		(property "Datasheet" "http://www.aosmd.com/pdfs/datasheet/AO3401A.pdf"
-			(at 162.56 106.68 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "-4.0A Id, -30V Vds, P-Channel MOSFET, SOT-23"
-			(at 162.56 106.68 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "162a39b7-a098-448a-809c-ba15198e1216")
-		)
-		(pin "2"
-			(uuid "db684b19-8769-4f5f-bd89-d747de513a6e")
-		)
-		(pin "3"
-			(uuid "8f09c27f-c92e-4406-992d-a9d3c195cf1c")
-		)
-		(instances
-			(project "LedMatrixSensorNode"
-				(path "/366c615b-9c48-48b1-87b1-faab6a67cc80"
-					(reference "Q1")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Connector_Generic:Conn_01x04")
-		(at 254 76.2 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(fields_autoplaced yes)
-		(uuid "2492cf1c-ed4a-4057-b04d-c71c1e18166c")
-		(property "Reference" "J5"
-			(at 256.54 76.1999 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Value" "HLK-LD2454"
-			(at 256.54 77.4699 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Footprint" ""
-			(at 254 76.2 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 254 76.2 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Generic connector, single row, 01x04, script generated (kicad-library-utils/schlib/autogen/connector/)"
-			(at 254 76.2 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "2d218746-aa1a-4bc6-a22e-70ff09e9a74e")
-		)
-		(pin "2"
-			(uuid "2ccc6c07-8513-42af-9f19-891a83cb4b4e")
-		)
-		(pin "3"
-			(uuid "f97cabde-47f0-4d9c-a3cc-d7496cab3e69")
-		)
-		(pin "4"
-			(uuid "c97ff4f6-862e-401e-9b63-ae3c701f4d30")
-		)
-		(instances
-			(project "LedMatrixSensorNode"
-				(path "/366c615b-9c48-48b1-87b1-faab6a67cc80"
-					(reference "J5")
-					(unit 1)
-				)
-			)
-		)
 	)
 	(symbol
 		(lib_id "Connector_Generic:Conn_01x04")
@@ -5341,172 +4690,6 @@
 		)
 	)
 	(symbol
-		(lib_id "Device:R")
-		(at 144.78 111.76 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "4cf2bf49-8ece-4603-a2bf-840e8fd0e72c")
-		(property "Reference" "R9"
-			(at 142.24 110.49 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-		(property "Value" "1k"
-			(at 142.24 113.03 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-		(property "Footprint" ""
-			(at 144.78 111.76 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 144.78 111.76 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Resistor"
-			(at 144.78 111.76 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "016c708e-c173-4c15-b99d-d24f8b6c13c5")
-		)
-		(pin "2"
-			(uuid "eb2043c4-5d53-4089-9e56-66ccf6c7fb77")
-		)
-		(instances
-			(project "LedMatrixSensorNode"
-				(path "/366c615b-9c48-48b1-87b1-faab6a67cc80"
-					(reference "R9")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Transistor_FET:AO3400A")
-		(at 142.24 121.92 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "50173b67-acfd-46bf-8426-bbb23d1f43f1")
-		(property "Reference" "Q2"
-			(at 147.32 120.65 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Value" "AO3400A"
-			(at 147.32 123.19 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-23"
-			(at 142.24 121.92 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-					(italic yes)
-				)
-			)
-		)
-		(property "Datasheet" "http://www.aosmd.com/pdfs/datasheet/AO3400A.pdf"
-			(at 142.24 121.92 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "30V Vds, 5.7A Id, N-Channel MOSFET, SOT-23"
-			(at 142.24 121.92 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "8a5116a5-90e7-4d73-abd1-ea4eac64e6e5")
-		)
-		(pin "2"
-			(uuid "fd716bbd-6361-4dde-b941-7a647b919010")
-		)
-		(pin "3"
-			(uuid "b3697140-df78-4352-9ab8-0a8be7bf0243")
-		)
-		(instances
-			(project "LedMatrixSensorNode"
-				(path "/366c615b-9c48-48b1-87b1-faab6a67cc80"
-					(reference "Q2")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
 		(lib_id "Regulator_Linear:L7805")
 		(at 218.44 67.31 0)
 		(unit 1)
@@ -5676,168 +4859,6 @@
 			(project "LedMatrixSensorNode"
 				(path "/366c615b-9c48-48b1-87b1-faab6a67cc80"
 					(reference "J8")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Device:R")
-		(at 144.78 102.87 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "62b4d529-a4ac-4464-b840-8963cd3a5123")
-		(property "Reference" "R5"
-			(at 142.24 101.6 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-		(property "Value" "10k"
-			(at 142.24 104.14 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-		(property "Footprint" ""
-			(at 144.78 102.87 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 144.78 102.87 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Resistor"
-			(at 144.78 102.87 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "a5d2e081-85b9-4d0c-b339-b19de4e7361d")
-		)
-		(pin "2"
-			(uuid "3a838d10-87a6-477b-aade-4d49640f764c")
-		)
-		(instances
-			(project "LedMatrixSensorNode"
-				(path "/366c615b-9c48-48b1-87b1-faab6a67cc80"
-					(reference "R5")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Device:C")
-		(at 149.86 110.49 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "765a33f6-5cb3-4edf-abb1-b835568a45c0")
-		(property "Reference" "C13"
-			(at 152.4 109.22 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Value" "470n 16V"
-			(at 152.4 111.76 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Footprint" ""
-			(at 149.86 110.49 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 149.86 110.49 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Unpolarized capacitor"
-			(at 149.86 110.49 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "832f723f-1379-4021-b9ad-b53d9d68e655")
-		)
-		(pin "2"
-			(uuid "6b76b91a-40db-437e-b92b-28b463b7d172")
-		)
-		(instances
-			(project "LedMatrixSensorNode"
-				(path "/366c615b-9c48-48b1-87b1-faab6a67cc80"
-					(reference "C13")
 					(unit 1)
 				)
 			)
@@ -6025,251 +5046,6 @@
 			(project "LedMatrixSensorNode"
 				(path "/366c615b-9c48-48b1-87b1-faab6a67cc80"
 					(reference "J4")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Device:R")
-		(at 134.62 118.11 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "a7ff6d23-3304-42ca-b092-a312757f2a3e")
-		(property "Reference" "R7"
-			(at 132.08 116.84 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-		(property "Value" "100k"
-			(at 132.08 119.38 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-		(property "Footprint" ""
-			(at 134.62 118.11 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 134.62 118.11 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Resistor"
-			(at 134.62 118.11 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "d04216e4-d8b0-4ab5-9f29-827fdf1aa90c")
-		)
-		(pin "2"
-			(uuid "d9c6ca44-ede3-43d6-bc32-5dddafd922cf")
-		)
-		(instances
-			(project "LedMatrixSensorNode"
-				(path "/366c615b-9c48-48b1-87b1-faab6a67cc80"
-					(reference "R7")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Connector_Generic:Conn_01x03")
-		(at 254 88.9 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(fields_autoplaced yes)
-		(uuid "c2c97c0d-73fc-4bb9-b34c-316a612f5312")
-		(property "Reference" "J6"
-			(at 256.54 87.6299 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Value" "HLK-LD2412"
-			(at 256.54 90.1699 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Footprint" ""
-			(at 254 88.9 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 254 88.9 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Generic connector, single row, 01x03, script generated (kicad-library-utils/schlib/autogen/connector/)"
-			(at 254 88.9 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "0c99c4aa-4b9d-4765-ad39-1e6e91df313f")
-		)
-		(pin "2"
-			(uuid "6d45b679-7314-42fa-b276-6aaa981dab7c")
-		)
-		(pin "3"
-			(uuid "44c8988b-5a2f-4905-a930-d1f7c0020658")
-		)
-		(instances
-			(project "LedMatrixSensorNode"
-				(path "/366c615b-9c48-48b1-87b1-faab6a67cc80"
-					(reference "J6")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Device:R")
-		(at 128.27 121.92 90)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "c6ccc4f0-7b47-4272-bcc8-d95adc36573e")
-		(property "Reference" "R6"
-			(at 128.27 124.46 90)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "150"
-			(at 128.27 127 90)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 128.27 121.92 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 128.27 121.92 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" "Resistor"
-			(at 128.27 121.92 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "8cb85067-c96b-4589-b66c-17aff420a34c")
-		)
-		(pin "2"
-			(uuid "5821a1b4-8082-4395-9f28-428054dd615d")
-		)
-		(instances
-			(project "LedMatrixSensorNode"
-				(path "/366c615b-9c48-48b1-87b1-faab6a67cc80"
-					(reference "R6")
 					(unit 1)
 				)
 			)

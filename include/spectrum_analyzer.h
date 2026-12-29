@@ -15,8 +15,6 @@
 #include "spectrum_dsp.h"   // the signal chain of the analyzer
 #include "constants.h"
 #include "display_manager.h"
-#include "ld2412_sensor.h"
-#include "ld2454_sensor.h"
 #include "task_registry.h"
 
 // AudioRealFFT that can drop its partly filled input window, so samples of the
