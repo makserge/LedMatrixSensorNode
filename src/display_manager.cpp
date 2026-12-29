@@ -16,7 +16,7 @@ unsigned long DisplayManager::_viewStartMs = 0;
 unsigned long DisplayManager::_viewDurationMs = 0;
 bool DisplayManager::_beepRequested = false;
 bool DisplayManager::_displayOff = false;
-uint32_t DisplayManager::_clockColorRGB = 0xFFFFFF;
+uint32_t DisplayManager::_clockColorRGB = 0x00FFFF;
 uint32_t DisplayManager::_customMsgColorRGB = 0xFF0000;
 bool DisplayManager::_spectrumAutoEntrySuppressed = false;
 volatile bool DisplayManager::_otaActive = false;
@@ -51,7 +51,7 @@ void DisplayManager::persistSpectrumOverride(bool suppressed) {
 uint32_t DisplayManager::loadPersistedColor() {
     Preferences prefs;
     prefs.begin(PREFS_NAMESPACE, true); // read-only
-    uint32_t stored = prefs.getUInt(PREFS_COLOR_KEY, 0xFFFFFF);
+    uint32_t stored = prefs.getUInt(PREFS_COLOR_KEY, 0x00FFFF);
     prefs.end();
     return stored & 0xFFFFFF; // guard against corrupt/out-of-range data
 }
