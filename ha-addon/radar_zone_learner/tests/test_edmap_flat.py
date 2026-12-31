@@ -240,6 +240,42 @@ class FlatTest(FlatRig, unittest.TestCase):
         self.run_s(1)
         self.assertEqual((self.mqtt_last(state), self.mqtt_last(data)), ("OFF", "{}"))
 
+    def test_remote_control_turns_a_radar_and_nothing_else(self):
+        self.start_flat()
+        self.run_s(2)
+        state, prefix = "radar_zones/map/control", self.settings.node_prefix
+        before = json.loads(json.dumps(self.layer.doc))
+        rev, pose = before["rev"], before["sources"][0]["pose"]
+
+        def send(retain=False, **kw):
+            self.client.fire_message("radar_zones/map/pose/set", json.dumps({"rev": rev, "node": prefix, "heading_deg": 200, "mirror": True, **kw}).encode(), retain=retain)
+            self.run_s(1)
+        self.assertEqual(self.mqtt_last(state), "OFF")
+        send()                                                                         # the switch is off
+        self.client.fire_message(state + "/set", b"ON", retain=True)
+        send()
+        self.assertEqual((self.mqtt_last(state), self.layer.doc), ("OFF", before))
+        self.client.fire_message(state + "/set", b"ON")
+        self.run_s(1)
+        self.assertEqual(self.mqtt_last(state), "ON")
+        send(retain=True)
+        for bad in ({"rev": rev - 1}, {"node": "other"}, {"node": None}, {"heading_deg": "x"}, {"mirror": "yes"}, {"x_cm": 10 ** 9}):
+            send(**bad)
+        for raw in (b"rubbish", b"[]", b"{}", b"\xff"):
+            self.client.fire_message("radar_zones/map/pose/set", raw)
+        self.run_s(1)
+        self.assertEqual(self.layer.doc, before)
+        send(zones=[], tilt_deg=35)
+        now = self.layer.doc
+        self.assertEqual(now["sources"][0]["pose"], {**pose, "heading_deg": 200, "heading_mode": "hand", "mirror": True, "mirror_mode": "hand", "tilt_deg": 35})
+        self.assertEqual((now["rev"], now["zones"], now["rooms"], now["sources"][1:]), (rev + 1, before["zones"], before["rooms"], before["sources"][1:]))
+        self.assertIn("by remote control", str(self.api.live()["activity"]))
+        self.client.fire_message(state + "/set", b"OFF")
+        self.run_s(1)
+        rev += 1
+        send(heading_deg=10)
+        self.assertEqual((self.mqtt_last(state), self.layer.doc["rev"]), ("OFF", rev))
+
     def test_a_height_moves_people_and_zones_alike(self):
         def change(d):
             for s in d["sources"]:

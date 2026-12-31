@@ -9,6 +9,7 @@ light (``self.room``, ``docs/ROOM_LIGHT_CONTRACT.md``) comes last in every secon
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 from collections import deque
@@ -37,6 +38,7 @@ PROBLEM_MS = 60_000                      # a sensor must be missing for this lon
 MISSED_MS = 60_000                       # 'walked through' is told once a minute for a zone
 LOG_MAX = 60
 NO_MAX = 100                             # remembered places somebody said no to
+POSE_KEYS = ("x_cm", "y_cm", "height_cm", "tilt_deg", "heading_deg")       # what 'Map remote control' may set, and ``mirror``
 ENTITY_RE = re.compile(r"^binary_sensor\.radar_zone_[a-z0-9_]{1,200}\Z")
 BAD = ("silent", "offline", "off")
 
@@ -78,6 +80,7 @@ class MapLayer(ExplainLayer):
         self._no: tuple = ()                  # [{"id", "ms", "at"}]: 'Not a place'; replaced as a whole
         self._no_n = 0
         self._live_on = False                 # the switch 'Map live data': off again after every start
+        self._control_on = False              # the switch 'Map remote control': the same
 
     def _map_clear(self) -> None:
         self._zones: dict = {}                # zone id -> ZoneNow of the last step
@@ -133,8 +136,9 @@ class MapLayer(ExplainLayer):
     def shutdown(self, now_ms: int) -> None:
         self._map_safe(self.room.stop)
         self._map_safe(self.actions.stop)
-        self._live_on = False
+        self._live_on = self._control_on = False
         self._map_safe(self.mpub.live, None)
+        self._map_safe(self.mpub.control, False)
         self._map_safe(self.mpub.update, {}, self.actions.paused)          # nobody watches the zones any more
         super().shutdown(now_ms)
 
@@ -158,6 +162,7 @@ class MapLayer(ExplainLayer):
         super().republish(now_ms)
         self._map_safe(self.mpub.update, self._zones, self.actions.paused, True)
         self._map_safe(self.mpub.live, self._live_data(), True)
+        self._map_safe(self.mpub.control, self._control_on, True)
 
     # ------------------------------------------------------------ time and messages
     def on_event(self, ev, now_ms: int) -> list:
@@ -310,6 +315,8 @@ class MapLayer(ExplainLayer):
         if self.doc is not None:
             extra.append(ExtraTopic(M.ACTIONS_SET, "map", "actions", 1, 16))
             extra.append(ExtraTopic(M.LIVE_SET, "map", "live", 1, 16))
+            extra.append(ExtraTopic(M.CONTROL_SET, "map", "control", 1, 16))
+            extra.append(ExtraTopic(M.POSE_SET, "map", "pose", 1, 512))
         for t in self.room.topics():
             if t.topic not in taken:
                 extra.append(t)
@@ -337,17 +344,23 @@ class MapLayer(ExplainLayer):
 
     # ------------------------------------------------------------ messages
     def _source_message(self, msg: SourceMessage, now_ms: int) -> None:
-        """To the source ``msg.key``; key "scan": a prefix was seen; key "map": the switch 'Zone actions'."""
+        """To the source ``msg.key``; key "scan": a prefix was seen; key "map": the switches, and the place of a radar."""
         if msg.key == "scan":
             prefix = msg.topic.rsplit("/radar/", 1)[0]
             if self._scan_until is not None and prefix not in self._found and len(self._found) < 50:
                 self._found[prefix] = "ld2454"
                 self._state_part = None
+        elif msg.key == "map" and msg.channel == "pose":
+            if not msg.retain and self._control_on:
+                self._pose_message(msg.payload, now_ms)
         elif msg.key == "map":
             text = msg.payload.decode("utf-8", "replace").strip().upper()
             if not msg.retain and text in ("ON", "OFF") and msg.channel == "live":
                 self._live_on = text == "ON"
                 self.mpub.live(self._live_data())
+            elif not msg.retain and text in ("ON", "OFF") and msg.channel == "control":
+                self._control_on = text == "ON"
+                self.mpub.control(self._control_on)
             elif not msg.retain and text in ("ON", "OFF"):
                 self.actions.set_paused(text == "OFF")
                 self.mpub.update(self._zones, self.actions.paused)
@@ -410,6 +423,7 @@ class MapLayer(ExplainLayer):
         self.mpub.update(self._zones, self.actions.paused)
         self._make_view(now_ms, states)
         self.mpub.live(self._live_data())
+        self.mpub.control(self._control_on)
         return events, self._zones, spells, tracks
 
     def _note_unseen(self, states: dict, now_ms: int) -> None:
@@ -614,13 +628,31 @@ class MapLayer(ExplainLayer):
             live["problems"] = self._problems(states, now_ms)
         self.view = {"doc": doc, "state": self._state_part, "live": live}
 
+    def _pose_message(self, payload: bytes, now_ms: int) -> None:
+        """'Map remote control': the place and direction of one radar, nothing else of the map. It must name the map it was made for."""
+        try:
+            got = json.loads(payload)
+        except ValueError:
+            got = None
+        want = {k: got[k] for k in (*POSE_KEYS, "mirror") if k in got} if isinstance(got, dict) else {}
+        s = next((s for s in self.doc["sources"] if s["node_prefix"] == got.get("node")), None) if want and self.doc is not None else None
+        ok = s is not None and got.get("rev") == self.doc["rev"] and isinstance(want.get("mirror", False), bool)
+        if ok:
+            pose = {**s["pose"], **want, **({"heading_mode": "hand"} if "heading_deg" in want else {}), **({"mirror_mode": "hand"} if "mirror" in want else {})}
+            doc, _ = mapmodel.validate({**self.doc, "sources": [{**o, "pose": pose} if o is s else o for o in self.doc["sources"]]}, self.doc, self.node_prefix)
+            ok = doc is not None and self.apply_map(doc, self.doc["rev"], False, now_ms)[0]
+        if ok:
+            self._note(now_ms, "source", "%s was moved or turned by remote control" % s["name"], ", ".join("%s: %s" % kv for kv in want.items()), None, s["id"])
+        else:
+            log.warning("a remote command for the map was refused")
+
     def _live_data(self) -> Optional[dict]:
         """For the sensor 'Map live data', None while its switch is off. No times and no countdown: it is sent when something changed."""
         if not self._live_on or self.doc is None or self.view is None:
             return None
         live, cfg = self.view["live"], {sid: s.cfg for sid, s in self.sources.items()}
         names = {z["id"]: z for z in self.doc["zones"]}
-        return {"map_cm": [int(round(100.0 * self.doc["picture"][k] / self.doc["picture"]["px_per_m"])) for k in ("w", "h")],
+        return {"rev": self.doc["rev"], "map_cm": [int(round(100.0 * self.doc["picture"][k] / self.doc["picture"]["px_per_m"])) for k in ("w", "h")],
                 "sensors": [{"name": cfg[s["id"]]["name"], "node": cfg[s["id"]]["node_prefix"], "state": s["state"], "pose": cfg[s["id"]]["pose"],
                              "range_cm": cfg[s["id"]]["range_cm"], "fov_deg": cfg[s["id"]]["fov_deg"],
                              **({"beam2": {**cfg[s["id"]]["beam2"], **s["beam2"]}} if s.get("beam2") else {})} for s in live["sources"] if s["id"] in cfg],
