@@ -1,8 +1,8 @@
 // The tabs Live, Sensors, Map and Activity, and what the map shows in every tab (part C).
 import { btn, chip, clock, field, h, input, note, seg, tick } from "./ui.js";
-import { turn } from "./geom.js";
+import { seenHeights, turn } from "./geom.js";
 import { outline, shown } from "./suggest.js";
-import { LIMITS, dropSource, homeBox, num, scaleOf } from "./docmodel.js";
+import { LIMITS, covering, dropSource, homeBox, num, scaleOf } from "./docmodel.js";
 
 const STATES = { occupied: ["on", "occupied"], held: ["held", "held"], free: ["off", "free"], unavailable: ["warn", "unavailable"], no_sensor: ["warn", "no sensor"], starting: ["off", "starting"] };
 const SOURCES = { live: ["on", "live"], warming_up: ["held", "warming up"], silent: ["warn", "silent"], offline: ["warn", "offline"], off: ["off", "radar off"], disabled: ["off", "disabled"], waiting: ["held", "waiting for data"] };
@@ -34,7 +34,7 @@ function sourceShapes(A, edit) {
     const live = A.sourceLive(s.id), info = A.sourceInfo(s.id), pose = A.pose(s), old = A.state.map && A.state.map.sources.find((x) => x.id === s.id);
     const same = info && info.pose && old && Math.round(s.pose.x_cm) === old.pose.x_cm && Math.round(s.pose.y_cm) === old.pose.y_cm && turn(pose.heading_deg, info.pose.heading_deg) < 0.5
       && old.range_cm === s.range_cm && old.fov_deg === s.fov_deg;
-    return { id: s.id, name: s.name, pose, range_cm: s.range_cm, fov_deg: s.fov_deg, sector: same ? info.sector_cm : null, edit: edit && A.srcSel === s.id, sel: edit && A.srcSel === s.id,
+    return { id: s.id, name: s.name, pose, range_cm: s.range_cm, fov_deg: s.fov_deg, sector: same ? info.sector_cm : null, beam2: s.beam2 && s.enabled ? { ...s.beam2, seen: live && live.beam2 } : null, edit: edit && A.srcSel === s.id, sel: edit && A.srcSel === s.id,
       cls: !s.enabled ? "off" : live && ["silent", "offline"].includes(live.state) ? "bad" : "good" };
   });
 }
@@ -180,6 +180,37 @@ function activityPanel(A) {
 }
 
 // ---------------------------------------------------------------- Sensors
+// The room the distances are measured in: the chosen one, else the nearest. In centimetres on the map; the whole picture when no room is marked.
+function wallsOf(A, s) {
+  const c = A.doc.picture.px_per_m / 100, x = s.pose.x_cm * c, y = s.pose.y_cm * c, far = (r) => Math.hypot(Math.max(r.box_px[0] - x, x - r.box_px[2], 0), Math.max(r.box_px[1] - y, y - r.box_px[3], 0));
+  const r = A.doc.rooms.find((m) => m.id === A.more[s.id + "room"]) || [...A.doc.rooms].sort((a, b) => far(a) - far(b) || 0)[0];
+  return r ? { id: r.id, x: r.box_px[0] / c, y: r.box_px[1] / c } : { id: "", x: 0, y: 0 };
+}
+
+function placeFields(A, s, set) {
+  const w = wallsOf(A, s), pin = () => { A.more[s.id + "room"] = w.id; }, at = (key, from) => number(A, s.id + key, Math.round(s.pose[key] - from), (n) => { pin(); set({ [key]: n === null ? NaN : n + from }); }, { "aria-label": key === "x_cm" ? "From the left wall, cm" : "From the upper wall, cm" });
+  const opt = (key, label) => field(label, number(A, s.id + key, s.pose[key], (n) => set({ [key]: n })));
+  const known = Number.isFinite(s.pose.height_cm) && Number.isFinite(s.pose.tilt_deg), see = known && [100, 200, 300].map((d) => [d / 100, ...seenHeights(s.pose.height_cm, s.pose.tilt_deg, d)]);
+  const say = ([m, lo, hi]) => m + " m away: " + (hi <= 0 ? "nothing above the floor" : (lo < 1 ? "from the floor" : "from " + Math.round(lo / 5) * 5 + " cm") + (hi > 250 ? " to the ceiling" : " up to " + Math.round(hi / 5) * 5 + " cm"));
+  const blind = known && see.filter(([, lo, hi]) => hi < 60 || lo > 130).map(([m]) => m + " m");
+  return [A.doc.rooms.length > 0 && field("Measured in", h("select", { class: "inp", value: w.id, onchange: (e) => { A.more[s.id + "room"] = e.target.value; delete A.raw[s.id + "x_cm"]; delete A.raw[s.id + "y_cm"]; A.render(); } }, A.doc.rooms.map((r) => h("option", { value: r.id }, r.name)))),
+    h("div", { class: "row" }, field(w.id ? "From the left wall, cm" : "From the left edge, cm", at("x_cm", w.x)), field(w.id ? "From the upper wall, cm" : "From the upper edge, cm", at("y_cm", w.y))),
+    h("div", { class: "row" }, opt("height_cm", "Height over the floor, cm"), opt("tilt_deg", "Tilt down, \u00b0")),
+    h("p", { class: "small mut" }, "Left and upper as on the map. Tilt: 0 looks straight ahead, 90 straight down. With the height the distances are worked out along the floor; the tilt only tells what the radar can see."),
+    known && note(blind.length ? "warn" : "info", h("b", null, "What it sees up and down (about): "), see.map(say).join("; ") + ".", blind.length > 0 && " At " + blind.join(", ") + " it looks past the body of a person.")];
+}
+
+function beamFields(A, s) {
+  const b = s.beam2, live = (A.sourceLive(s.id) || {}).beam2, set = (p) => A.editSource(s.id, (x) => ({ ...x, beam2: { ...x.beam2, ...p } })), n = (v, k = 1) => (v === null ? NaN : v * k);
+  const pose = A.pose(s), inside = b && A.doc.zones.filter((z) => covering({ ...z, sources: "auto" }, [{ ...s, enabled: true, range_cm: b.range_cm, fov_deg: b.fov_deg }], () => ({ ...pose, heading_deg: pose.heading_deg + b.turn_deg })).length).map((z) => z.name);
+  const says = live && (live.state === null ? "It sends no data." : live.state === 0 ? "It sees nobody." : [live.moving_cm && "moving at " + (live.moving_cm / 100).toFixed(1) + " m", live.still_cm && "still at " + (live.still_cm / 100).toFixed(1) + " m"].filter(Boolean).join(", ") || "Somebody is there, it gives no distance.");
+  return [tick(!!b, "Show the beam of the LD2412 on this board", (v) => A.editSource(s.id, (x) => ({ ...x, beam2: v ? { turn_deg: 45, range_cm: 300, fov_deg: 150 } : null }))),
+    b && h("div", { class: "row" }, field("Turned to the right, \u00b0", number(A, s.id + "b2turn", b.turn_deg, (v) => set({ turn_deg: n(v) }))), field("LD2412 range, m", number(A, s.id + "b2range", b.range_cm / 100, (v) => set({ range_cm: n(v, 100) }))),
+      field("LD2412 view, \u00b0", number(A, s.id + "b2fov", b.fov_deg, (v) => set({ fov_deg: n(v) })))),
+    b && h("p", { class: "small mut" }, "Seen from the LD2454; a minus turns it to the left. It covers: " + (inside.length ? inside.join(", ") : "no zone") + ". The arc on the map is the distance it reports (solid: moving, dotted: still), not a spot: this radar does not know the direction. The beam is a drawing only and switches nothing."),
+    b && says && h("p", { class: "small" }, h("b", null, "LD2412 now: "), says)];
+}
+
 const WAY = ["up", "up and right", "right", "down and right", "down", "down and left", "left", "up and left"];
 
 function sensorCard(A, s, i) {
@@ -193,6 +224,7 @@ function sensorCard(A, s, i) {
   if (!sel) return h("div", { class: "card", key: s.id }, top, sub, why);
   return h("div", { class: "card sel", key: s.id }, top, sub, why, issues(A, "sources/" + i),
     field("Name", input(s.name, (t) => A.editSource(s.id, (x) => ({ ...x, name: t })), { maxlength: LIMITS.name })),
+    places && placeFields(A, s, set),
     places && [h("div", { class: "f" }, h("span", null, "Direction it looks"), h("div", { class: "row wrap" },
       seg("Direction it looks", [["auto", "Auto"], ["hand", "By hand"]], s.pose.heading_mode, (v) => set({ heading_mode: v, heading_deg: pose.heading_deg })),
       number(A, s.id + "dir", head, (n) => set({ heading_deg: n === null ? NaN : n, heading_mode: "hand" }), { "aria-label": "Direction in degrees" }), h("span", { class: "mut small" }, "\u00b0 (" + (WAY[Math.round(head / 45) % 8] || "?") + " on the map)"))),
@@ -203,6 +235,7 @@ function sensorCard(A, s, i) {
     off && note("held", "You set " + s.pose.heading_deg + "\u00b0 by hand; it stays. ", btn("Use " + est.heading_deg + "\u00b0", () => set({ heading_mode: "auto", heading_deg: est.heading_deg }), "sm")),
     !saved && s.pose.heading_mode === "auto" && note("info", "This is a first guess: towards the largest open floor. Turn the ring if it is wrong. When people have walked around for about 30 minutes, it is checked by itself.")],
     info && info.ignore && info.ignore.length > 0 && h("p", { class: "small mut" }, info.ignore.length + (info.ignore.length === 1 ? " spot is" : " spots are") + " ignored (dashed circles on the map): something shows up there that is not a person. It can be undone in Activity."),
+    places && beamFields(A, s),
     h("details", { open: !!A.more[s.id], ontoggle: (e) => { A.more[s.id] = e.target.open; } }, h("summary", null, "More"),
       tick(s.enabled, "Use this sensor", (v) => A.editSource(s.id, (x) => ({ ...x, enabled: v }))),
       places && h("div", { class: "row" }, field("Range, m", number(A, s.id + "range", s.range_cm / 100, (n) => A.editSource(s.id, (x) => ({ ...x, range_cm: n === null ? NaN : n * 100 })))),

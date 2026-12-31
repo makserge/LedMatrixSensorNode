@@ -27,9 +27,15 @@ class Rig:
         self.f, self.now, self.events = Fusion(), 1_000_000, []
         self.f.configure([Z], {"m0001": cover}, {"m0001": delay})
 
-    def step(self, secs=1, **votes):
+    def stay(self, minutes=120, cover=("a",)):
+        self.f.configure([dict(Z, leave={"stay_min": minutes})], {"m0001": cover}, {"m0001": 20})
+        self.step(a=no())
+        self.step(a=yes(self.now))
+        return self
+
+    def step(self, secs=1, movers=(), **votes):
         self.now += secs * 1000
-        ev, out = self.f.step(self.now, {s: {"m0001": v} for s, v in votes.items()})
+        ev, out = self.f.step(self.now, {s: {"m0001": v} for s, v in votes.items()}, movers)
         self.events += ev
         return out["m0001"]
 
@@ -120,6 +126,59 @@ class FusionTest(unittest.TestCase):
         self.assertEqual((r.step(a=yes(r.now), b=no()).delay_s, r.events), (60, []))
         r.f.configure([dict(Z, margin_cm=0)], {"m0001": ("a", "b")}, {"m0001": 60})
         self.assertEqual((r.step(a=GONE, b=GONE).state, r.events), ("starting", []))
+
+    def test_a_stay_lasts_until_somebody_walks_away(self):
+        r = Rig().stay()
+        z = r.step(3600, a=no("hold_expired"))
+        self.assertEqual((z.state, z.people, z.moved, z.sources, z.occupied), ("held", 0, False, ("a",), True))
+        self.assertEqual(z.left_s, 3599)
+        inside, at_the_edge, old = (60, 40, r.now + 1000, 60, 40), (110, 50, r.now + 1000, 60, 40), (500, 0, z.stay_ms, 60, 40)
+        self.assertFalse(r.step(movers=(inside, at_the_edge, old), a=no("hold_expired")).moved)
+        passer = (300, 0, r.now + 1000, 260, 0)                                                            # began 1.6 m away
+        self.assertFalse(r.step(movers=(passer,), a=no("hold_expired")).moved)
+        z = r.step(movers=((500, 0, r.now + 1000, 240, 0),), a=no("hold_expired"))                         # ... and 1.4 m
+        self.assertEqual((z.state, z.moved, z.left_s), ("held", True, 20))
+        self.assertEqual(r.step(19, movers=((500, 0, r.now + 19000, 60, 40),), a=no("hold_expired")).left_s, 1)       # a longer walk does not start it again
+        self.assertEqual(r.step(1, a=no("hold_expired")).state, "free")
+        self.assertEqual((r.kinds(), r.events[-1].due_ms - r.events[-1].at_ms), ([("enter", ""), ("leave", "moved")], 0))
+        self.assertEqual(r.step(1, a=no("hold_expired")).state, "free")
+
+    def test_a_sighting_inside_stops_the_leaving(self):
+        r = Rig().stay()
+        r.step(60, movers=((500, 0, r.now + 60000, 60, 40),), a=no("hold_expired"))
+        self.assertEqual(r.step(5, a=yes(r.now + 5000)).state, "occupied")
+        self.assertEqual((r.step(600, a=no("hold_expired")).state, r.kinds()), ("held", [("enter", "")]))
+
+    def test_a_stay_has_a_limit(self):
+        r = Rig().stay(5)
+        self.assertEqual(r.step(298, a=no("hold_expired")).state, "held")
+        self.assertEqual((r.step(2, a=no("hold_expired")).state, r.kinds()[-1]), ("free", ("leave", "limit")))
+        r = Rig().stay(5)
+        self.assertEqual(r.step(400, a=yes(r.now, held=True, left=9)).state, "held")                       # its own hold is never cut
+        self.assertEqual((r.step(1, a=no("hold_expired")).state, r.kinds()), ("free", [("enter", ""), ("leave", "limit")]))
+
+    def test_somebody_seen_walking_out_leaves_as_ever(self):
+        r = Rig().stay()
+        self.assertEqual((r.step(a=no("edge")).state, r.kinds()[-1]), ("free", ("leave", "edge")))
+        self.assertEqual(r.events[-1].due_ms - r.events[-1].at_ms, 20_000)
+        r = Rig().stay(cover=("a", "b"))
+        r.step(a=yes(r.now), b=yes(r.now))
+        z = r.step(a=no("edge"), b=yes(r.now, held=True, left=15))                                         # the other one has only lost them
+        self.assertTrue(z.moved)
+        self.assertEqual((r.step(20, a=no("edge"), b=no("hold_expired")).state, r.kinds()[-1]), ("free", ("leave", "moved")))
+
+    def test_a_stay_survives_a_short_silence_only(self):
+        for secs, state in ((15, "held"), (40, "free")):
+            r = Rig().stay()
+            r.step(600, a=no("hold_expired"))
+            self.assertEqual(r.step(1, a=GONE).state, "unavailable")
+            self.assertEqual((r.step(secs, a=no("hold_expired")).state, r.kinds()), (state, [("enter", "")]))
+
+    def test_switching_the_rule_off_ends_the_stay(self):
+        r = Rig().stay()
+        r.step(600, a=no("hold_expired"))
+        r.f.configure([Z], {"m0001": ("a",)}, {"m0001": 20})
+        self.assertEqual((r.step(a=no("hold_expired")).state, r.kinds()[-1]), ("free", ("leave", "hold_expired")))
 
     def test_a_sensor_without_positions_counts_one(self):
         r = Rig()

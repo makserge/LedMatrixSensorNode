@@ -1,7 +1,7 @@
 // The map document in the page (part C). Pure. Inside the page lengths are fractions of a centimetre; cleaned() makes what the app takes.
 import { bbox, floorReader, inPoly, inSector, isSimple } from "./geom.js";
 
-const LIMITS = { sources: 16, zones: 48, rooms: 48, corners: 24, steps: 20, conditions: 5, name: 48, leaveMin: 3, leaveMax: 900, waitMax: 21600,
+const LIMITS = { sources: 16, zones: 48, rooms: 48, corners: 24, steps: 20, conditions: 5, name: 48, leaveMin: 3, leaveMax: 900, stayMin: 5, stayMax: 720, waitMax: 21600,
   lossMax: 1440, marginMin: -50, marginMax: 100 };
 const PREFIX = /^[A-Za-z0-9_/-]{1,64}$/;
 
@@ -69,6 +69,8 @@ const newSource = (doc, found, x, y, heading) => ({ id: freshId(doc.sources), ty
   node_prefix: found.node_prefix, attached: !!found.attached, enabled: true,
   pose: { x_cm: x, y_cm: y, heading_deg: heading, heading_mode: "auto", mirror: false, mirror_mode: "auto" }, range_cm: 600, fov_deg: 120 });
 
+const given = (o, k) => (o[k] === null || o[k] === undefined ? {} : { [k]: Math.round(o[k]) });         // left out when it is not known
+
 // What goes to the server: known keys in a fixed order, whole centimetres.
 function cleaned(doc, floor) {
   if (!doc) return null;
@@ -79,9 +81,10 @@ function cleaned(doc, floor) {
     floor,
     sources: doc.sources.map((s) => ({ id: s.id, type: s.type, name: s.name, node_prefix: s.node_prefix, attached: s.attached, enabled: s.enabled,
       pose: { x_cm: r(s.pose.x_cm), y_cm: r(s.pose.y_cm), heading_deg: ((r(s.pose.heading_deg) % 360) + 360) % 360, heading_mode: s.pose.heading_mode,
-        mirror: s.pose.mirror, mirror_mode: s.pose.mirror_mode }, range_cm: r(s.range_cm), fov_deg: r(s.fov_deg) })),
+        mirror: s.pose.mirror, mirror_mode: s.pose.mirror_mode, ...given(s.pose, "height_cm"), ...given(s.pose, "tilt_deg") }, range_cm: r(s.range_cm), fov_deg: r(s.fov_deg),
+      ...(s.beam2 ? { beam2: { turn_deg: r(s.beam2.turn_deg), range_cm: r(s.beam2.range_cm), fov_deg: r(s.beam2.fov_deg) } } : {}) })),
     zones: doc.zones.map((z) => ({ id: z.id, name: z.name, poly_cm: z.poly_cm.map((p) => p.map(r)), count_passers: z.count_passers, margin_cm: z.margin_cm,
-      sources: z.sources, enter: list(z.enter), leave: { after_s: z.leave.after_s, after_mode: z.leave.after_mode, ...list(z.leave) },
+      sources: z.sources, enter: list(z.enter), leave: { after_s: z.leave.after_s, after_mode: z.leave.after_mode, ...list(z.leave), ...given(z.leave, "stay_min") },
       on_sensor_loss: z.on_sensor_loss })) };
 }
 
@@ -100,6 +103,8 @@ function check(doc, floorTooLarge) {
     if (!z.name.trim()) bad(at + "/name", "Give this zone a name.");
     if (!isSimple(z.poly_cm)) bad(at + "/poly_cm", "The outline of \u201c" + z.name + "\u201d crosses itself. Move a corner.");
     if (!(z.leave.after_s >= LIMITS.leaveMin && z.leave.after_s <= LIMITS.leaveMax)) bad(at + "/leave/after_s", "The time after leaving must be from 3 seconds to 15 minutes.");
+    const stay = z.leave.stay_min;
+    if (stay !== null && stay !== undefined && !(stay >= LIMITS.stayMin && stay <= LIMITS.stayMax)) bad(at + "/leave/stay_min", "The longest stay without being seen must be from 5 minutes to 12 hours.");
     if (!(z.margin_cm >= LIMITS.marginMin && z.margin_cm <= LIMITS.marginMax)) bad(at + "/margin_cm", "The tolerance at the edge must be from -50 to 100 cm.");
     const l = z.on_sensor_loss;
     if (l.mode === "run_leave" && !(l.after_min >= 1 && l.after_min <= LIMITS.lossMax)) bad(at + "/on_sensor_loss/after_min", "The time without a sensor must be from 1 minute to 24 hours.");
@@ -109,6 +114,12 @@ function check(doc, floorTooLarge) {
     const at = "sources/" + i;
     if (!s.name.trim()) bad(at + "/name", "Give this sensor a name.");
     if (!(s.pose.heading_deg >= -360 && s.pose.heading_deg <= 720)) bad(at + "/pose/heading_deg", "The direction must be a number from 0 to 359.");
+    if (Number.isNaN(s.pose.x_cm) || Number.isNaN(s.pose.y_cm)) bad(at + "/pose", "The distance from the wall must be a number of centimetres.");
+    if (s.pose.height_cm !== null && s.pose.height_cm !== undefined && !(s.pose.height_cm >= 0 && s.pose.height_cm <= 500)) bad(at + "/pose/height_cm", "The height must be from 0 to 500 cm.");
+    if (s.pose.tilt_deg !== null && s.pose.tilt_deg !== undefined && !(s.pose.tilt_deg >= -90 && s.pose.tilt_deg <= 90)) bad(at + "/pose/tilt_deg", "The tilt must be from -90 to 90 degrees.");
+    if (s.beam2 && !(s.beam2.turn_deg >= -180 && s.beam2.turn_deg <= 180)) bad(at + "/beam2/turn_deg", "The turn of the LD2412 must be from -180 to 180 degrees.");
+    if (s.beam2 && !(s.beam2.range_cm >= 50 && s.beam2.range_cm <= 2000)) bad(at + "/beam2/range_cm", "The range of the LD2412 must be from 0.5 to 20 m.");
+    if (s.beam2 && !(s.beam2.fov_deg >= 10 && s.beam2.fov_deg <= 360)) bad(at + "/beam2/fov_deg", "The field of view of the LD2412 must be from 10 to 360 degrees.");
     if (!(s.range_cm >= 50 && s.range_cm <= 2000)) bad(at + "/range_cm", "The range must be from 0.5 to 20 m.");
     if (!(s.fov_deg >= 10 && s.fov_deg <= 360)) bad(at + "/fov_deg", "The field of view must be from 10 to 360 degrees.");
   });

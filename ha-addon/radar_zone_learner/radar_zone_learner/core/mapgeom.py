@@ -5,6 +5,9 @@ The page (part C) has the same two pose transforms in ``editor_assets/geom.js``.
 Pose: ``{"x_cm", "y_cm", "heading_deg", "mirror"}``. ``heading_deg`` 0 = the radar looks up on the picture, 90 = to the right, 180 =
 down, 270 = to the left. Not mirrored: the radar's +x is at the *left* hand of somebody who stands at the radar and looks where it
 looks (that is how the prototype the owner tried draws it; its ``angle`` is ``heading - 180``).
+
+Optional: ``height_cm`` (over the floor) and ``tilt_deg`` (0 = level, 90 = straight down). A radar measures the slanted way to a body, so with a
+height the distance *along the floor* is worked out from it. The tilt changes no position, only what the radar can see: the page tells that.
 """
 from __future__ import annotations
 
@@ -17,8 +20,29 @@ from typing import Optional
 from .grids import GridGeom
 
 
+BODY_CM = 100                        # what a radar sees of a person is mostly the trunk, about this high over the floor
+
+
+def drop_m(pose: dict) -> float:
+    """How far the radar hangs above (or below) the trunk of a person; 0 when the height is not known."""
+    h = pose.get("height_cm")
+    return 0.0 if h is None else abs(h - BODY_CM) / 100.0
+
+
+def along_floor(drop: float, y_m: float) -> float:
+    """The slanted distance ahead -> the one along the floor. Nearer than the drop is right below the radar."""
+    return y_m if not drop or y_m < 0 else math.sqrt(max(0.0, y_m * y_m - drop * drop))
+
+
+def level(pose: dict, cells: list) -> list:
+    """[[x_cm, y_cm, value], ...] of the radar, along the floor."""
+    d = drop_m(pose)
+    return [[x, 100.0 * along_floor(d, y / 100.0), v] for x, y, v in cells] if d else cells
+
+
 def to_map(pose: dict, x_m: float, y_m: float) -> tuple:
     """Radar metres -> map centimetres."""
+    y_m = along_floor(drop_m(pose), y_m)
     h = math.radians(pose["heading_deg"])
     s, c = math.sin(h), math.cos(h)
     u = -x_m if pose["mirror"] else x_m
@@ -31,7 +55,8 @@ def to_radar(pose: dict, x_cm: float, y_cm: float) -> tuple:
     s, c = math.sin(h), math.cos(h)
     dx, dy = (x_cm - pose["x_cm"]) / 100.0, (y_cm - pose["y_cm"]) / 100.0
     u = -dx * c - dy * s
-    return (-u if pose["mirror"] else u), dx * s - dy * c
+    d, y = drop_m(pose), dx * s - dy * c
+    return (-u if pose["mirror"] else u), math.hypot(y, d) if d and y >= 0 else y
 
 
 SCALE_TOLERANCE = 0.15
@@ -108,6 +133,19 @@ def point_in_poly(x: float, y: float, poly: list) -> bool:
     return inside
 
 
+def outside_by(x: float, y: float, poly: list, margin: float) -> bool:
+    """Outside the outline and at least ``margin`` centimetres away from it."""
+    if point_in_poly(x, y, poly):
+        return False
+    for (ax, ay), (bx, by) in zip(poly, poly[1:] + poly[:1]):
+        dx, dy = bx - ax, by - ay
+        n = dx * dx + dy * dy
+        k = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / n)) if n else 0.0
+        if math.hypot(x - ax - k * dx, y - ay - k * dy) < margin:
+            return False
+    return True
+
+
 def in_sector(pose: dict, range_cm: float, fov_deg: float, x_cm: float, y_cm: float) -> bool:
     x, y = to_radar(pose, x_cm, y_cm)
     return math.hypot(x, y) * 100.0 <= range_cm and abs(math.degrees(math.atan2(x, y))) <= fov_deg / 2.0
@@ -149,6 +187,13 @@ def cover_share(poly_cm: list, sector: list) -> float:
 def zone_cells(poly_cm: list, pose: dict, geom: GridGeom) -> frozenset:
     """The radar grid cells of a map zone: transformed to the radar's frame and rasterised. A cell belongs to the zone when its
     middle does; a zone too small or too narrow for that gets the cells its points fall into."""
+    if drop_m(pose):                                     # straight edges on the map are curved for the radar: ask the map for every cell
+        out = [j * geom.nx + i for j in range(geom.ny) for i in range(geom.nx)
+               if point_in_poly(*to_map(pose, geom.x0 + (i + 0.5) * geom.cell, geom.y0 + (j + 0.5) * geom.cell), poly_cm)]
+        if not out:
+            pts = (to_radar(pose, x, y) for x, y in _samples(poly_cm, 25.0 * geom.cell))
+            out = [c for c in (geom.cell_of(x, y) for x, y in pts) if c >= 0]
+        return frozenset(out)
     poly = [to_radar(pose, x, y) for x, y in poly_cm]
     xs, ys = [p[0] for p in poly], [p[1] for p in poly]
     i0 = max(0, int(math.floor((min(xs) - geom.x0) / geom.cell)))

@@ -12,6 +12,7 @@ from . import topics_map as M
 from .discovery import _device_learner, _dumps, _origin
 
 SWITCH_UID = "radar_zones_map_actions"
+LIVE_UID = "radar_zones_map_live"
 
 
 def zone_uid(zid: str) -> str:
@@ -64,6 +65,14 @@ def map_messages(topics, doc: dict, ids=None) -> list:
         "name": "Zone actions", "unique_id": SWITCH_UID, "default_entity_id": "switch." + SWITCH_UID, "state_topic": M.ACTIONS_STATE,
         "command_topic": M.ACTIONS_SET, "payload_on": "ON", "payload_off": "OFF", "qos": 1, "retain": False, "icon": "mdi:play-pause",
         "availability_topic": topics.learner_status, "device": _device_learner(), "origin": _origin()})))
+    tail = {"entity_category": "diagnostic", "availability_topic": topics.learner_status, "device": _device_learner(), "origin": _origin()}
+    out.append((topics.discovery("switch", LIVE_UID), _dumps({
+        "name": "Map live data", "unique_id": LIVE_UID, "default_entity_id": "switch." + LIVE_UID, "state_topic": M.LIVE_STATE,
+        "command_topic": M.LIVE_SET, "payload_on": "ON", "payload_off": "OFF", "qos": 1, "retain": False, "icon": "mdi:map-marker-path",
+        **{**tail, "entity_category": "config"}})))
+    out.append((topics.discovery("sensor", LIVE_UID + "_data"), _dumps({
+        "name": "Map live data", "unique_id": LIVE_UID + "_data", "default_entity_id": "sensor." + LIVE_UID + "_data", "state_topic": M.LIVE_STATE,
+        "json_attributes_topic": M.LIVE_DATA, "icon": "mdi:map-marker-path", **tail})))
     return out
 
 
@@ -78,4 +87,5 @@ def removal_messages(topics, zids) -> list:
 
 
 def switch_removal(topics) -> list:
-    return [(topics.discovery("switch", SWITCH_UID), b"", False), (M.ACTIONS_STATE, b"", True)]
+    return [(topics.discovery("switch", SWITCH_UID), b"", False), (M.ACTIONS_STATE, b"", True), (topics.discovery("switch", LIVE_UID), b"", False),
+            (topics.discovery("sensor", LIVE_UID + "_data"), b"", False), (M.LIVE_STATE, b"", True), (M.LIVE_DATA, b"", True)]

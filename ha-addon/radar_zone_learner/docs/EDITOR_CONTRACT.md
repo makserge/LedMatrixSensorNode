@@ -109,9 +109,11 @@ the one in force, and while the owner drags, the one being dragged.
 - `floor` `{cell_cm: 10, w, h, bits_b64}` or `null` (a photo of a plan: no direction from walking). Row by row; cell `i` = bit `i & 7`,
   least significant first, of byte `i >> 3`. The page makes it from the picture.
 - `sources[]` `{id: "s1"|"new1", type, name, node_prefix, attached, enabled, pose: {x_cm, y_cm, heading_deg, heading_mode:
-  "auto"|"hand", mirror, mirror_mode: "auto"|"hand"}, range_cm, fov_deg}`. At most one is `attached`: the learner's own radar.
+  "auto"|"hand", mirror, mirror_mode: "auto"|"hand", height_cm?, tilt_deg?}, range_cm, fov_deg, beam2?: {turn_deg, range_cm, fov_deg}}`. At most one is
+  `attached`: the learner's own radar. The keys with `?` (0.15.0) are left out when not known; `api/live` then has `sources[].beam2` `{state, moving_cm, still_cm}`.
 - `zones[]` `{id: "m0001"|"new1", name, poly_cm, count_passers, margin_cm, sources: "auto"|[ids], enter, leave, on_sensor_loss}`.
-  - `enter` `{conditions, steps}`; `leave` `{after_s, after_mode: "auto"|"fixed", conditions, steps}`. Empty lists are normal: such a
+  - `enter` `{conditions, steps}`; `leave` `{after_s, after_mode: "auto"|"fixed", conditions, steps, stay_min?}`. `stay_min` (0.15.0, 5..720, left out
+    when off): the zone stays occupied after the last sighting until somebody walks away from it, from inside or `STAY_NEAR_CM` around it (then `after_s` runs) or that many minutes are over; `Fusion` does it. Empty lists are normal: such a
     zone is a sensor only.
   - `on_sensor_loss` `{mode: "nothing"}` or `{mode: "run_leave", after_min}`.
   - step: `{action: "domain.service", target: {entity_id: [], device_id: [], area_id: []}, data: {}}` (empty target keys left out) or
@@ -171,6 +173,7 @@ Home Assistant not reachable: a changed list of actions is an error (`no_catalog
 `MapLayer._map_tick` and `_set_doc` contain the calls and their order; `mapports.py` says what each means. In short, once a second on the
 worker: spells and tracks -> learning; `MapZoneEvent`s -> actions, then learning; `actions.tick(now, {zone: ZoneNow})`; `learning.tick`.
 
+- A leave by `stay_min` has `via` "moved" or "limit" and `due_ms` = `at_ms`: the delay was waited before.
 - `MapZoneEvent.due_ms` already contains the leave delay; B never adds it again. B starts the list at `due_ms` and cancels it when the
   opposite event comes, waits included.
 - There is no event for a change from or to `unavailable`, `no_sensor`, `starting`. B sees them in `tick` and does everything about

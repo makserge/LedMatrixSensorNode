@@ -19,6 +19,8 @@ POSE_VECTORS = (
     ({**_P, "heading_deg": 270, "mirror": False}, (1.0, 2.0), (-100.0, 300.0)),
     ({**_P, "heading_deg": 90, "mirror": True}, (1.0, 2.0), (300.0, 300.0)),
     ({**_P, "heading_deg": 180, "mirror": True}, (1.0, 2.0), (0.0, 400.0)),
+    ({**_P, "heading_deg": 0, "mirror": False, "height_cm": 220, "tilt_deg": 45}, (1.0, 2.0), (0.0, 40.0)),      # 1.2 m above the trunk: 1.6 m along the floor
+    ({**_P, "heading_deg": 90, "mirror": True, "height_cm": 100}, (1.0, 2.0), (300.0, 300.0)),                    # as high as the trunk: nothing to correct
 )
 
 ROOMS = (("r1", "Living room", (20, 20, 340, 260), 6.4, 4.8), ("r2", "Bedroom", (340, 20, 620, 220), None, None),

@@ -1,7 +1,7 @@
 // The map: picture, sensors, zones, people, and every gesture on it (part C). Mouse and touch alike: a tap acts, a drag on a handle moves
 // it, a drag on the empty map or two fingers move the map, two fingers or the wheel zoom.
 import { h } from "./ui.js";
-import { bbox, labelPoint, radarMatrix, sectorPoly, toMap } from "./geom.js";
+import { alongFloor, bbox, dropM, labelPoint, radarMatrix, sectorPoly, toMap } from "./geom.js";
 
 const pts = (poly, k) => poly.map((p) => (p[0] * k).toFixed(1) + "," + (p[1] * k).toFixed(1)).join(" ");
 const HEAT = [3, 15, 60, 240, 900, 3600];
@@ -155,10 +155,16 @@ class MapView {
     if (o.picture) scene.push(h("image", { href: o.picture, x: 0, y: 0, width: o.w, height: o.h, preserveAspectRatio: "none" }));
     if (o.grid) scene.push(h("path", { class: "grid", d: grid(o.box, o.grid), ...wide(1) }));
     (o.rooms || []).forEach((r) => scene.push(this.room(r, o, u, text, wide, circle)));
-    (o.heats || []).forEach((q) => scene.push(h("g", { transform: radarMatrix(q.pose, k), class: "heat" }, this.heat(q.data))));
+    (o.heats || []).forEach((q) => scene.push(h("g", { transform: radarMatrix(q.pose, k), class: "heat" }, this.heat(q.data, dropM(q.pose)))));
     (o.sources || []).forEach((s) => {
       const p = s.pose, poly = s.sector && s.sector.length ? s.sector : sectorPoly(p, s.range_cm, s.fov_deg);
       scene.push(h("polygon", { points: pts(poly, k), class: "sector " + s.cls, ...wide(1), "stroke-dasharray": s.cls === "bad" ? 6 * u + " " + 5 * u : null }));
+      if (s.beam2) scene.push(h("polygon", { points: pts(sectorPoly({ ...p, heading_deg: p.heading_deg + s.beam2.turn_deg }, s.beam2.range_cm, s.beam2.fov_deg), k), class: "sector beam2", ...wide(2),
+        "stroke-dasharray": 10 * u + " " + 6 * u }));
+      for (const [key, cls] of s.beam2 && s.beam2.seen ? [["moving_cm", "moving"], ["still_cm", "still"]] : []) {
+        const d = s.beam2.seen[key];
+        if (d) scene.push(h("polyline", { points: pts(sectorPoly({ ...p, heading_deg: p.heading_deg + s.beam2.turn_deg }, d, s.beam2.fov_deg).slice(1), k), class: "arc2 " + cls, ...wide(5), "stroke-dasharray": cls === "still" ? 2 * u + " " + 7 * u : null }));
+      }
     });
     (o.ignore || []).forEach((c) => {
       const p = toMap(c.pose, c.x_m, c.y_m);
@@ -266,17 +272,18 @@ class MapView {
       ...spots.flatMap(([n, x, y]) => [circle(x, y, 10, "corner"), circle(x, y, 24, "grab", { "data-hit": "crop:" + n, ...wide(0) })])];
   }
 
-  heat(data) {
-    if (!this.heatPaths.has(data)) {
+  heat(data, drop) {
+    const have = this.heatPaths.get(data), floor = (y) => (drop ? 100 * alongFloor(drop, y / 100) : y);
+    if (!have || have.drop !== drop) {
       const step = data.cell_cm, d = HEAT.map(() => "");
       for (const [x, y, s] of data.cells) {
         let i = -1;
         while (i + 1 < HEAT.length && s >= HEAT[i + 1]) i++;
-        if (i >= 0) d[i] += "M" + (x - step / 2) + " " + (y - step / 2) + "h" + step + "v" + step + "h" + -step + "z";
+        if (i >= 0) d[i] += "M" + (x - step / 2) + " " + +floor(y - step / 2).toFixed(1) + "h" + step + "V" + +floor(y + step / 2).toFixed(1) + "h" + -step + "z";
       }
-      this.heatPaths.set(data, d.map((p, i) => p && h("path", { d: p, "fill-opacity": (0.12 + 0.1 * i).toFixed(2) })).filter(Boolean));
+      this.heatPaths.set(data, { drop, paths: d.map((p, i) => p && h("path", { d: p, "fill-opacity": (0.12 + 0.1 * i).toFixed(2) })).filter(Boolean) });
     }
-    return this.heatPaths.get(data);
+    return this.heatPaths.get(data).paths;
   }
 }
 

@@ -212,6 +212,46 @@ class FlatTest(FlatRig, unittest.TestCase):
     def tearDown(self):
         self.assertEqual((self.svc.shell_errors, self.svc.core_errors, getattr(self.learner, "tap_errors", 0)), (0, 0, 0))
 
+    def test_the_live_data_is_off_until_it_is_switched_on(self):
+        def change(d):
+            d["sources"][0]["beam2"] = {"turn_deg": 45, "range_cm": 300, "fov_deg": 150}
+        self.start_flat(change)
+        state, data, prefix = "radar_zones/map/live", "radar_zones/map/live/data", self.settings.node_prefix
+        self.enter(walk(*SIT, stay=60))
+        self.run_s(5)
+        self.assertEqual((self.mqtt_last(state), self.mqtt_last(data)), ("OFF", "{}"))
+        self.client.fire_message(state + "/set", b"ON", retain=True)                   # an old command means nothing
+        self.run_s(1)
+        self.assertEqual(self.mqtt_last(state), "OFF")
+        self.client.fire_message(state + "/set", b"ON")
+        report = b'{"state":2,"moving_cm":90,"moving_energy":0,"still_cm":150,"still_energy":40,"distance_cm":150}'
+        self.client.fire_message(prefix + "/radar/ld2412/data", report)
+        self.run_s(1)
+        got = json.loads(self.mqtt_last(data))
+        self.assertEqual(self.mqtt_last(state), "ON")
+        self.assertEqual(got["sensors"][0]["beam2"], {"turn_deg": 45, "range_cm": 300, "fov_deg": 150, "state": 2, "moving_cm": None, "still_cm": 150})
+        self.assertNotIn("beam2", got["sensors"][1])
+        self.assertEqual((len(got["people"]), got["zones"][0]["name"], got["zones"][0]["state"]), (1, "Sofa", "occupied"))
+        self.assertEqual(self.api.live()["sources"][0]["beam2"]["still_cm"], 150)
+        self.client.fire_message(prefix + "/radar/ld2412/data", b"rubbish")
+        self.run_s(5)                                                                  # the board says nothing more
+        self.assertIsNone(json.loads(self.mqtt_last(data))["sensors"][0]["beam2"]["state"])
+        self.client.fire_message(state + "/set", b"OFF")
+        self.run_s(1)
+        self.assertEqual((self.mqtt_last(state), self.mqtt_last(data)), ("OFF", "{}"))
+
+    def test_a_height_moves_people_and_zones_alike(self):
+        def change(d):
+            for s in d["sources"]:
+                s["pose"].update(height_cm=230, tilt_deg=30)
+        self.start_flat(change)
+        self.enter(walk(*SIT, stay=30))
+        self.run_s(8)
+        self.assertEqual(self.zone()["state"], "occupied")
+        p = self.api.live()["people"]
+        self.assertEqual(len(p), 1)                                                    # both radars put them at the same spot
+        self.assertLess(math.hypot(p[0]["x_cm"] - 300, p[0]["y_cm"] - 215), 25)
+
     def test_overlap_is_one_person_and_two_are_two(self):
         self.start_flat()
         self.assertEqual([s["state"] for s in self.api.live()["sources"]], ["live", "live"], self.api.live()["sources"])
@@ -259,6 +299,29 @@ class FlatTest(FlatRig, unittest.TestCase):
         self.run_s(25)
         self.assertEqual((self.zone()["state"], self.act.events[-1].via), ("free", "hold_expired"))
         self.assertEqual(self.act.events[-1].due_ms, self.act.events[-1].at_ms)
+
+    def test_a_zone_that_stays_on_until_somebody_walks_away(self):
+        def change(d):
+            d["zones"][0]["leave"]["stay_min"] = 30
+        self.start_flat(change)
+        self.enter(walk(*SIT, stay=10))                              # sits down and is lost
+        self.run_s(120)
+        z = self.zone()
+        self.assertEqual((z["state"], self.kinds()), ("held", ["enter"]))
+        self.assertIn("until somebody walks away from it", z["why"])
+        self.enter(walk((560, 330), (560, 330.1), stay=30))          # a dot that stands still elsewhere is nobody who walks
+        self.run_s(45)
+        self.assertEqual((self.zone()["state"], self.kinds()), ("held", ["enter"]))
+        self.enter(walk((600, 480), (600, 180)))                     # walks past: comes from afar
+        self.run_s(40)
+        self.assertEqual((self.zone()["state"], self.kinds()), ("held", ["enter"]))
+        self.enter(walk((480, 250), (640, 480)))                     # the first sighting is 60 cm from the zone, and away from it
+        self.run_s(4)
+        self.assertIn("somebody has walked away from it since", self.zone()["why"])
+        self.run_s(25)
+        e = self.act.events[-1]
+        self.assertEqual((self.zone()["state"], e.kind, e.via, e.due_ms - e.at_ms), ("free", "leave", "moved", 0))
+        self.assertIn("saw somebody walk away from it", str(self.api.live()["activity"]))
 
     def test_a_silent_radar_neither_clears_nor_holds(self):
         self.start_flat()

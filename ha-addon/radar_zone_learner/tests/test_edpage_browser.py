@@ -1,5 +1,6 @@
 """The page in headless Chrome against the made-up server, at 1120 px with a mouse and at 390 px with a finger. Skipped without Chrome."""
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -11,6 +12,7 @@ from tests.editor_browser.chrome import Browser, NoAnswer, find_chrome
 from tests.editor_browser.server import Server
 
 CHROME = find_chrome()
+SHOTS = os.environ.get("RZL_SHOTS")                          # a folder: some tests leave a picture there
 DESK, PHONE = (1120, 720, False), (390, 800, True)
 SOFA = [[60, 50], [210, 50], [210, 125], [60, 125]]          # picture pixels of the zone in the fixture
 
@@ -737,6 +739,27 @@ class DevicesTest(PageCase):
         p.click("Save")
         p.until("document.querySelector('[data-device]')?.innerText.includes('Home Assistant has no such action.')")
 
+    def test_stay_on_until_somebody_walks_away(self):
+        TICK = "[...document.querySelectorAll('label.tick')].find(e => e.innerText.includes('Stay on until somebody walks away from it')).querySelector('input')"
+        LIMIT = "input[aria-label='Longest stay without being seen, minutes']"
+        for size in (DESK, PHONE):
+            p = self.open(size, prepare=rich_home)
+            self.table()
+            self.assertEqual(p.js("[%s.checked, !!document.querySelector(\"%s\")]" % (TICK, LIMIT)), [False, False])
+            p.js(TICK + ".click()")
+            p.until("document.querySelector(\"%s\")?.value === '120'" % LIMIT)
+            p.type(LIMIT, "90")
+            self.fits()
+            if SHOTS:
+                p.js(TICK + ".scrollIntoView({block: 'center'})")
+                p.shot(SHOTS + "/stay_%d.png" % size[0])
+            p.click("Save")
+            z = self.sent()["zones"]
+            self.assertEqual((z[2]["leave"]["stay_min"], "stay_min" in z[0]["leave"]), (90, False))
+            p.see("Saved.")
+            p.js(TICK + ".click()")
+            p.until("!document.querySelector(\"%s\")" % LIMIT)
+
     def test_a_new_zone_keeps_its_open_parts_when_it_gets_its_id(self):
         p = self.open(prepare=rich_home)
         self.tab("Zones")
@@ -981,7 +1004,7 @@ class ZonesTest(PageCase):
         p.type(".inp.title", "Desk")
         p.type("input[aria-label='Time after leaving']", "1,5")
         p.click("More", ".side")
-        p.click_css(".side .tick input")
+        p.js("[...document.querySelectorAll('.side .tick')].find(e => e.innerText.includes('Do not count people who only walk through')).querySelector('input').click()")
         p.choose(".side details select", "run_leave")
         p.type("input[aria-label='Minutes without a sensor']", "20")
         p.click("Choose")
@@ -1061,6 +1084,35 @@ class SensorsTest(PageCase):
         self.assertIn(s["pose"]["heading_deg"], (359, 0, 1))
         self.assertEqual((s["pose"]["mirror"], s["pose"]["mirror_mode"], s["pose"]["heading_mode"]), (True, "hand", "auto"))
         self.assertEqual([x["pose"] for x in self.srv.map.saved[0]["map"]["sources"][:2]], [x["pose"] for x in F.example_map()["sources"]])
+
+    def test_the_exact_place_the_height_and_the_second_beam(self):
+        def live(srv):
+            now = srv.map.live()["sources"]
+            now[0]["beam2"] = {"state": 3, "moving_cm": 120, "still_cm": 210}
+            srv.map.live_patch = {"sources": now}
+        for size in (DESK, PHONE):
+            p = self.open(size, prepare=live)
+            self.tab("Sensors")
+            p.click("Living room radar")
+            room = F.example_map()["rooms"][0]["box_px"]
+            for label, text in (("From the left wall, cm", "120"), ("From the upper wall, cm", "35")):
+                p.type("input[aria-label='%s']" % label, text)
+            for words, text in (("Height over the floor, cm", "70"), ("Tilt down, \u00b0", "45")):
+                p.js("[...document.querySelectorAll('label')].find(e => e.innerText.trim().startsWith(%s)).querySelector('input').id = 'here'" % json.dumps(words))
+                p.type("#here", text)
+                p.js("document.querySelector('#here').removeAttribute('id')")
+            p.see("it looks past the body of a person")
+            p.js("[...document.querySelectorAll('label')].find(e => e.innerText.includes('Show the beam of the LD2412')).querySelector('input').click()")
+            p.see("moving at 1.2 m, still at 2.1 m")
+            self.assertEqual(p.js("[document.querySelectorAll('.beam2').length, document.querySelectorAll('.arc2').length]"), [1, 2])
+            self.fits()
+            p.click("Save")
+            s = self.sent()["sources"][0]
+            self.assertEqual((s["pose"]["x_cm"], s["pose"]["y_cm"], s["pose"]["height_cm"], s["pose"]["tilt_deg"]), (room[0] * 2 + 120, room[1] * 2 + 35, 70, 45))
+            self.assertEqual(s["beam2"], {"turn_deg": 45, "range_cm": 300, "fov_deg": 150})
+            if SHOTS:
+                p.js("document.querySelector('.beam2') && 1")
+                p.shot(SHOTS + "/sensor_%d.png" % size[0])
 
     def test_a_ring_turned_later_is_by_hand(self):
         def auto(srv):

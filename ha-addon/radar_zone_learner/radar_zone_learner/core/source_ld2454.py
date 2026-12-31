@@ -42,6 +42,7 @@ WALK_MPS, WALK_M = 0.5, 1.0
 STEP_MS = 250                        # positions of a track are kept this often
 OUT_MS = 3000
 MAX_QUICK_BYTES = 256
+SECOND_MS = 3500                     # the second radar of a node reports once a second
 
 
 class Tap:
@@ -226,7 +227,7 @@ class RadarUnit:
 
 class _Path:
     """What is remembered of one confirmed track for its summary."""
-    __slots__ = ("tid", "start", "last", "pts", "recent", "edge", "walked", "unseen")
+    __slots__ = ("tid", "start", "last", "pts", "recent", "edge", "walked", "unseen", "walk")
 
     def __init__(self, tid: int, dev: int, edge: bool) -> None:
         self.tid = tid
@@ -237,6 +238,7 @@ class _Path:
         self.edge = edge
         self.walked = False
         self.unseen = 0
+        self.walk = None                     # (x, y) where the present walk began, None: not walking
 
 
 def stays_of(bh, obs) -> dict:
@@ -266,6 +268,17 @@ def _zid(mid: str) -> str:
 
 def _whole(value: object, lo: int, hi: int) -> bool:
     return type(value) is int and lo <= value <= hi
+
+
+def _second(payload: object, ms: int) -> Optional[tuple]:
+    """(ms, state, moving cm, still cm) of a report of the LD2412, or None. ``state``: 1 moving, 2 still, 3 both, 0 nobody."""
+    try:
+        m = json.loads(bytes(payload).decode("utf-8"))
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if not isinstance(m, dict) or not _whole(m.get("state"), 0, 3) or not all(_whole(m.get(k), 0, 65535) for k in ("moving_cm", "still_cm")):
+        return None
+    return ms, m["state"], m["moving_cm"], m["still_cm"]
 
 
 def _quick(payload: object) -> Optional[dict]:
@@ -321,6 +334,7 @@ class Ld2454Source(Tap):
         self._hits: dict = {}                # track id -> its kept detections (dev ms) of the last SIGHT_WINDOW_MS, confirmed or not
         self._batch: dict = {}               # track id -> (dev ms, x m, y m, hits) of the batch that is running or has just ended
         self._batch_end = 0
+        self._second: Optional[tuple] = None             # (wall ms, state, moving cm, still cm) of the LD2412 on the same board
         self._quick_last: Optional[tuple] = None         # (boot id, n) of the last quick message
 
     # ------------------------------------------------------------ configuration
@@ -365,15 +379,24 @@ class Ld2454Source(Tap):
         self._vote()
 
     def topics(self) -> tuple:
-        if self.attached or self.cfg is None or not self.cfg["enabled"]:
+        if self.cfg is None or not self.cfg["enabled"]:
             return ()
         p = self.cfg["node_prefix"]
-        return (ExtraTopic(p + "/radar/ld2454/frames", self.id, "frames", 0, MAX_PAYLOAD_BYTES),
+        second = (ExtraTopic(p + "/radar/ld2412/data", self.id, "second", 0, MAX_QUICK_BYTES),) if self.cfg.get("beam2") else ()
+        if self.attached:
+            return second
+        return second + (ExtraTopic(p + "/radar/ld2454/frames", self.id, "frames", 0, MAX_PAYLOAD_BYTES),
                 ExtraTopic(p + "/sensors/status", self.id, "status", 1, 64))
 
     # ------------------------------------------------------------ input
     def on_message(self, msg, now_ms: int) -> None:
-        if self.unit is None or self.cfg is None or not self.cfg["enabled"]:
+        if self.cfg is None or not self.cfg["enabled"]:
+            return
+        if msg.channel == "second":
+            if not msg.retain:
+                self._second = _second(msg.payload, msg.recv_ms) or self._second
+            return
+        if self.unit is None:
             return
         self._now = max(self._now, now_ms)
         if msg.channel == "frames":
@@ -460,12 +483,13 @@ class Ld2454Source(Tap):
             q.append((dev, t.x, t.y))
             while dev - q[0][0] > OUT_MS:
                 q.popleft()
-            if not p.walked:
-                for d0, x0, y0 in q:
-                    m = math.hypot(t.x - x0, t.y - y0)
-                    if m >= WALK_M and m >= WALK_MPS * (dev - d0) / 1000.0:
-                        p.walked = True
-                        break
+            for d0, x0, y0 in q:
+                m = math.hypot(t.x - x0, t.y - y0)
+                if m >= WALK_M and m >= WALK_MPS * (dev - d0) / 1000.0:
+                    p.walked, p.walk = True, p.walk or (x0, y0)
+                    break
+            else:
+                p.walk = None
         if not p.pts or dev - p.start >= 1000 * len(p.pts):
             p.pts.append((t.x, t.y))
         p.last = dev
@@ -539,6 +563,15 @@ class Ld2454Source(Tap):
         """Did the last batch come from a radar that was on? A node that went silent then is not a radar that was switched off."""
         return self._seen_ms is not None and self.obs is not None and self._seen_ms == self.obs.last_frames_ms
 
+    def second(self, now_ms: int) -> Optional[dict]:
+        """What the LD2412 of the board says: is somebody there, and how far away (None: it does not say). For the map only."""
+        if self.cfg is None or not self.cfg["enabled"] or not self.cfg.get("beam2"):
+            return None
+        if self._second is None or now_ms - self._second[0] > SECOND_MS:
+            return {"state": None, "moving_cm": None, "still_cm": None}
+        _, state, moving, still = self._second
+        return {"state": state, "moving_cm": moving if state & 1 and moving else None, "still_cm": still if state & 2 and still else None}
+
     def sector(self) -> list:
         return self._sector
 
@@ -585,6 +618,16 @@ class Ld2454Source(Tap):
             seen = self._wall(at[0])
             if seen is not None and self._now - seen <= SHOWN_MS:
                 out.append(self._person(tid))
+        return tuple(out)
+
+    def movers(self) -> tuple:
+        if self.cfg is None or self.pose is None or not self.cfg["enabled"]:
+            return ()
+        out = []
+        for p in self._paths.values():
+            seen = self._wall(p.last)
+            if p.walk is not None and seen is not None and self._now - seen <= SHOWN_MS:
+                out.append((*mapgeom.to_map(self.pose, *p.recent[-1][1:]), seen, *mapgeom.to_map(self.pose, *p.walk)))
         return tuple(out)
 
     def sights(self, now_ms: int) -> tuple:

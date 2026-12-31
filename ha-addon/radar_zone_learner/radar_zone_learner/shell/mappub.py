@@ -42,7 +42,7 @@ class MapPublisher:
     @staticmethod
     def _belongs(topic: str, zids: set, any_doc: bool) -> bool:
         """The topic is one of a zone (or the switch) that exists again."""
-        return any(z in topic for z in zids) or (any_doc and (topic == M.ACTIONS_STATE or "_actions/" in topic))
+        return any(z in topic for z in zids) or (any_doc and (topic in (M.ACTIONS_STATE, M.LIVE_STATE, M.LIVE_DATA) or "_actions/" in topic or "_map_live" in topic))
 
     def _flush_gone(self) -> None:
         self._gone = [m for m in self._gone if not self.publish(m[0], m[1], qos=1, retain=m[2])]
@@ -97,3 +97,10 @@ class MapPublisher:
             if valid:
                 self._pub(M.availability(zid), "online", force)
         self._pub(M.ACTIONS_STATE, "OFF" if paused else "ON", force)
+
+    def live(self, data: Optional[dict], force: bool = False) -> None:
+        """The switch 'Map live data' and, while it is on, what the map shows; None: it is off."""
+        if self.doc is None:
+            return
+        self._pub(M.LIVE_STATE, "OFF" if data is None else "ON", force)
+        self._pub(M.LIVE_DATA, json.dumps(data or {}, separators=(",", ":")), force)
