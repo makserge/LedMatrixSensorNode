@@ -5,6 +5,10 @@ BASE = "radar_zones/map"
 ACTIONS_STATE = f"{BASE}/actions"                 # retained: ON / OFF, the switch 'Zone actions'
 ACTIONS_SET = f"{BASE}/actions/set"               # command, never retained
 
+LIVE_STATE = f"{BASE}/live"                       # retained: ON / OFF, the switch 'Map live data'
+LIVE_SET = f"{BASE}/live/set"                     # command, never retained
+LIVE_DATA = f"{BASE}/live/data"                   # what the map shows, only while the switch is on; retained "{}" when it is off
+
 
 def occupancy(zid: str) -> str:
     return f"{BASE}/{zid}/occupancy"              # retained: ON / OFF

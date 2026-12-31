@@ -1,6 +1,12 @@
 // Geometry of the map (part C). toMap and toRadar must equal core/mapgeom.py, see POSE_VECTORS in tests/editor_fixtures.py.
 // Radar metres -> map centimetres. heading 0 = up, 90 = right. Not mirrored: the radar's +x is at its left hand.
+const BODY_CM = 100;                                                       // the trunk of a person, as BODY_CM in core/mapgeom.py
+const dropM = (pose) => (pose.height_cm === null || pose.height_cm === undefined || Number.isNaN(pose.height_cm) ? 0 : Math.abs(pose.height_cm - BODY_CM) / 100);
+// The radar measures the slanted way to a body; this is the way along the floor.
+const alongFloor = (d, y) => (!d || y < 0 ? y : Math.sqrt(Math.max(0, y * y - d * d)));
+
 function toMap(pose, xM, yM) {
+  yM = alongFloor(dropM(pose), yM);
   const h = pose.heading_deg * Math.PI / 180, s = Math.sin(h), c = Math.cos(h), u = pose.mirror ? -xM : xM;
   return [pose.x_cm + 100 * (-u * c + yM * s), pose.y_cm + 100 * (-u * s - yM * c)];
 }
@@ -8,7 +14,8 @@ function toMap(pose, xM, yM) {
 function toRadar(pose, xCm, yCm) {
   const h = pose.heading_deg * Math.PI / 180, s = Math.sin(h), c = Math.cos(h);
   const dx = (xCm - pose.x_cm) / 100, dy = (yCm - pose.y_cm) / 100, u = -dx * c - dy * s;
-  return [pose.mirror ? -u : u, dx * s - dy * c];
+  const d = dropM(pose), y = dx * s - dy * c;
+  return [pose.mirror ? -u : u, d && y >= 0 ? Math.hypot(y, d) : y];
 }
 
 // The SVG matrix that draws radar centimetres on a map with k pixels per centimetre.
@@ -29,14 +36,22 @@ function sectorPoly(pose, rangeCm, fovDeg) {
   const out = [[pose.x_cm, pose.y_cm]], half = Math.min(fovDeg, 359) / 2;
   for (let i = 0; i <= 24; i++) {
     const a = (pose.heading_deg - half + i * half / 12) * Math.PI / 180;
-    out.push([pose.x_cm + rangeCm * Math.sin(a), pose.y_cm - rangeCm * Math.cos(a)]);
+    if (dropM(pose)) out.push(toMap({ ...pose, heading_deg: pose.heading_deg, mirror: true }, rangeCm / 100 * Math.sin(a - pose.heading_deg * Math.PI / 180), rangeCm / 100 * Math.cos(a - pose.heading_deg * Math.PI / 180)));
+    else out.push([pose.x_cm + rangeCm * Math.sin(a), pose.y_cm - rangeCm * Math.cos(a)]);
   }
   return out;
 }
 
 function inSector(pose, rangeCm, fovDeg, x, y) {
+  if (dropM(pose)) { const [u, v] = toRadar(pose, x, y); return Math.hypot(u, v) * 100 <= rangeCm && Math.abs(Math.atan2(u, v)) * 180 / Math.PI <= fovDeg / 2; }
   const d = Math.hypot(x - pose.x_cm, y - pose.y_cm);
   return d <= rangeCm && (d < 1 || turn(headingTo(pose.x_cm, pose.y_cm, x, y), pose.heading_deg) <= fovDeg / 2);
+}
+
+// From which to which height (cm) a radar with this height and tilt sees at a distance; ``half``: half of its viewing angle up and down.
+function seenHeights(heightCm, tiltDeg, distCm, half = 35) {
+  const at = (a) => (a >= 90 ? -Infinity : a <= -90 ? Infinity : heightCm - distCm * Math.tan(a * Math.PI / 180));
+  return [Math.max(0, at(tiltDeg + half)), Math.max(0, at(tiltDeg - half))];
 }
 
 function inPoly(x, y, poly) {
@@ -172,5 +187,5 @@ function growBox(boxes, i, axis, px) {
   return out;
 }
 
-export { growBox, toMap, toRadar, radarMatrix, headingTo, turn, sectorPoly, inSector, inPoly, polyArea, bbox, labelPoint, isSimple, makeFloor, floorReader,
+export { seenHeights, dropM, alongFloor, growBox, toMap, toRadar, radarMatrix, headingTo, turn, sectorPoly, inSector, inPoly, polyArea, bbox, labelPoint, isSimple, makeFloor, floorReader,
   firstHeading, MAX_CELLS };

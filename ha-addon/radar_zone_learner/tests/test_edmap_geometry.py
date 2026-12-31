@@ -92,6 +92,19 @@ class ShapeTest(unittest.TestCase):
         self.assertTrue(1 <= len(G.zone_cells([[200, 200], [208, 200], [208, 208], [200, 208]], POSE, GEOM)) <= 4)
         self.assertEqual(G.zone_cells([[0, 200], [20, 200], [20, 300], [0, 300]], POSE, GEOM), frozenset())
 
+    def test_with_a_height_the_cells_still_lie_in_the_zone(self):
+        poly = [[250, 180], [420, 180], [420, 380], [250, 380]]
+        pose = dict(POSE, x_cm=51, y_cm=283, heading_deg=90, mirror=True, height_cm=220)
+        cells = G.zone_cells(poly, pose, GEOM)
+        self.assertTrue(cells)
+        self.assertTrue(all(G.point_in_poly(*G.to_map(pose, *GEOM.cell_xy(c)), poly) for c in cells))
+        self.assertNotEqual(cells, G.zone_cells(poly, dict(pose, height_cm=None), GEOM))
+        self.assertEqual(G.zone_cells(poly, dict(pose, height_cm=100), GEOM), G.zone_cells(poly, dict(pose, height_cm=None), GEOM))
+        self.assertTrue(G.zone_cells([[300, 280], [306, 280], [306, 286], [300, 286]], pose, GEOM))
+
+    def test_right_below_the_radar(self):
+        self.assertEqual(G.to_map({"x_cm": 0, "y_cm": 0, "heading_deg": 90, "mirror": False, "height_cm": 250}, 0.0, 1.0), (0.0, 0.0))
+
     def test_floor(self):
         fl = G.Floor(F.example_map()["floor"])
         self.assertEqual((fl.at(50, 50), fl.at(30, 50), fl.at(-5, 50), fl.at(5000, 50)), (True, False, False, False))

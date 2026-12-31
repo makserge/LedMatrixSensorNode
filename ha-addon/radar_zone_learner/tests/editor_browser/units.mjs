@@ -15,9 +15,20 @@ T.pose_vectors = () => {
   for (const [pose, m, cm] of facts.vectors) {
     G.toMap(pose, ...m).forEach((v, i) => near(v, cm[i]));
     G.toRadar(pose, ...cm).forEach((v, i) => near(v, m[i]));
+    if (pose.height_cm) continue;
     const n = /matrix\((.*)\)/.exec(G.radarMatrix(pose, 0.5))[1].split(" ").map(Number), [x, y] = m.map((v) => v * 100);
     near(n[0] * x + n[2] * y + n[4], cm[0] * 0.5, 0.01); near(n[1] * x + n[3] * y + n[5], cm[1] * 0.5, 0.01);
   }
+};
+T.seen_heights = () => {
+  const [lo, hi] = G.seenHeights(220, 45, 200); near(lo, 0); near(hi, 220 - 200 * Math.tan(Math.PI / 18), 1e-6);
+  assert.deepEqual(G.seenHeights(70, 45, 200).map(Math.round), [0, 35], "low and tilted down: only the shins");
+  assert.deepEqual(G.seenHeights(100, 80, 200), [0, 0]); assert.equal(G.seenHeights(100, -80, 200)[1], Infinity);
+};
+T.sector_with_a_height = () => {
+  const p = { x_cm: 0, y_cm: 0, heading_deg: 90, mirror: false, height_cm: 220 }, s = G.sectorPoly(p, 200, 120);
+  near(s[13][0], 160, 1e-6); near(s[13][1], 0, 1e-6);
+  assert.ok(G.inSector(p, 200, 120, 155, 0)); assert.ok(!G.inSector(p, 200, 120, 165, 0)); assert.ok(!G.inSector(p, 200, 120, -10, 0));
 };
 T.heading = () => {
   assert.deepEqual([[0, -5], [5, 0], [0, 5], [-5, 0]].map(([x, y]) => G.headingTo(0, 0, x, y)), [0, 90, 180, 270]);
@@ -214,6 +225,9 @@ T.checks_before_saving = () => {
   assert.deepEqual(bad((d) => { d.zones[1].poly_cm = [[0, 0], [100, 100], [100, 0], [0, 100]]; }), ["zones/1/poly_cm"]);
   assert.deepEqual(bad((d) => { d.zones[0].leave.after_s = NaN; }), ["zones/0/leave/after_s"]);
   assert.deepEqual(bad((d) => { d.zones[0].leave.after_s = 901; d.zones[2].name = " "; }), ["zones/0/leave/after_s", "zones/2/name"]);
+  for (const v of [4, 721, NaN]) assert.deepEqual(bad((d) => { d.zones[0].leave.stay_min = v; }), ["zones/0/leave/stay_min"]);
+  const kept = D.copy(facts.map); kept.zones[0].leave.stay_min = 120;
+  assert.deepEqual([D.check(kept, false), D.cleaned(kept, null).zones[0].leave.stay_min, "stay_min" in D.cleaned(facts.map, null).zones[0].leave], [[], 120, false]);
   assert.deepEqual(bad((d) => { d.picture.scale_from = "guess"; }), ["picture/scale_from"]);
   assert.deepEqual(bad((d) => { d.rooms[0].w_m = NaN; }), ["rooms/0"]);
   assert.deepEqual(bad((d) => { d.sources[1].pose.heading_deg = NaN; }), ["sources/1/pose/heading_deg"]);
@@ -221,8 +235,8 @@ T.checks_before_saving = () => {
 };
 T.limits_are_the_servers = () => {
   const L = D.LIMITS, M = facts.limits;
-  assert.deepEqual([L.sources, L.zones, L.rooms, L.corners, L.steps, L.conditions, L.name, L.leaveMin, L.leaveMax, L.waitMax, L.lossMax, L.marginMin, L.marginMax, G.MAX_CELLS],
-    [M.MAX_SOURCES, M.MAX_ZONES, M.MAX_ROOMS, M.MAX_CORNERS, M.MAX_STEPS, M.MAX_CONDITIONS, M.MAX_NAME, M.LEAVE_MIN_S, M.LEAVE_MAX_S, M.WAIT_MAX_S, M.SENSOR_LOSS_MAX, M.MARGIN_MIN_CM, M.MARGIN_MAX_CM, M.MAX_FLOOR_SIDE]);
+  assert.deepEqual([L.sources, L.zones, L.rooms, L.corners, L.steps, L.conditions, L.name, L.leaveMin, L.leaveMax, L.stayMin, L.stayMax, L.waitMax, L.lossMax, L.marginMin, L.marginMax, G.MAX_CELLS],
+    [M.MAX_SOURCES, M.MAX_ZONES, M.MAX_ROOMS, M.MAX_CORNERS, M.MAX_STEPS, M.MAX_CONDITIONS, M.MAX_NAME, M.LEAVE_MIN_S, M.LEAVE_MAX_S, M.STAY_MIN_MIN, M.STAY_MAX_MIN, M.WAIT_MAX_S, M.SENSOR_LOSS_MAX, M.MARGIN_MIN_CM, M.MARGIN_MAX_CM, M.MAX_FLOOR_SIDE]);
 };
 T.several_sensors = () => {
   const m = D.copy(facts.map), by = (z) => D.covering(z, m.sources, (s) => s.pose).map((s) => s.id);

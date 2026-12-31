@@ -35,6 +35,24 @@ class ModelTest(unittest.TestCase):
         doc = example_map()
         self.assertEqual(validate(doc, doc, NODE), (doc, []))
 
+    def test_height_tilt_and_the_second_beam_are_optional_and_kept(self):
+        def change(d):
+            d["sources"][0]["pose"].update(height_cm=70.4, tilt_deg=45)
+            d["sources"][0]["beam2"] = {"turn_deg": 45, "range_cm": 300, "fov_deg": 150}
+        out, _ = self.accepted(change)
+        self.assertEqual((out["sources"][0]["pose"]["height_cm"], out["sources"][0]["pose"]["tilt_deg"]), (70, 45))
+        self.assertEqual(out["sources"][0]["beam2"], {"turn_deg": 45, "range_cm": 300, "fov_deg": 150})
+        self.assertNotIn("height_cm", out["sources"][1]["pose"])
+        for key, bad in (("height_cm", 900), ("tilt_deg", 120), ("height_cm", "x")):
+            doc = example_map()
+            doc["sources"][0]["pose"][key] = bad
+            got, issues = validate(doc, None, NODE)
+            self.assertIsNone(got)
+            self.assertTrue(any(i.path == "sources/0/pose/" + key for i in issues), issues)
+        doc = example_map()
+        doc["sources"][0]["beam2"] = "x"
+        self.assertIsNone(validate(doc, None, NODE)[0])
+
     def test_an_empty_map_is_no_map(self):
         self.assertEqual(codes(validate(empty_doc(), None, NODE)[1]), [("picture", "no_picture")])
 

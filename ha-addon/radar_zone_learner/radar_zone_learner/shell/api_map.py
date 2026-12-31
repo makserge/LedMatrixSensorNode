@@ -182,10 +182,10 @@ class MapApi:
         if got["status"] is not None or (pose["heading_mode"], pose["mirror_mode"]) == ("hand", "hand"):
             return pose, got["status"]
         hand = pose["mirror"] if pose["mirror_mode"] == "hand" else None
-        ask = (pose["x_cm"], pose["y_cm"], hand, len(got["walk"]), int(sum(w[2] for w in got["walk"]) // 600), bits and bits["bits_b64"])
+        ask = (pose["x_cm"], pose["y_cm"], pose.get("height_cm"), hand, len(got["walk"]), int(sum(w[2] for w in got["walk"]) // 600), bits and bits["bits_b64"])
         have = self._est.get(got["key"])
         if have is None or have[0] != ask:
-            have = self._est[got["key"]] = (ask, poseest.estimate(got["walk"], floor, pose["x_cm"], pose["y_cm"], self.layer._clock_ms(), hand))
+            have = self._est[got["key"]] = (ask, poseest.estimate(mapgeom.level(pose, got["walk"]), floor, pose["x_cm"], pose["y_cm"], self.layer._clock_ms(), hand))
         t = poseest.PoseTracker()
         t.update(s["id"], have[1], pose, 0, False)
         return t.in_force(s["id"], pose), have[1].status

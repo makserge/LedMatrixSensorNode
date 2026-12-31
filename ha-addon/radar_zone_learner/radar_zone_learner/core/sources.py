@@ -45,6 +45,10 @@ class Source(Protocol):
     def people(self) -> tuple:
         """Every ``PersonNow`` it sees, in map coordinates, after its filters."""
 
+    def movers(self) -> tuple:
+        """(x_cm, y_cm, wall ms, x0_cm, y0_cm) of everybody who is walking now and where that walk began, for ``leave.stay_min``; somebody who only shifts on a chair or a dot
+        that stands still is none."""
+
     def note_unseen(self, tracks: Sequence[int], secs: int) -> None:
         """Other live sensors cover these tracks and see nobody there; it ends in ``TrackSummary.unseen_by_other_s``."""
 

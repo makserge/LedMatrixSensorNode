@@ -197,6 +197,12 @@ class ZoneTest(unittest.TestCase):
             self.zone["leave"]["after_s"] = value
             self.assertEqual(codes(self.check(self.zone, None, CAT)[1]), ["out_of_range"], value)
         self.zone["leave"]["after_s"] = 60
+        self.assertNotIn("stay_min", self.check(self.zone, None, CAT)[0]["leave"])
+        for value in (4, 721, "60", True, 5.5):
+            self.zone["leave"]["stay_min"] = value
+            self.assertEqual(codes(self.check(self.zone, None, CAT)[1]), ["out_of_range"], value)
+        self.zone["leave"]["stay_min"] = 120
+        self.assertEqual(self.check(self.zone, None, CAT)[0]["leave"]["stay_min"], 120)
         for loss, n in (({"mode": "run_leave", "after_min": 0}, 1), ({"mode": "x"}, 1), (7, 1), (None, 0), ({"mode": "run_leave", "after_min": 5}, 0)):
             self.zone["on_sensor_loss"] = loss
             self.assertEqual(len(self.check(self.zone, None, CAT)[1]), n, loss)

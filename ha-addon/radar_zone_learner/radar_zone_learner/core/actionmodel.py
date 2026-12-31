@@ -441,6 +441,12 @@ def validate_zone(zone: dict, old: Optional[dict], catalog, allow_system: bool, 
             if mode not in ("auto", "fixed"):
                 issues.append(Issue(_join(p, "after_mode"), "bad_value", "The delay is adjusted automatically or fixed."))
             out[event] = {"after_s": after, "after_mode": mode, **out[event]}
+            if raw.get("stay_min") is not None:                  # left out when the rule is off
+                out[event]["stay_min"] = _int(raw["stay_min"], T.STAY_MIN_MIN, T.STAY_MAX_MIN)
+                if out[event]["stay_min"] is None:
+                    issues.append(Issue(_join(p, "stay_min"), "out_of_range",
+                                        f"The longest stay without being seen must be between {T.STAY_MIN_MIN} minutes and "
+                                        f"{T.STAY_MAX_MIN // 60} hours."))
     loss = zone.get("on_sensor_loss")
     p = _join(path, "on_sensor_loss")
     mode = loss.get("mode") if isinstance(loss, dict) else ("nothing" if loss is None else None)

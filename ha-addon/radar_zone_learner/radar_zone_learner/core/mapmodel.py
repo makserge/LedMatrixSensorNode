@@ -19,6 +19,7 @@ MIN_ZONE_M2 = 0.05
 OUTSIDE_CM = 200                     # how far a sensor or a corner may lie outside the picture
 RANGE_MIN_CM, RANGE_MAX_CM = 100, 1000
 FOV_MIN, FOV_MAX = 10, 360
+HEIGHT_MAX_CM = 500
 NEW_LEAVE = {"after_s": 120, "after_mode": "auto", "conditions": [], "steps": []}
 
 
@@ -266,11 +267,25 @@ def _sources(c: _Check, items: list, old: dict, node_prefix: str, size: tuple, f
             heading = float(first_heading(x, y, Floor(floor) if floor is not None else None))     # not drawn: towards the open floor
         else:
             heading = c.number(pose, "heading_deg", pp, -3600, 3600, "The sensor's direction")
+        more = {}                                        # only what was given: a map without them stays as it was
+        if pose.get("height_cm") is not None:
+            more["height_cm"] = c.number(pose, "height_cm", pp, 0, HEIGHT_MAX_CM, "The height of the sensor")
+        if pose.get("tilt_deg") is not None:
+            more["tilt_deg"] = c.number(pose, "tilt_deg", pp, -90, 90, "The tilt of the sensor")
+        beam = s.get("beam2")
+        if beam is not None and not isinstance(beam, dict):
+            c.err(path + "/beam2", "bad_value", "The beam of the second radar cannot be read.")
+        elif beam is not None:
+            bp = path + "/beam2"
+            beam = {"turn_deg": c.number(beam, "turn_deg", bp, -180, 180, "The turn of the second radar"),
+                    "range_cm": c.number(beam, "range_cm", bp, RANGE_MIN_CM, RANGE_MAX_CM, "The range of the second radar"),
+                    "fov_deg": c.number(beam, "fov_deg", bp, FOV_MIN, FOV_MAX, "The viewing angle of the second radar")}
         if any(e.level == "error" for e in c.issues[n0:]):
             continue
         out.append({"id": ids[i], "type": s["type"], "name": name, "node_prefix": prefix, "attached": att, "enabled": enabled,
                     "pose": {"x_cm": _round(x), "y_cm": _round(y), "heading_deg": _round(heading) % 360, "heading_mode": modes["heading_mode"],
-                             "mirror": mirror, "mirror_mode": modes["mirror_mode"]}, "range_cm": _round(rng), "fov_deg": _round(fov)})
+                             "mirror": mirror, "mirror_mode": modes["mirror_mode"], **{k: _round(v) for k, v in more.items()}},
+                    "range_cm": _round(rng), "fov_deg": _round(fov), **({"beam2": {k: _round(v) for k, v in beam.items()}} if beam else {})})
     return out, names, nxt
 
 

@@ -1,7 +1,7 @@
 # Presence Map
 
 A local Home Assistant app ("add-on" in older Home Assistant versions) that learns the places people use
-in a room from the LED matrix node's LD2454 radar frames. Version 0.14.0. **Start with the next section**; the rest is reference. Learned zones and
+in a room from the LED matrix node's LD2454 radar frames. Version 0.15.0. **Start with the next section**; the rest is reference. Learned zones and
 their entities are in sections 4 to 12.
 
 ## Start here: draw your home, get zones that do something
@@ -28,6 +28,13 @@ somebody enters and off after everyone has left; under every device you can choo
 dimmed. Type once how long to wait after everyone has left. The cross removes a device. For locks, doors, blinds, valves, alarms, heating, robots
 and buttons (and for switches, scenes and scripts that sound like one) nothing is chosen until you do it. Nothing runs until you press *Save*.
 
+**People who sit still.** Some radars see somebody walk but lose them once they sit. For such a zone tick *Stay on until somebody walks away from it*. It then
+stays on although nobody is seen, and the time after leaving starts only when the radar sees somebody walk away from the zone: they started inside it or at most 1.5 m from
+its edge. Somebody who only passes by, coming from farther away, does not end it. If nobody walks away, the zone ends
+after 120 minutes, or the limit you type (5 minutes to 12 hours). Draw the zone so that the radar still sees you for a moment inside it, and if it
+loses you as soon as you arrive, also switch off *Do not count people who only walk through* under *More*. Two limits: somebody who gets out unseen leaves the zone on until the limit,
+and somebody else who starts to walk close to the zone, or walks through it and out, ends the zone of a person who sits unseen.
+
 **More than that** is under *Advanced*, in the same zone: two lists, *when someone enters* and *when everyone has left*. *Add action* offers everything your
 Home Assistant can do, notifications for example. You can add waits, change the order, limit a list to a time of day or to the state of an entity, or paste
 YAML. *Test now* runs a list at once. A list that has more than plain devices in it is changed only here; the devices above say so and leave it as it is.
@@ -48,6 +55,19 @@ its own, because today every board uses the same names: change `MQTT_CLIENT_ID` 
 
 A sector on the map goes through walls, a radar mostly does not. When the radar of a room goes silent, one that has never seen anybody in that
 zone does not switch it off: the zone becomes 'unavailable'.
+
+**The exact place.** *Sensors* → the radar: *From the left wall* and *From the upper wall* in centimetres, in the room chosen under *Measured in* (left and
+upper as on the map), *Height over the floor* and *Tilt down* (0 = straight ahead, 90 = straight down). It is as exact as the sizes and frames of the rooms
+under *Map*. The radar measures the slanted way to a body; with the height the app works out the way along the floor, for a trunk 1 m above it. The tilt
+moves nothing on the map. It tells what the radar sees at 1, 2 and 3 m; the viewing angle of 70° up and down is an assumption, not a value from a data sheet.
+
+**The beam of the LD2412.** *Show the beam of the LD2412 on this board* draws the second radar of a radar node: turned to the right or left (minus) of the
+LD2454, its range and its viewing angle. The arc is the distance it reports (`<node_prefix>/radar/ld2412/data`), solid for moving and dotted for still. It is
+no spot, because this radar does not know the direction. Nothing is switched by it.
+
+**Live data for a script.** The switch *Map live data* (`switch.radar_zones_map_live`) fills `sensor.radar_zones_map_live_data`: its attributes `sensors`, `people`
+(map centimetres) and `zones` are what the map shows, sent once a second at most and only when something changed. It is off, and off again after every start
+of the app. The recorder of Home Assistant keeps the positions while it is on; exclude the sensor there if you do not want that.
 
 **Room light.** Three lamps of one room can be looked after together instead of zone by zone: see the section *Room light* below.
 
@@ -114,7 +134,7 @@ Before you start: the three lamps and the light sensor are entities in Home Assi
 
 | Problem | What to do |
 |---|---|
-| You are not seen, or lost while you sit still | look at the tab *Live*; draw the zone a little larger, or move the radar |
+| You are not seen, or lost while you sit still | look at the tab *Live*; draw the zone a little larger, or move the radar; or tick *Stay on until somebody walks away from it* in the zone |
 | The sconce comes on late | the radar does not see the door; see *What it cannot do* |
 | Light in the daytime, or none in the evening | change *Dark below* (step 8) and press *Save* |
 | Everything goes off while you are there | make *The room counts as empty after* longer |

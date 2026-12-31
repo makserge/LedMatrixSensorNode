@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.15.0 - Exact place of the radar, the beam of the LD2412, live data, zones for people who sit still
+
+- *Sensors*: type where the radar hangs in centimetres from the left and the upper wall of a room, and its height and tilt.
+- With the height, distances are worked out along the floor (the radar measures the slanted way to the trunk of a person, taken as 1 m high). A sensor without
+  a height works as before. The tilt changes no position: the page tells at which heights the radar looks 1, 2 and 3 m away and warns when it looks
+  past a person.
+- The beam of an LD2412 on the same board can be drawn, with its own direction, range and angle, and the zones it covers. An arc shows the distance
+  it reports: solid for moving, dotted for still. It is a drawing only and switches nothing.
+- New switch **Map live data** (off, and off again after every start of the app): while it is on, `sensor.radar_zones_map_live_data` holds what the map shows,
+  for a script that reads Home Assistant. **Privacy:** Home Assistant's recorder keeps these positions like every other state.
+- New setting of a zone, off by default: **Stay on until somebody walks away from it**. For a sofa or a desk where the radar loses people who sit still: the zone
+  stays on after the last sighting, and the time after leaving starts when the radar sees somebody *walk away* from the zone (the walk began inside or at most 1.5 m from its edge). Somebody who only passes by changes nothing. A new sighting inside stops it.
+  If nobody walks away, the zone ends after a limit, 120 minutes if you do not change it.
+  - When the radar misses somebody walking out, the zone stays on until the limit.
+  - When somebody else starts to walk close to the zone, or walks through it and out, while you sit still and unseen, the zone ends after the time after leaving.
+  - It is forgotten when the app restarts, or when the radar is silent for longer than the time after leaving.
+- **Not tried on a real installation yet.**
+
 ## 0.14.0 - Room light
 
 - New tab **Room**: the app can look after three lamps of one room together, a ceiling light, a sconce and a cornice strip that can be dimmed, instead of

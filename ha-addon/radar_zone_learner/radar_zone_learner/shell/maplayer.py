@@ -77,6 +77,7 @@ class MapLayer(ExplainLayer):
         self._log_n = 0
         self._no: tuple = ()                  # [{"id", "ms", "at"}]: 'Not a place'; replaced as a whole
         self._no_n = 0
+        self._live_on = False                 # the switch 'Map live data': off again after every start
 
     def _map_clear(self) -> None:
         self._zones: dict = {}                # zone id -> ZoneNow of the last step
@@ -132,6 +133,8 @@ class MapLayer(ExplainLayer):
     def shutdown(self, now_ms: int) -> None:
         self._map_safe(self.room.stop)
         self._map_safe(self.actions.stop)
+        self._live_on = False
+        self._map_safe(self.mpub.live, None)
         self._map_safe(self.mpub.update, {}, self.actions.paused)          # nobody watches the zones any more
         super().shutdown(now_ms)
 
@@ -154,6 +157,7 @@ class MapLayer(ExplainLayer):
     def republish(self, now_ms: int) -> None:
         super().republish(now_ms)
         self._map_safe(self.mpub.update, self._zones, self.actions.paused, True)
+        self._map_safe(self.mpub.live, self._live_data(), True)
 
     # ------------------------------------------------------------ time and messages
     def on_event(self, ev, now_ms: int) -> list:
@@ -305,6 +309,7 @@ class MapLayer(ExplainLayer):
             extra += topics
         if self.doc is not None:
             extra.append(ExtraTopic(M.ACTIONS_SET, "map", "actions", 1, 16))
+            extra.append(ExtraTopic(M.LIVE_SET, "map", "live", 1, 16))
         for t in self.room.topics():
             if t.topic not in taken:
                 extra.append(t)
@@ -340,7 +345,10 @@ class MapLayer(ExplainLayer):
                 self._state_part = None
         elif msg.key == "map":
             text = msg.payload.decode("utf-8", "replace").strip().upper()
-            if not msg.retain and text in ("ON", "OFF"):
+            if not msg.retain and text in ("ON", "OFF") and msg.channel == "live":
+                self._live_on = text == "ON"
+                self.mpub.live(self._live_data())
+            elif not msg.retain and text in ("ON", "OFF"):
                 self.actions.set_paused(text == "OFF")
                 self.mpub.update(self._zones, self.actions.paused)
         elif msg.key == "room":
@@ -388,7 +396,8 @@ class MapLayer(ExplainLayer):
             self._note_source(states[sid], now_ms)
         self._room_states = states
         self._note_unseen(states, now_ms)
-        events, zones = self.fusion.step(now_ms, {sid: s.votes() for sid, s in self.sources.items()})
+        events, zones = self.fusion.step(now_ms, {sid: s.votes() for sid, s in self.sources.items()},
+                                         [m for s in self.sources.values() for m in s.movers()])
         spells, tracks = [], []
         for s in self.sources.values():
             a, b = s.drain()
@@ -400,6 +409,7 @@ class MapLayer(ExplainLayer):
         self._note_missed(now_ms)
         self.mpub.update(self._zones, self.actions.paused)
         self._make_view(now_ms, states)
+        self.mpub.live(self._live_data())
         return events, self._zones, spells, tracks
 
     def _note_unseen(self, states: dict, now_ms: int) -> None:
@@ -435,7 +445,8 @@ class MapLayer(ExplainLayer):
                 self._estimate(open_, now_ms, False)
 
     def _spot_of(self, s: dict) -> str:
-        return "%d,%d,%s" % (s["pose"]["x_cm"], s["pose"]["y_cm"], self._spot)
+        h = s["pose"].get("height_cm")
+        return "%d,%d,%s" % (s["pose"]["x_cm"], s["pose"]["y_cm"], self._spot) + ("" if h is None else ",h%d" % h)
 
     def _estimate(self, sids: list, now_ms: int, nightly: bool) -> None:
         changed = False
@@ -444,7 +455,7 @@ class MapLayer(ExplainLayer):
             if s["id"] not in sids or src is None or not src.HAS_POSITIONS or not s["enabled"]:
                 continue
             pose = s["pose"]
-            est = poseest.estimate(src.heat("walk"), self._floor, pose["x_cm"], pose["y_cm"], now_ms,
+            est = poseest.estimate(mapgeom.level(pose, src.heat("walk")), self._floor, pose["x_cm"], pose["y_cm"], now_ms,
                                    pose["mirror"] if pose["mirror_mode"] == "hand" else None)
             before = self.poses.in_force(s["id"], pose)
             adj = self.poses.update(s["id"], est, pose, now_ms, nightly, s["name"], self._spot_of(s))
@@ -498,7 +509,11 @@ class MapLayer(ExplainLayer):
         elif z.state == "held":
             gone = [s for s in z.sources if states[s].state != "live"]
             left = span(z.left_s or 0)
-            if gone:
+            if z.stay_ms is not None:
+                ago = span((now_ms - z.stay_ms) / 1000.0)
+                out = ("Last seen %s ago, and somebody has walked away from it since; the zone stays on for %s more." % (ago, left) if z.moved else
+                       "Last seen %s ago. The zone stays on until somebody walks away from it, for %s more at most." % (ago, left))
+            elif gone:
                 out = "%s went silent while someone was inside; the zone stays on for %s more." % (self._names(gone), left)
             else:
                 lost = [infos[s]["lost_s"] for s in z.sources if s in infos and infos[s].get("lost_s") is not None]
@@ -515,6 +530,8 @@ class MapLayer(ExplainLayer):
             self._note(ev.at_ms, "entered", "%s: someone came in" % name, "Seen by %s." % who, ev.zone, ev.sources[0] if len(ev.sources) == 1 else None)
             return
         why = {"edge": "%s saw the last person walk out." % who, "door": "%s saw the last person leave through a door." % who,
+               "moved": "%s saw somebody walk away from it, and nobody inside for %s after that." % (who, span(self._delays[ev.zone])),
+               "limit": "Nobody was seen inside or walking away from it until the longest stay was over (%s)." % who,
                "hold_expired": "Nobody was seen inside for %s (%s)." % (span(self._delays[ev.zone]), who)}.get(ev.via, "Nobody is inside any more.")
         self._note(ev.at_ms, "left", "%s: empty" % name, why, ev.zone, ev.sources[0] if len(ev.sources) == 1 else None)
 
@@ -585,6 +602,10 @@ class MapLayer(ExplainLayer):
         if doc is not None:
             states = states if states is not None else {sid: s.now(now_ms) for sid, s in self.sources.items()}
             live["sources"] = [{"id": n.id, "state": n.state, "last_ms": n.last_ms, "why": n.why} for n in states.values()]
+            for s in live["sources"]:
+                second = self.sources[s["id"]].second(now_ms)
+                if second is not None:
+                    s["beam2"] = second
             seen = [p for sid, s in self.sources.items() if states[sid].state == "live" for p in s.people()]
             live["people"] = [{"x_cm": int(round(sum(p.x_cm for p in g) / len(g))), "y_cm": int(round(sum(p.y_cm for p in g) / len(g))),
                                "sources": sorted({p.source for p in g})} for g in clusters(seen)]
@@ -592,6 +613,20 @@ class MapLayer(ExplainLayer):
                               "sources": list(z.sources), "delay_s": z.delay_s, "why": z.why} for z in self._zones.values()]
             live["problems"] = self._problems(states, now_ms)
         self.view = {"doc": doc, "state": self._state_part, "live": live}
+
+    def _live_data(self) -> Optional[dict]:
+        """For the sensor 'Map live data', None while its switch is off. No times and no countdown: it is sent when something changed."""
+        if not self._live_on or self.doc is None or self.view is None:
+            return None
+        live, cfg = self.view["live"], {sid: s.cfg for sid, s in self.sources.items()}
+        names = {z["id"]: z for z in self.doc["zones"]}
+        return {"map_cm": [int(round(100.0 * self.doc["picture"][k] / self.doc["picture"]["px_per_m"])) for k in ("w", "h")],
+                "sensors": [{"name": cfg[s["id"]]["name"], "node": cfg[s["id"]]["node_prefix"], "state": s["state"], "pose": cfg[s["id"]]["pose"],
+                             "range_cm": cfg[s["id"]]["range_cm"], "fov_deg": cfg[s["id"]]["fov_deg"],
+                             **({"beam2": {**cfg[s["id"]]["beam2"], **s["beam2"]}} if s.get("beam2") else {})} for s in live["sources"] if s["id"] in cfg],
+                "people": [[p["x_cm"], p["y_cm"]] for p in live["people"]],
+                "zones": [{"name": names[z["id"]]["name"], "state": z["state"], "people": z["people"], "poly_cm": names[z["id"]]["poly_cm"]}
+                          for z in live["zones"] if z["id"] in names]}
 
     def _slow_part(self) -> dict:
         doc = self.doc
@@ -698,7 +733,7 @@ class MapLayer(ExplainLayer):
                 continue
             est = self.poses.estimate_of(s["id"]) if src is not None and same_floor else None
             pose = src.cfg["pose"] if src is not None else {}
-            known = est is not None and all(pose[k] == s["pose"][k] for k in ("x_cm", "y_cm"))
+            known = est is not None and all(pose.get(k) == s["pose"].get(k) for k in ("x_cm", "y_cm", "height_cm"))
             got.update(key="own" if s["attached"] else s["node_prefix"], status=est.status if known else None,
                        walk=src.heat("walk") if src is not None else walk_heat(self.learner),
                        ignore=[(a.x_m, a.y_m, a.r_m) for a in self.learning.overrides().ignore.get(s["id"], ())] if src is not None else [])
