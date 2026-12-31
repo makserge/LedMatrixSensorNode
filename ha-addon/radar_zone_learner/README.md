@@ -69,6 +69,12 @@ no spot, because this radar does not know the direction. Nothing is switched by 
 (map centimetres) and `zones` are what the map shows, sent once a second at most and only when something changed. It is off, and off again after every start
 of the app. The recorder of Home Assistant keeps the positions while it is on; exclude the sensor there if you do not want that.
 
+**Remote control of the place of a radar.** While the switch *Map remote control* (`switch.radar_zones_map_control`) is on, a script may set where a radar
+hangs and looks: publish `{"rev": 12, "node": "radar_node", "heading_deg": 180, "mirror": true}` to `radar_zones/map/pose/set`, not retained. `rev` must be the
+one in *Map live data*, so that a newer map is never overwritten; `x_cm`, `y_cm`, `height_cm` and `tilt_deg` may be given too. Zones, actions and rooms cannot be
+changed this way. The switch is off, and off again after every start of the app. Switch it on only for as long as you need it: whoever may publish on your
+broker can use it.
+
 **Room light.** Three lamps of one room can be looked after together instead of zone by zone: see the section *Room light* below.
 
 **Pausing the actions.** Switching *Zone actions* off stops the running lists at once. The rest of a list that had begun is not run later, also

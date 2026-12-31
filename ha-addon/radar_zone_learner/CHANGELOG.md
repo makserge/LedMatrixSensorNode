@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.1 - Remote control of the place of a radar
+
+- New switch **Map remote control** (off, and off again after every start of the app). While it is on, a script may move or turn a radar on the map with a
+  message to `radar_zones/map/pose/set`. Nothing else of the map can be changed this way, every change is listed in *Activity*.
+- *Map live data* also holds `rev`, the number of the saved map.
+
 ## 0.15.0 - Exact place of the radar, the beam of the LD2412, live data, zones for people who sit still
 
 - *Sensors*: type where the radar hangs in centimetres from the left and the upper wall of a room, and its height and tilt.

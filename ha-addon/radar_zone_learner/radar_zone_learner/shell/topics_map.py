@@ -9,6 +9,10 @@ LIVE_STATE = f"{BASE}/live"                       # retained: ON / OFF, the swit
 LIVE_SET = f"{BASE}/live/set"                     # command, never retained
 LIVE_DATA = f"{BASE}/live/data"                   # what the map shows, only while the switch is on; retained "{}" when it is off
 
+CONTROL_STATE = f"{BASE}/control"                 # retained: ON / OFF, the switch 'Map remote control'
+CONTROL_SET = f"{BASE}/control/set"               # command, never retained
+POSE_SET = f"{BASE}/pose/set"                     # command, never retained: {"rev", "node", "heading_deg", ...}, heard only while it is on
+
 
 def occupancy(zid: str) -> str:
     return f"{BASE}/{zid}/occupancy"              # retained: ON / OFF
