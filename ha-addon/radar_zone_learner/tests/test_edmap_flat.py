@@ -479,6 +479,44 @@ class FlatTest(FlatRig, unittest.TestCase):
         self.assertEqual((self.zone()["state"], e.kind, e.via, e.due_ms - e.at_ms), ("free", "leave", "moved", 0))
         self.assertIn("saw somebody walk away from it", str(self.api.live()["activity"]))
 
+    def sitter(self, zone=None):
+        """Somebody sits down in the zone and is lost; the rule keeps it on."""
+        def change(d):
+            d["zones"][0]["leave"]["stay_min"] = 30
+        self.start_flat(change)
+        self.nodes = self.nodes[:1]
+        self.enter(walk(*SIT, stay=10))
+        self.run_s(60)
+        self.assertEqual((self.zone()["state"], self.kinds()), ("held", ["enter"]))
+
+    def test_a_visitor_who_leaves_does_not_switch_off_for_the_one_who_sits(self):
+        self.sitter()
+        for way in (((480, 340), (380, 240), (480, 340)), ((120, 215), (300, 215), (120, 215)), ((120, 180), (300, 200), (520, 300))):
+            self.enter(walk(*way))
+            self.run_s(60)
+            self.assertEqual((self.zone()["state"], self.kinds()), ("held", ["enter"]), way)
+        self.enter(walk((300, 215), (560, 330)))                     # the one who sat gets up
+        self.run_s(40)
+        self.assertEqual((self.zone()["state"], self.kinds()), ("free", ["enter", "leave"]))
+
+    def test_of_two_who_sit_the_first_may_leave(self):
+        self.sitter()
+        self.enter(walk((120, 180), (260, 180), stay=8))             # a second one sits down and is lost too
+        self.run_s(60)
+        for state, kinds in (("held", ["enter"]), ("free", ["enter", "leave"])):
+            self.enter(walk((280, 215), (560, 330)))
+            self.run_s(60)
+            self.assertEqual((self.zone()["state"], self.kinds()), (state, kinds))
+
+    def test_one_person_alone_leaves_as_ever(self):
+        self.sitter()
+        self.enter(walk((300, 215), (560, 330)))
+        self.run_s(40)
+        self.assertEqual(self.zone()["state"], "free")
+        self.enter(walk((560, 330), (300, 215), (560, 330)))         # in and out in one go
+        self.run_s(50)
+        self.assertEqual((self.zone()["state"], self.kinds()), ("free", ["enter", "leave"] * 2))
+
     def test_a_silent_radar_neither_clears_nor_holds(self):
         self.start_flat()
         self.enter(walk(*SIT, stay=60))

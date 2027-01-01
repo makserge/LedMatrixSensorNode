@@ -436,7 +436,8 @@ class MapLayer(ExplainLayer):
         self._room_states = states
         self._note_unseen(states, now_ms)
         events, zones = self.fusion.step(now_ms, {sid: s.votes() for sid, s in self.sources.items()},
-                                         [m for s in self.sources.values() for m in s.movers()])
+                                         [m for s in self.sources.values() for m in s.movers()],
+                                         [t for s in self.sources.values() for t in s.trails()])
         spells, tracks = [], []
         for s in self.sources.values():
             a, b = s.drain()

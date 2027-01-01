@@ -30,7 +30,7 @@ and buttons (and for switches, scenes and scripts that sound like one) nothing i
 
 **People who sit still.** Some radars see somebody walk but lose them once they sit. For such a zone tick *Stay on until somebody walks away from it*. It then
 stays on although nobody is seen, and the time after leaving starts only when the radar sees somebody walk away from the zone: they started inside it or at most 1.5 m from
-its edge. Somebody who only passes by, coming from farther away, does not end it. If nobody walks away, the zone ends
+its edge. Somebody who only passes by, coming from farther away, does not end it. Neither does a visitor who comes in while it is on and leaves again. If nobody walks away, the zone ends
 after 120 minutes, or the limit you type (5 minutes to 12 hours). Draw the zone so that the radar still sees you for a moment inside it, and if it
 loses you as soon as you arrive, also switch off *Do not count people who only walk through* under *More*. Two limits: somebody who gets out unseen leaves the zone on until the limit,
 and somebody else who starts to walk close to the zone, or walks through it and out, ends the zone of a person who sits unseen.

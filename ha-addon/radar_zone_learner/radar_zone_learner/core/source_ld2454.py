@@ -227,10 +227,11 @@ class RadarUnit:
 
 class _Path:
     """What is remembered of one confirmed track for its summary."""
-    __slots__ = ("tid", "start", "last", "pts", "recent", "edge", "walked", "unseen", "walk")
+    __slots__ = ("tid", "start", "last", "pts", "recent", "edge", "walked", "unseen", "walk", "born")
 
-    def __init__(self, tid: int, dev: int, edge: bool) -> None:
+    def __init__(self, tid: int, dev: int, edge: bool, born: tuple = (0.0, 0.0)) -> None:
         self.tid = tid
+        self.born = born                     # (x, y) of its first detection
         self.start = dev                     # of the span not summarised yet
         self.last = dev
         self.pts: list = []                  # (x, y) of that span, one per second
@@ -477,7 +478,7 @@ class Ld2454Source(Tap):
         self._last_people[t.id] = (dev, t.x, t.y)
         p = self._paths.get(t.id)
         if p is None:
-            p = self._paths[t.id] = _Path(t.id, dev, self._at_edge(t.bx, t.by))
+            p = self._paths[t.id] = _Path(t.id, dev, self._at_edge(t.bx, t.by), (t.bx, t.by))
         q = p.recent
         if not q or dev - q[-1][0] >= STEP_MS:
             q.append((dev, t.x, t.y))
@@ -634,8 +635,14 @@ class Ld2454Source(Tap):
         for p in self._paths.values():
             seen = self._wall(p.last)
             if p.walk is not None and seen is not None and self._now - seen <= SHOWN_MS:
-                out.append((*mapgeom.to_map(self.pose, *p.recent[-1][1:]), seen, *mapgeom.to_map(self.pose, *p.walk)))
+                out.append((*mapgeom.to_map(self.pose, *p.recent[-1][1:]), seen, *mapgeom.to_map(self.pose, *p.walk), (self.id, p.tid)))
         return tuple(out)
+
+    def trails(self) -> tuple:
+        if self.cfg is None or self.pose is None or not self.cfg["enabled"]:
+            return ()
+        return tuple(((self.id, p.tid), *mapgeom.to_map(self.pose, *p.recent[-1][1:]), *mapgeom.to_map(self.pose, *p.born), p.walked)
+                     for p in self._paths.values() if p.recent)
 
     def sights(self, now_ms: int) -> tuple:
         """Room light: the tracks with a kept detection in the batch that has just ended, from their first detection on. ``hits`` is the
