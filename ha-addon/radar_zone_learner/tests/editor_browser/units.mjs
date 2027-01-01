@@ -147,6 +147,8 @@ T.words = () => {
   assert.equal(S.condText({ type: "time", after: "17:00", before: "01:00" }, cat), "between 17:00 and 01:00");
   assert.equal(S.condText({ type: "state", entity_id: "sun.sun", op: "is_not", value: "x" }, cat), "Sun is not x");
   assert.equal(S.condText({ type: "state", entity_id: "sun.sun", op: "below", value: "30" }, cat), "Sun is below 30");
+  const c = (value, or) => ({ type: "state", entity_id: "sun.sun", op: "is", value, ...(or ? { or } : {}) });
+  assert.equal(S.condsText([c("a"), c("b", true), c("d"), c("e", true)], cat), "Sun is a or Sun is b, and Sun is d or Sun is e");
   assert.equal(S.nearest("light.turn_onn", cat.services.map((s) => s.id)), "light.turn_on"); assert.equal(S.nearest("vacuum.start", cat.services.map((s) => s.id)), null);
 };
 T.step_as_yaml_and_back = () => {

@@ -152,6 +152,7 @@ function runCard(A, r) {
   const word = { waiting: "waiting", running: "running", ok: "done", failed: "failed", cancelled: "cancelled", skipped: "skipped" }[r.state] || r.state;
   return h("div", { class: "card", key: "run" + r.id }, h("div", { class: "row" }, h("h4", { class: "grow" }, (z ? z.name : r.zone) + (r.event === "enter" ? ": entered" : ": left") + (r.test ? " (test)" : "")),
     chip(r.state === "ok" ? "on" : r.state === "failed" ? "warn" : ["waiting", "running"].includes(r.state) ? "held" : "off", word)), until && h("p", { class: "small mut" }, "Started " + clock(r.started_ms, A.now()) + until),
+  r.held && h("p", { class: "small mut" }, "Waits while somebody is there until its conditions are true. " + r.held),
   h("ul", { class: "stepsrun" }, r.steps.map((s) => h("li", { class: s.state }, h("span", { class: "mark" }, STEP[s.state] || ""), h("span", null, s.text, s.error && h("span", { class: "why bad" }, s.error))))));
 }
 
@@ -169,6 +170,14 @@ function livePanel(A) {
     btn("All activity", () => { A.tab = "activity"; A.render(); }, "sm ghost")];
 }
 
+// The same two switches as in Home Assistant. Both are off again after every start of the app.
+function remotePanel(A) {
+  const s = A.live && A.live.switches;
+  return s && [h("h3", null, "Access for a script"),
+    tick(s.live, "Map live data", (v) => A.switches({ live: v })), h("p", { class: "small mut" }, "Sends what the map shows (people, zones and their settings) to a sensor in Home Assistant."),
+    tick(s.control, "Map remote control", (v) => A.switches({ control: v })), h("p", { class: "small mut" }, "Lets a script turn a radar on the map and change zones. Whoever may publish on your MQTT broker can use it: switch it off when you are done. Both are off again after every start of the app.")];
+}
+
 function activityPanel(A) {
   const L = A.live || { activity: [], adjusted: [], runs: [], paused: false };
   return [h("div", { class: "row" }, h("h2", { class: "grow" }, "Activity"), btn(L.paused ? "Resume actions" : "Pause all actions", () => A.pause(!L.paused), "sm")),
@@ -176,6 +185,7 @@ function activityPanel(A) {
     h("h3", null, "What happened"), log(A, L.activity, "Nothing yet."),
     h("h3", null, "Adjusted by itself"), adjusted(A, L.adjusted),
     h("p", { class: "small mut" }, "Only leave delays (never below what you typed), ignored spots and the direction of a sensor left on \u201cAuto\u201d are adjusted. Zones and actions are never moved, added or deleted."),
+    remotePanel(A),
     h("p", { class: "small" }, h("a", { href: "./status" }, "Status of the learner")), h("p", { class: "small mut" }, "Version " + A.state.version)];
 }
 

@@ -347,6 +347,19 @@ class MapLayer(ExplainLayer):
             self._configure(self._clock_ms())
             self._save_sources()
 
+    def switches(self) -> dict:
+        """Any thread. 'Map live data' and 'Map remote control'."""
+        return {"live": self._live_on, "control": self._control_on}
+
+    def set_switches(self, live: Optional[bool] = None, control: Optional[bool] = None) -> dict:
+        if live is not None:
+            self._live_on = live
+            self.mpub.live(self._live_data())
+        if control is not None:
+            self._control_on = control
+            self.mpub.control(control)
+        return self.switches()
+
     # ------------------------------------------------------------ messages
     def _source_message(self, msg: SourceMessage, now_ms: int) -> None:
         """To the source ``msg.key``; key "scan": a prefix was seen; key "map": the switches, the place of a radar, a zone."""
@@ -361,11 +374,9 @@ class MapLayer(ExplainLayer):
         elif msg.key == "map":
             text = msg.payload.decode("utf-8", "replace").strip().upper()
             if not msg.retain and text in ("ON", "OFF") and msg.channel == "live":
-                self._live_on = text == "ON"
-                self.mpub.live(self._live_data())
+                self.set_switches(live=text == "ON")
             elif not msg.retain and text in ("ON", "OFF") and msg.channel == "control":
-                self._control_on = text == "ON"
-                self.mpub.control(self._control_on)
+                self.set_switches(control=text == "ON")
             elif not msg.retain and text in ("ON", "OFF"):
                 self.actions.set_paused(text == "OFF")
                 self.mpub.update(self._zones, self.actions.paused)

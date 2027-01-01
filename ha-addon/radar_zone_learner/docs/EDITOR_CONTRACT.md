@@ -122,7 +122,9 @@ the one in force, and while the owner drags, the one being dragged.
     `wait_*`, `parallel`, `stop`, `event`, `condition` steps are refused with the advice to put them in a script and call the script.
   - condition: `{type: "time", after: "HH:MM", before: "HH:MM"}` (over midnight when after > before; one of the two may be `null`) or
     `{type: "state", entity_id, op: "is"|"is_not"|"above"|"below", value}` (for `above` and `below` the value is a number as text,
-    strictly compared; a state that is no number does not hold). All must hold when the list starts.
+    strictly compared; a state that is no number does not hold). Either may have `or: true` (0.15.3; left out otherwise, never on the first):
+    it then belongs to the condition before it, and of such a group one is enough. All groups must hold when the list starts.
+    An `enter` list that may not start asks again every 10 s while somebody is there and runs once (0.15.3); its run is `waiting` meanwhile, with the reason in `held`. The pause ends it for good.
 - An id is never used again. The page sends `new<n>` for a new thing and takes the real id from the answer.
 - Limits: constants at the top of `core/maptypes.py`.
 
@@ -144,6 +146,7 @@ from the root of what was sent (`zones/0/enter/steps/1/data/brightness_pct`).
 | `GET ./api/live` | A and B | | `example_live()`; the page asks once a second while it is visible |
 | `GET ./api/catalog?fresh=1` | B | | `example_catalog()`; `{ok: false, error: "no_access"/"unreachable", text}` with 200 |
 | `GET ./api/heat?source=s1&kind=walk` | A | `kind` walk, presence | `{source, kind, cell_cm, cells: [[x, y, seconds]]}` in **radar cm** |
+| `POST ./api/switches` | A | `{live?, control?}` (0.15.3) | `{ok, live, control}`: 'Map live data' and 'Map remote control', also in `api/live` `switches`; 400 |
 | `POST ./api/suggest` | A | `{map}`, zones not needed | `example_suggest()`: `places[]` `{id, poly_cm, why, minutes, days, at}`, `text` when there is none, `left_out[]`, `cautions[]`, `poses[]` (in force or estimated, in the order of `sources`), `refused[]` `{id, ms, at_cm}` |
 | `POST ./api/suggest/no` | A | `{at}` of a place | `{ok, id}` |
 | `POST ./api/suggest/again` | A | `{id}` of a refusal | `{ok}`; 404 |

@@ -161,6 +161,29 @@ class ConditionTest(unittest.TestCase):
         _, conds, issues = lst([], [{"type": "state", "entity_id": "a.b", "op": "below", "value": " 7,5 "}])
         self.assertEqual((conds[0]["value"], [i.level for i in issues]), ("7.5", ["warning"]))   # a.b is in no catalogue
 
+    def test_or(self):
+        """`or` joins a condition to the one before it; of such a group one is enough, and all groups must hold."""
+        def is_on(entity, **kw):
+            return {"type": "state", "entity_id": entity, "op": "is", "value": "on", **kw}
+        a, b, c, d = is_on("a.a"), is_on("a.b", **{"or": True}), is_on("a.c"), is_on("a.d", **{"or": True})
+        for on in range(16):
+            A, B, C, D = (bool(on & 1 << i) for i in range(4))
+            states = {"a." + n: "on" if v else "off" for n, v in zip("abcd", (A, B, C, D))}
+            self.assertEqual(M.conditions_hold([a, b, c, d], 0, states)[0], (A or B) and (C or D), states)
+            self.assertEqual(M.conditions_hold([a, b, c], 0, states)[0], (A or B) and C, states)
+            self.assertEqual(M.conditions_hold([c, a, b], 0, states)[0], C and (A or B), states)
+        self.assertTrue(M.conditions_hold([a, b], 0, {"a.b": "on"})[0])           # one that cannot be read does not spoil the other
+        dark = {"type": "state", "entity_id": "s.lux", "op": "below", "value": "300"}
+        self.assertEqual(M.conditions_hold([dark, b, {"type": "time", "after": "17:00", "before": None, "or": True}], 720, {"s.lux": "1600"}),
+                         (False, "None of these was true: s.lux was 1600 (wanted: below 300); The state of a.b could not be read; It was 12:00 (wanted: from 17:00)."))
+        self.assertEqual(M.conditions_hold([dark], 0, {"s.lux": "1600"})[1], "s.lux was 1600; the list runs only when it is below 300.")
+
+    def test_or_is_checked_and_cleaned(self):
+        time = {"type": "time", "after": "07:00", "before": None}
+        self.assertEqual(lst([], [{**time, "or": True}, {**time, "or": True}, {**time, "or": False}, time])[1:], ([time, {**time, "or": True}, time, time], []))
+        for bad in (None, 1, "true", [], {}):
+            self.assertEqual(codes(lst([], [time, {**time, "or": bad}])[2]), ["bad_condition"], bad)
+
 
 class ZoneTest(unittest.TestCase):
     def setUp(self):

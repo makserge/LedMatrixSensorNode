@@ -335,6 +335,9 @@ class FlatTest(FlatRig, unittest.TestCase):
         self.assertEqual(self.layer.doc["zones"][0], {**first, "count_passers": True, "enter": {"conditions": [dark], "steps": [lamp]}, "leave": {
             **first["leave"], "after_s": 5, "after_mode": "fixed", "stay_min": 60, "steps": [{"delay_s": 3}, off]}})
         self.assertEqual(self.layer.doc["zones"][1], second)
+        either = [dark, {**dark, "op": "is", "value": "on", "or": True}]
+        self.remote(enter={"conditions": either})
+        self.assertEqual(self.layer.doc["zones"][0]["enter"], {"conditions": either, "steps": [lamp]})
         self.remote(stay_min=None, enter={"conditions": []})
         self.assertNotIn("stay_min", self.layer.doc["zones"][0]["leave"])
         self.assertEqual(self.layer.doc["zones"][0]["enter"], {"conditions": [], "steps": [lamp]})
@@ -934,6 +937,13 @@ class OverTheWireTest(FlatRig, unittest.TestCase):
         status, heat = self.ask("api/heat?source=s2&kind=presence")
         self.assertEqual((status, heat["source"], bool(heat["cells"])), (200, "s2", True))
         self.assertEqual(self.ask("api/scan", {})[0], 202)
+        self.assertEqual(self.ask("api/live")[1]["switches"], {"live": False, "control": False})
+        for bad in ({}, {"live": 1}, {"control": "on"}, {"live": None, "control": True}, {"other": True}):
+            self.assertEqual(self.ask("api/switches", bad)[0], 400, bad)
+        self.assertEqual(self.ask("api/switches", {"live": True, "control": True}), (200, {"ok": True, "live": True, "control": True}))
+        self.assertEqual(self.mqtt_last("radar_zones/map/control"), "ON")
+        self.assertEqual(self.ask("api/switches", {"control": False})[1], {"ok": True, "live": True, "control": False})
+        self.assertEqual((self.ask("api/live")[1]["switches"], self.mqtt_last("radar_zones/map/control")), ({"live": True, "control": False}, "OFF"))
         self.assertEqual(self.ask("api/learn/undo", {"id": "pose:s1:1"})[0], 404)
         self.assertEqual(self.ask("api/map/delete", {"rev": 1})[0], 200)
 

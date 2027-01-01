@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.3 - Conditions joined by "or"
+
+- Between two conditions of a zone you can choose **or** instead of **and**: of conditions joined by "or" one is enough. Example: *Panel illuminance is below
+  300* or *Ceiling light is on*. Maps saved before stay as they are. Remote control of zones knows it too (`"or": true`).
+- When somebody enters a zone and its conditions are not true, the actions no longer are skipped: they wait while somebody is there and run once as soon as the
+  conditions are true (it gets dark while you sit at the desk). This is also so for a time: *after 17:00* switches the lamp on at 17:00 if you are there.
+- **Map live data** and **Map remote control** can also be switched on the page, at the end of the tab *Activity*.
+
 ## 0.15.2 - Remote control of zones
 
 - While the switch **Map remote control** is on, a script may also add a zone, or change its name, outline, margin, time after leaving, the two rules for

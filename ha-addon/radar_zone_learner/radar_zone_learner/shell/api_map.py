@@ -44,8 +44,8 @@ class MapApi:
         """Part A's keys of ``GET api/live``."""
         v = self.layer.view
         if v is not None:
-            return dict(v["live"])
-        return {"rev": 0, "sources": [], "people": [], "zones": [], "activity": [], "adjusted": [], "problems": []}
+            return {**v["live"], "switches": self.layer.switches()}
+        return {"rev": 0, "sources": [], "people": [], "zones": [], "activity": [], "adjusted": [], "problems": [], "switches": self.layer.switches()}
 
     def heat(self, source: str, kind: str) -> Reply:
         heat = self.call(self.layer.heat, source, kind)
@@ -160,6 +160,13 @@ class MapApi:
 
     def scan(self) -> Reply:
         return Reply(202, {"ok": True, "until_ms": self.call(self.layer.scan, self.layer._clock_ms())})
+
+    def switches(self, body: dict) -> Reply:
+        """'Map live data' and 'Map remote control', the same as the switches in Home Assistant; one of them or both."""
+        want = {k: body[k] for k in ("live", "control") if k in body}
+        if not want or not all(isinstance(v, bool) for v in want.values()):
+            return error(400, "bad_request", "Say on or off.")
+        return Reply(200, {"ok": True, **self.call(lambda: self.layer.set_switches(**want))})
 
     # ------------------------------------------------------------ suggested places
     def suggest(self, body: dict) -> Reply:

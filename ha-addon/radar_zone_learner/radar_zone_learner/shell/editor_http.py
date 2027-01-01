@@ -30,7 +30,7 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' 
        "form-action 'none'")
 ACTIVITY_MAX = 60
 GET_ROUTES = ("api/state", "api/live", "api/catalog", "api/heat", "picture.png", "api/room", "api/room/live", "api/room/log")
-POST_ROUTES = {"api/picture": T.MAX_PICTURE_BYTES, "api/map": T.MAX_DOC_BYTES + 1024, "api/map/delete": 4096, "api/scan": 4096,
+POST_ROUTES = {"api/picture": T.MAX_PICTURE_BYTES, "api/map": T.MAX_DOC_BYTES + 1024, "api/map/delete": 4096, "api/scan": 4096, "api/switches": 4096,
                "api/check": T.MAX_DOC_BYTES, "api/test": 4096, "api/learn/undo": 4096, "api/suggest": T.MAX_DOC_BYTES + 1024,
                "api/suggest/no": 4096, "api/suggest/again": 4096, "api/actions/pause": 4096,
                "api/room": MAX_ROOM_BYTES, "api/room/mode": 4096, "api/room/auto": 4096}
@@ -144,6 +144,8 @@ class EditorHttp:
             return self.map_api.delete(body)
         if path == "api/scan":
             return self.map_api.scan()
+        if path == "api/switches":
+            return self.map_api.switches(body)
         if path == "api/suggest":
             return self.map_api.suggest(body)
         if path == "api/suggest/no":
