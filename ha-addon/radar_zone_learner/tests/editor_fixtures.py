@@ -104,7 +104,7 @@ _STATE = {
 }
 
 _LIVE = {
-    "now_ms": T0 + 71_640_000, "rev": 17, "paused": False,
+    "now_ms": T0 + 71_640_000, "rev": 17, "paused": False, "switches": {"live": False, "control": False},
     "sources": [{"id": "s1", "state": "live", "last_ms": T0 + 71_639_000, "why": ""},
                 {"id": "s2", "state": "silent", "last_ms": T0 + 71_460_000, "why": "No data for 3 min; its board is offline (node_two)."}],
     "people": [{"x_cm": 172, "y_cm": 208, "sources": ["s1"]}],
@@ -115,7 +115,7 @@ _LIVE = {
               {"id": "m0003", "state": "no_sensor", "people": 0, "since_ms": None, "left_s": None, "sources": [], "delay_s": 120,
                "why": "No sensor covers this zone. Its actions do not run."}],
     "runs": [{"id": "r12", "zone": "m0001", "event": "leave", "state": "waiting", "test": False, "started_ms": T0 + 71_600_000,
-              "resume_ms": T0 + 72_200_000, "steps": [{"text": "Light: Turn off (Floor lamp)", "state": "ok", "error": ""},
+              "resume_ms": T0 + 72_200_000, "held": "", "steps": [{"text": "Light: Turn off (Floor lamp)", "state": "ok", "error": ""},
                                                       {"text": "Wait 10 minutes", "state": "running", "error": ""},
                                                       {"text": "Media player: Turn off (TV)", "state": "waiting", "error": ""}]}],
     "activity": [{"id": "b7", "ms": T0 + 70_920_000, "kind": "run", "text": "Sofa: entered, 2 actions ran, all ok",
@@ -203,6 +203,7 @@ class FakeMapApi:
         self.png = example_png()
         self.saved = []
         self.suggested, self.refused, self.asked = example_suggest(), [], []
+        self.switched = {"live": False, "control": False}
 
     def state(self) -> dict:
         s = example_state()
@@ -215,7 +216,7 @@ class FakeMapApi:
         s = example_live()
         for k in ("now_ms", "paused", "runs"):
             del s[k]
-        s["adjusted"] = []
+        s["adjusted"], s["switches"] = [], dict(self.switched)
         s["activity"] = [e for e in s["activity"] if e["id"].startswith("a")]
         return s
 
@@ -249,6 +250,11 @@ class FakeMapApi:
 
     def remote_zone(self, payload):
         """Not a page's call: it comes over MQTT."""
+
+    def switches(self, body):
+        from radar_zone_learner.shell.editor_http import Reply
+        self.switched.update(body)
+        return Reply(200, {"ok": True, **self.switched})
 
     def scan(self):
         from radar_zone_learner.shell.editor_http import Reply

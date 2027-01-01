@@ -17,6 +17,9 @@ DESK, PHONE = (1120, 720, False), (390, 800, True)
 SOFA = [[60, 50], [210, 50], [210, 125], [60, 125]]          # picture pixels of the zone in the fixture
 
 
+TICKED = "(() => { const e = [...document.querySelectorAll('.side .tick')].find(e => e.innerText.includes('%s')); if (!e) return false; e.querySelector('input').click(); return true; })()"
+
+
 @unittest.skipIf(CHROME is None, "Chrome is not installed")
 class PageCase(unittest.TestCase):
     @classmethod
@@ -533,6 +536,78 @@ class ActionsTest(PageCase):
         self.assertEqual(self.sent()["zones"][0]["enter"]["conditions"][-1],
                          {"type": "state", "entity_id": "sun.sun", "op": "below", "value": "30"})
 
+    def test_conditions_joined_by_or(self):
+        p = self.open(PHONE)
+        self.sofa()
+        p.click("Change", "[data-list=enter]")
+        p.click("Add a state")
+        p.type("[data-pick=cond1] input", "sun")
+        p.click_css("[data-pick=cond1] .found button")
+        p.type(".sheet input[aria-label=Value]", "below_horizon")
+        p.see("All of these must be true")
+        p.click("or", ".sheet")
+        p.see("one is enough")
+        if SHOTS:
+            p.shot(os.path.join(SHOTS, "conditions_or.png"))
+        p.click("Done")
+        p.see("Only if: between 17:00 and 01:00 or Sun is below_horizon.")
+        p.click("Change", "[data-list=enter]")                                 # opened again as it was left
+        p.see("one is enough")
+        p.click("Add a time")
+        p.js("document.querySelectorAll('.sheet .card button.danger')[0].click()")     # the first goes: the next has nothing to be joined to
+        p.choose(".sheet input[type=time]", "08:00")
+        p.click("Done")
+        p.see("Only if: Sun is below_horizon, and after 08:00.")
+        p.click("Save")
+        self.assertEqual(self.sent()["zones"][0]["enter"]["conditions"], [{"type": "state", "entity_id": "sun.sun", "op": "is", "value": "below_horizon"},
+                         {"type": "time", "after": "08:00", "before": None}])
+
+    def test_removing_a_condition_keeps_the_others_joined_as_they_were(self):
+        def t(hour, **kw):
+            return {"type": "time", "after": hour, "before": None, **kw}
+        OR = {"or": True}
+        for joins, gone, left in (("o&", 0, "&"), ("o&", 1, "&"), ("o&", 2, "o"), ("&o", 0, "o"), ("&o", 1, "&"), ("oo", 1, "o"), ("oo", 0, "o")):
+            with self.subTest(joins + str(gone)):
+                def prepare(srv):
+                    srv.map.doc["zones"][0]["enter"]["conditions"] = [t("10:00"), *(t("1%d:00" % (i + 1), **(OR if j == "o" else {})) for i, j in enumerate(joins))]
+                p = self.open(prepare=prepare)
+                self.sofa()
+                p.click("Change", "[data-list=enter]")
+                p.js("document.querySelectorAll('.sheet .card button.danger')[%d].click()" % gone)
+                p.click("Done")
+                p.click("Save")
+                got = self.sent()["zones"][0]["enter"]["conditions"]
+                self.assertEqual([c.get("or", False) for c in got], [False, left == "o"])
+
+    def test_the_switches_for_a_script(self):
+        p = self.open(PHONE)
+        self.tab("Activity")
+        def switched(**want):                                                   # the box shows it at once, the answer comes a moment later
+            for _ in range(100):
+                if self.srv.map.switched == want:
+                    return
+                time.sleep(0.03)
+            self.fail(self.srv.map.switched)
+        on = "document.querySelectorAll('.side input[type=checkbox]:checked').length === %d"
+        p.until(TICKED % "Map live data")
+        p.until(on % 1)
+        p.until(TICKED % "Map remote control")
+        p.until(on % 2)
+        switched(live=True, control=True)
+        if SHOTS:
+            p.js("[...document.querySelectorAll('.side .tick')].pop().scrollIntoView({block: 'center'})")
+            p.shot(os.path.join(SHOTS, "switches.png"))
+        p.until(TICKED % "Map remote control")
+        p.until(on % 1)
+        switched(live=True, control=False)
+
+    def test_a_list_that_waits_for_its_conditions(self):
+        def prepare(srv):
+            why = "sensor.lux was 1600; the list runs only when it is below 300."
+            srv.actions.live_patch = {"runs": [{**F.example_live()["runs"][0], "event": "enter", "resume_ms": None, "held": why}]}
+        p = self.open(PHONE, prepare=prepare)
+        p.see("Waits while somebody is there until its conditions are true. sensor.lux was 1600")
+
     def test_a_late_focus_does_not_open_the_list_again(self):
         """A busy computer: the timer that puts the cursor into the first field comes after the action was chosen."""
         p = self.open()
@@ -1004,7 +1079,7 @@ class ZonesTest(PageCase):
         p.type(".inp.title", "Desk")
         p.type("input[aria-label='Time after leaving']", "1,5")
         p.click("More", ".side")
-        p.js("[...document.querySelectorAll('.side .tick')].find(e => e.innerText.includes('Do not count people who only walk through')).querySelector('input').click()")
+        p.until(TICKED % "Do not count people who only walk through")       # the section may still be opening
         p.choose(".side details select", "run_leave")
         p.type("input[aria-label='Minutes without a sensor']", "20")
         p.click("Choose")

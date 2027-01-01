@@ -290,6 +290,23 @@ def _step(raw: object, allow_system: bool, path: str, issues: list) -> Optional[
 
 
 # ---------------------------------------------------------------- conditions
+def _conditions(conditions: list, cat: Optional[Index], path: str, issues: list) -> list:
+    """The clean conditions. ``or`` (joined to the one before by "or" instead of "and") is kept only where it says something."""
+    out = []
+    for i, raw in enumerate(conditions):
+        p = _join(path, i)
+        c = _condition(raw, cat, p, issues)
+        if c is None:
+            continue
+        joined = raw.get("or", False)
+        if not isinstance(joined, bool):
+            issues.append(Issue(_join(p, "or"), "bad_condition", "'or' must be true or false."))
+        elif joined and i:
+            c["or"] = True
+        out.append(c)
+    return out
+
+
 def _condition(raw: object, cat: Optional[Index], path: str, issues: list) -> Optional[dict]:
     def bad(code: str, text: str, *more) -> None:
         issues.append(Issue(_join(path, *more), code, text))
@@ -320,7 +337,7 @@ def _condition(raw: object, cat: Optional[Index], path: str, issues: list) -> Op
         else:
             if cat is not None and cat.entities and entity not in cat.entities:
                 issues.append(Issue(_join(path, "entity_id"), "unknown_entity",
-                                    f"{entity} is not in Home Assistant now; the list will not run without it.", "warning"))
+                                    f"{entity} is not in Home Assistant now; until it is, this condition is not true.", "warning"))
             if op in ("above", "below"):
                 value = value.strip().replace(",", ".")
             return {"type": "state", "entity_id": entity, "op": op, "value": value}
@@ -344,28 +361,48 @@ def _minutes(hhmm: str) -> int:
     return int(hhmm[:2]) * 60 + int(hhmm[3:5])
 
 
+def _miss(c: dict, minute_of_day: int, states: Mapping[str, str]) -> Optional[tuple]:
+    """None when the condition holds, else (what was found, what was wanted or "" when nothing could be compared)."""
+    if c["type"] == "time":
+        a = _minutes(c["after"]) if c["after"] else 0
+        b = _minutes(c["before"]) if c["before"] else 1440
+        if a <= minute_of_day < b if a < b else minute_of_day >= a or minute_of_day < b:
+            return None
+        span = " ".join(w for w in (f"from {c['after']}" if c["after"] else "", f"until {c['before']}" if c["before"] else "") if w)
+        return f"It was {minute_of_day // 60:02d}:{minute_of_day % 60:02d}", span
+    now = states.get(c["entity_id"])
+    if c["op"] in ("above", "below"):
+        got, limit = _threshold(now), _threshold(c["value"])
+        if got is None or limit is None:
+            return f"{c['entity_id']} gave no number{'' if now is None else f' (it was {now})'}", ""
+        return None if (got > limit if c["op"] == "above" else got < limit) else (f"{c['entity_id']} was {now}", f"{c['op']} {c['value']}")
+    if now is None or (now in _UNKNOWN_STATES and c["value"] not in _UNKNOWN_STATES):
+        return f"The state of {c['entity_id']} could not be read", ""
+    return None if (now == c["value"]) == (c["op"] == "is") else (f"{c['entity_id']} was {now}", f"{'' if c['op'] == 'is' else 'not '}{c['value']}")
+
+
 def conditions_hold(conditions: list, minute_of_day: int, states: Mapping[str, str]) -> tuple:
-    """(True | False, English reason). A state that is not in ``states`` is False."""
+    """(True | False, English reason). A state that is not in ``states`` is False.
+
+    A condition with ``or`` belongs to the one before it: of such a group one is enough. All groups must hold."""
+    groups: list = []
     for c in conditions:
-        if c["type"] == "time":
-            a = _minutes(c["after"]) if c["after"] else 0
-            b = _minutes(c["before"]) if c["before"] else 1440
-            if not (a <= minute_of_day < b if a < b else minute_of_day >= a or minute_of_day < b):
-                span = " ".join(w for w in (f"from {c['after']}" if c["after"] else "", f"until {c['before']}" if c["before"] else "") if w)
-                return False, f"It was {minute_of_day // 60:02d}:{minute_of_day % 60:02d}; the list runs only {span}."
-            continue
-        now = states.get(c["entity_id"])
-        if c["op"] in ("above", "below"):
-            got, limit = _threshold(now), _threshold(c["value"])
-            if got is None or limit is None:
-                return False, f"{c['entity_id']} gave no number{'' if now is None else f' (it was {now})'}."
-            if not (got > limit if c["op"] == "above" else got < limit):
-                return False, f"{c['entity_id']} was {now}; the list runs only when it is {c['op']} {c['value']}."
-            continue
-        if now is None or (now in _UNKNOWN_STATES and c["value"] not in _UNKNOWN_STATES):
-            return False, f"The state of {c['entity_id']} could not be read."
-        if (now == c["value"]) != (c["op"] == "is"):
-            return False, f"{c['entity_id']} was {now}; the list runs only when it is {'' if c['op'] == 'is' else 'not '}{c['value']}."
+        if c.get("or") and groups:
+            groups[-1].append(c)
+        else:
+            groups.append([c])
+    for group in groups:
+        missed = []
+        for c in group:
+            miss = _miss(c, minute_of_day, states)
+            if miss is None:
+                break
+            missed.append((c, *miss))
+        else:
+            if len(missed) > 1:
+                return False, "None of these was true: " + "; ".join(found + (f" (wanted: {wanted})" if wanted else "") for _, found, wanted in missed) + "."
+            c, found, wanted = missed[0]
+            return False, found + (f"; the list runs only {'' if c['type'] == 'time' else 'when it is '}{wanted}." if wanted else ".")
     return True, ""
 
 
@@ -400,7 +437,7 @@ def validate_list(steps: object, conditions: object, catalog, allow_system: bool
     elif len(conditions) > T.MAX_CONDITIONS:
         issues.append(Issue(_join(path, "conditions"), "too_many", f"A list can have at most {T.MAX_CONDITIONS} conditions."))
     else:
-        conds = [c for c in (_condition(raw, cat, _join(path, "conditions", i), issues) for i, raw in enumerate(conditions)) if c]
+        conds = _conditions(conditions, cat, _join(path, "conditions"), issues)
     return clean, conds, issues
 
 

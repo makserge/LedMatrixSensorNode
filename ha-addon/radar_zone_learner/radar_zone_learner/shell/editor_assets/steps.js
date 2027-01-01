@@ -49,6 +49,9 @@ function condText(c, cat) {
   return thing(cat, "entity_id", c.entity_id) + ({ is_not: " is not ", above: " is above ", below: " is below " }[c.op] || " is ") + c.value;
 }
 
+// "A or B, and C": a condition with `or` belongs to the one before it, and one of such a group is enough.
+const condsText = (list, cat) => list.map((c, i) => (i ? (c.or ? " or " : ", and ") : "") + condText(c, cat)).join("");
+
 // ---------------------------------------------------------------- what people paste -> the form of the document
 function seconds(v) {
   if (typeof v === "number") return v;
@@ -219,5 +222,5 @@ function nearest(id, ids) {
   return best;
 }
 
-export { TARGET_KEYS, service, serviceTitle, thing, fmtWait, stepTitle, stepDetail, condText, seconds, toStep, stepsFrom, stepYaml, fieldKind, domains,
+export { TARGET_KEYS, service, serviceTitle, thing, fmtWait, stepTitle, stepDetail, condText, condsText, seconds, toStep, stepsFrom, stepYaml, fieldKind, domains,
   toText, fits, fromText, search, nearest };

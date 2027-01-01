@@ -65,11 +65,11 @@ moves nothing on the map. It tells what the radar sees at 1, 2 and 3 m; the view
 LD2454, its range and its viewing angle. The arc is the distance it reports (`<node_prefix>/radar/ld2412/data`), solid for moving and dotted for still. It is
 no spot, because this radar does not know the direction. Nothing is switched by it.
 
-**Live data for a script.** The switch *Map live data* (`switch.radar_zones_map_live`) fills `sensor.radar_zones_map_live_data`: its attributes `sensors`, `people`
+**Live data for a script.** The switch *Map live data* (`switch.radar_zones_map_live`, also on the page at the end of the tab *Activity*) fills `sensor.radar_zones_map_live_data`: its attributes `sensors`, `people`
 (map centimetres) and `zones` are what the map shows, sent once a second at most and only when something changed. It is off, and off again after every start
 of the app. The recorder of Home Assistant keeps the positions while it is on; exclude the sensor there if you do not want that.
 
-**Remote control of a radar and of zones.** While the switch *Map remote control* (`switch.radar_zones_map_control`) is on, a script may set where a radar
+**Remote control of a radar and of zones.** While the switch *Map remote control* (`switch.radar_zones_map_control`, also at the end of the tab *Activity*) is on, a script may set where a radar
 hangs and looks: publish `{"rev": 12, "node": "radar_node", "heading_deg": 180, "mirror": true}` to `radar_zones/map/pose/set`, not retained. `rev` must be the
 one in *Map live data*, so that a newer map is never overwritten; `x_cm`, `y_cm`, `height_cm` and `tilt_deg` may be given too. For a zone publish
 `{"rev": 12, "zone": "m0003", "poly_cm": [[0, 0], [90, 0], [90, 60], [0, 60]], "after_s": 20}` to `radar_zones/map/zone/set`; `"zone": "new"` with a `name` and a
@@ -77,14 +77,21 @@ one in *Map live data*, so that a newer map is never overwritten; `x_cm`, `y_cm`
 zone does is set with `"enter"` and `"leave"`, each with `steps` and `conditions` as the page stores them:
 `{"steps": [{"action": "light.turn_on", "target": {"entity_id": ["light.sofa"]}, "data": {"brightness_pct": 40}}], "conditions": [{"type": "state", "entity_id":
 "sensor.brightness", "op": "below", "value": "30"}]}`; a condition may also be `{"type": "time", "after": "17:00", "before": "23:00"}`, a step a wait `{"delay_s": 30}`.
+A condition with `"or": true` is joined to the one before it by "or".
 Only `turn_on` and `turn_off` of `light`, `switch` and `fan` entities are accepted: no locks, covers, scenes, scripts or messages, and a list that holds one of
 those is neither shown nor replaced. Mind that a `switch` can be anything that is wired to it. Rooms and the scale cannot be changed this way, and nothing can
 be deleted. A new outline lets the zone start again. What became of the last command is in *Activity* and in `remote` of the live data. The switch is off, and off again after every start of the app. Switch it on only for as long as you need it: whoever may publish on your
 broker can use it.
 
+**Conditions.** *Only if* under *Advanced* holds up to five conditions for each list. They are joined by "and"; between two of them you can choose "or". Of
+conditions joined by "or" one is enough, and such a group counts as one: *A or B, and C* means that C must be true and one of A and B. Example for a lamp that
+blinds the brightness sensor itself: *Panel illuminance is below 300* or *Ceiling light is on*.
+When somebody enters and the conditions are not true, the list waits. They are checked again every 10 seconds while somebody is there, and the list runs once as
+soon as they are true: you sit at the desk, it gets dark, and the lamp comes on. A lamp you then switch off by hand stays off until the next time somebody enters.
+
 **Room light.** Three lamps of one room can be looked after together instead of zone by zone: see the section *Room light* below.
 
-**Pausing the actions.** Switching *Zone actions* off stops the running lists at once. The rest of a list that had begun is not run later, also
+**Pausing the actions.** Switching *Zone actions* off stops the running lists at once, also one that waits for its conditions: it starts again only when somebody enters the next time. The rest of a list that had begun is not run later, also
 not the 'off' after a wait; a leave delay that was still running goes on when the switch is on again.
 
 **What it does by itself.** It makes the leave delay longer when people are back shortly after it (up to three times what you typed, never

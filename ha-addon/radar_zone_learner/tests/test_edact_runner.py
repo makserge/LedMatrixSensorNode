@@ -242,6 +242,204 @@ class EventTest(Rig):
         self.event("enter")
         self.assertEqual(self.took(), ["on"])
 
+    def test_one_of_several_states_is_enough(self):
+        self.use(zone(enter_if=[{"type": "state", "entity_id": "sensor.lux", "op": "below", "value": "300"},
+                                {"type": "state", "entity_id": "switch.ceiling", "op": "is", "value": "on", "or": True}]))
+        self.api.now.update({"sensor.lux": "1600", "switch.ceiling": "off"})
+        self.event("enter")
+        self.event("leave", delay=0)
+        self.assertEqual(self.took(), ["off"])
+        self.api.now["switch.ceiling"] = "on"                                     # the lamp itself makes the room bright
+        self.event("enter")
+        self.assertEqual(self.took(), ["on"])
+
+
+class HeldTest(Rig):
+    """Somebody is there, and the conditions of the "entered" list become true later."""
+    DARK = {"type": "state", "entity_id": "s.lux", "op": "below", "value": "300"}
+
+    def bright(self, **kw):
+        self.api.now["s.lux"] = "1600"
+        self.use(zone(enter_if=[self.DARK], **kw))
+        self.event("enter")
+        self.run_for(300)
+        self.assertEqual(self.took(), [])
+
+    def test_it_gets_dark_while_somebody_is_there(self):
+        self.bright()
+        self.assertEqual(self.said(), ["Sofa: entered, the actions wait for their conditions"])      # said once
+        run = self.runner.view()["runs"][0]
+        self.assertEqual((run["state"], run["resume_ms"], run["held"]), ("waiting", None, "s.lux was 1600; the list runs only when it is below 300."))
+        self.api.now["s.lux"] = "299"
+        self.run_for(11)
+        self.assertEqual(self.took(), ["on"])
+        self.assertEqual(self.said()[-1], "Sofa: its conditions have become true, 1 action ran, all ok")
+        for lux in ("1600", "20", "1600", "20"):                                 # once; a lamp switched off by hand stays off
+            self.api.now["s.lux"] = lux
+            self.run_for(60)
+        self.assertEqual(self.took(), [])
+        self.event("leave", delay=0)
+        self.event("enter")
+        self.assertEqual(self.took(), ["off", "on"])
+
+    def test_gone_before_it_got_dark(self):
+        self.bright()
+        self.event("leave")
+        self.api.now["s.lux"] = "5"
+        self.run_for(D - 5)
+        self.assertEqual(self.took(), [])
+        self.event("enter")                                                      # back within the leave delay
+        self.assertEqual(self.took(), ["on"])
+
+    def test_it_writes_nothing_while_it_waits(self):
+        self.bright()
+        file = self.dir / "map" / "runtime.json"
+        file.unlink()
+        self.run_for(120)
+        self.assertFalse(file.exists())
+
+    def test_over_a_restart_and_a_silence(self):
+        for gap in (self.restart, self.silence):
+            with self.subTest(gap.__name__):
+                self.setUp()
+                self.bright()
+                gap()
+                self.run_for(60)
+                self.assertEqual(self.took(), [])
+                self.api.now["s.lux"] = "5"
+                self.run_for(11)
+                self.assertEqual(self.took(), ["on"])
+                self.event("leave", delay=0)
+                self.assertEqual(self.took(), ["off"])
+
+    def test_a_restart_in_the_leave_delay(self):
+        for twice in (False, True):
+            with self.subTest(twice):
+                self.setUp()
+                self.bright()
+                self.event("leave")
+                self.run_for(10)
+                if twice:
+                    self.restart(state="free")
+                self.api.down = True                                             # the whole computer was started again
+                self.restart(state="occupied")
+                self.run_for(60)
+                self.api.down = False
+                self.run_for(60)
+                self.assertEqual(self.took(), [])
+                self.api.now["s.lux"] = "5"
+                self.run_for(11)
+                self.assertEqual(self.took(), ["on"])
+
+    def test_a_list_that_ran_is_not_run_again_after_a_restart_in_the_leave_delay(self):
+        self.api.now["s.lux"] = "5"
+        self.use(zone(enter_if=[self.DARK]))
+        self.event("enter")
+        self.event("leave")
+        self.restart(state="occupied")
+        self.run_for(60)
+        self.assertEqual(self.took(), ["on"])
+
+    def silence(self):
+        self.state["m0001"] = "unavailable"
+        self.run_for(300)
+        self.state["m0001"] = "occupied"
+        self.run_for(1)
+
+    def test_gone_in_a_silence(self):
+        self.bright()
+        self.state["m0001"] = "unavailable"
+        self.run_for(10)
+        self.api.now["s.lux"] = "5"
+        self.state["m0001"] = "free"
+        self.run_for(D + 2)
+        self.assertEqual(self.took(), ["off"])
+
+    def test_home_assistant_is_away_for_long(self):
+        self.bright()
+        self.api.down = True
+        self.api.now["s.lux"] = "5"
+        self.run_for(600)
+        self.assertEqual(self.took(), [])
+        self.api.down = False
+        self.run_for(11)
+        self.assertEqual(self.took(), ["on"])
+
+    def test_home_assistant_goes_away_at_the_first_action(self):
+        self.bright()
+        self.api.now["s.lux"] = "5"
+        self.api.during = lambda: setattr(self.api, "down", True)
+        self.run_for(300)
+        run = self.runner.view()["runs"][0]
+        self.assertEqual((self.took(), run["state"], run["held"]), ([], "waiting", "Home Assistant cannot be reached."))
+        self.api.down, self.api.during = False, None
+        self.run_for(11)
+        self.assertEqual(self.took(), ["on"])
+
+    def test_home_assistant_is_away_while_it_is_set_up_anew(self):
+        def change():
+            self.use(zone(enter_if=[{**self.DARK, "value": "301"}]))
+        for gap in (self.restart, self.silence, change):
+            with self.subTest(gap.__name__):
+                self.setUp()
+                self.bright()
+                self.api.down = True
+                gap()
+                self.run_for(120)
+                self.api.now["s.lux"], self.api.down = "5", False
+                self.run_for(11)
+                self.assertEqual(self.took(), ["on"])
+
+    def test_its_later_waits_show_their_time(self):
+        self.bright(enter=("on", 300, "dim"))
+        self.api.now["s.lux"] = "5"
+        self.run_for(11)
+        run = self.runner.view()["runs"][0]
+        self.assertEqual((run["state"], run["held"], run["resume_ms"] is None), ("waiting", "", False))
+        self.run_for(300)
+        self.assertEqual(self.took(), ["on", "dim"])
+
+    def test_the_pause_in_a_silence_ends_it_too(self):
+        self.bright()
+        self.state["m0001"] = "unavailable"
+        self.run_for(5)
+        self.runner.set_paused(True)
+        self.runner.set_paused(False)
+        self.state["m0001"] = "occupied"
+        self.api.now["s.lux"] = "5"
+        self.run_for(30)
+        self.assertEqual(self.took(), [])
+
+    def test_the_lists_are_changed_meanwhile(self):
+        self.bright()
+        self.use(zone(leave=("out",), enter_if=[self.DARK]))                      # the other list: goes on waiting
+        self.use(zone(enter=("other",), leave=("out",), enter_if=[{**self.DARK, "value": "100"}]))
+        self.api.now["s.lux"] = "200"
+        self.run_for(30)
+        self.assertEqual(self.took(), [])
+        self.api.now["s.lux"] = "99"
+        self.run_for(30)
+        self.assertEqual(self.took(), ["other"])
+
+    def test_the_pause_ends_it(self):
+        self.bright()
+        self.runner.set_paused(True)
+        self.api.now["s.lux"] = "5"
+        self.run_for(30)
+        self.runner.set_paused(False)
+        self.run_for(30)
+        self.assertEqual(self.took(), [])
+
+    def test_a_left_list_is_still_skipped(self):
+        self.api.now["s.lux"] = "1600"
+        self.use(zone(leave_if=[self.DARK]))
+        self.event("enter")
+        self.event("leave", delay=0)
+        self.api.now["s.lux"] = "5"
+        self.run_for(60)
+        self.assertEqual(self.took(), ["on"])
+        self.assertEqual(self.said()[-1], "Sofa: left, the actions did not run")
+
 
 class NoAnswerTest(Rig):
     def test_an_entered_list_is_dropped_after_20_s(self):

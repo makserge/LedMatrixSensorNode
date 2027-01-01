@@ -166,6 +166,7 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.post("api/test", {"zone": "m0001", "event": "enter"})[0], 202)
         self.assertEqual(self.post("api/check", {"steps": [], "conditions": []})[0], 200)
         self.assertEqual(self.post("api/scan", {})[0], 202)
+        self.assertEqual(self.post("api/switches", {"live": True}), (200, {"ok": True, "live": True, "control": False}))
         with mock.patch.object(self.map, "undo_pose", side_effect=NotImplementedError):
             self.assertEqual(self.post("api/learn/undo", {"id": "pose:s1:1"})[0], 501)
             self.assertEqual(self.post("api/learn/undo", {"id": "d-m0001-3"})[0], 200)

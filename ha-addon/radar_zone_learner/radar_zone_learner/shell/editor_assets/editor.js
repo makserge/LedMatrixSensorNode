@@ -231,6 +231,11 @@ A.test = (id, event) => {
   A.sheet = { type: "test", zone: id, event, run };
   A.render();
 };
+A.switches = async (want) => {
+  const r = await send("api/switches", want);
+  if (r.status === 200) { if (A.live) A.live.switches = { live: r.body.live, control: r.body.control }; } else A.say(r.body.text);
+  A.render();
+};
 A.pause = async (on) => {
   const r = await send("api/actions/pause", { on });
   if (r.status === 200) { A.state.actions.paused = r.body.paused; if (A.live) A.live.paused = r.body.paused; } else A.say(r.body.text);

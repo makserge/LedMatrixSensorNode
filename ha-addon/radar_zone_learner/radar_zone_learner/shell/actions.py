@@ -18,6 +18,9 @@ was switched off a minute later. An "entered" list stands still meanwhile. A dep
 of the zone: over a restart of the app and over a brake of the flap guard. It begins when no sensor says anything for ``DARK_REST_S``; a
 valid state is compared instead.
 
+An "entered" list whose conditions do not hold stays (``held`` says why) and asks again every ``HOLD_S`` while somebody is there: it gets
+dark, and the lamp comes on. It runs once; a lamp that is switched off by hand afterwards stays off until the next time somebody enters.
+
 The pause (the switch 'Zone actions') stops every list; the rest of one that had begun is dropped for good, a leave delay goes on after it.
 """
 from __future__ import annotations
@@ -47,6 +50,7 @@ THREADS = 4
 START_LIMIT_S = {"enter": 20, "leave": 12 * 3600}  # a list that cannot begin within this time after it was due is dropped
 LEAVE_TELL_S, LEAVE_SLOW_S = 600, 300             # a "left" list without an answer: told after, then tried every
 AGAIN_S = (60, 300)                               # what Home Assistant did not know (it is still starting) is tried again by a "left" list
+HOLD_S = 10                                       # an "entered" list whose conditions did not hold asks again after this
 STEP_RETRIES = 2
 RETRY_S = 2
 FLAP_RUNS, FLAP_WINDOW_S, FLAP_PAUSE_S = 60, 3600, 600    # 30 visits an hour: a kitchen has 20
@@ -110,6 +114,7 @@ class _Run:
         self.i = 0
         self.was: Optional[str] = None            # ``last`` of the zone before this list began
         self.before: Optional[str] = None         # "entered": ``last`` before the event
+        self.held = ""                            # "entered": why the conditions did not hold, the last time they were asked
         self.told = False                         # the page knows that Home Assistant does not answer
         self.unknown: set = set()                 # steps Home Assistant did not know
         self.only: Optional[set] = None           # another try: these steps and no others
@@ -148,8 +153,10 @@ class _Run:
                 "unknown": sorted(self.unknown)}
 
     def json(self) -> dict:
+        held = self.held if not self.begun and not self.over else ""
         return {"id": self.id, "zone": self.zone.id, "event": self.event, "state": self.state, "test": self.test,
-                "started_ms": self.started_ms, "resume_ms": self.at_ms if self.state == "waiting" else None,
+                "started_ms": self.started_ms, "resume_ms": self.at_ms if self.state == "waiting" and not held else None,
+                "held": held,
                 "steps": [{"text": t, "state": s, "error": e} for t, (s, e) in zip(self.texts, self.marks)]}
 
 
@@ -161,7 +168,7 @@ class _Zone:
         self.run: Optional[_Run] = None
         self.busy: Optional[_Run] = None          # in the pool now; perhaps a cancelled one whose call is still going on
         self.hand: Optional[_Run] = None
-        self.owed = False                         # somebody was there before, and the new "entered" list could not begin
+        self.owed: object = False                 # somebody was there before, and the new "entered" list could not begin; a text: it was ``held``
         self.held_leave: Optional[tuple] = None   # (at, at_ms, people) of a leave delay that the pause interrupted
         self.left: Optional[dict] = None          # {"at_ms", "people"}: a departure whose list could not begin before a restart or a brake
         self.sync = True                          # compare the next valid state with ``last``
@@ -206,6 +213,7 @@ class ActionRunner(NullActions):
         self._started = False
         self._save_queued = False
         self._write_failed = False
+        self._written = b""
         old = self._load()
         self._paused = old.get("paused") is True
         self._seq = old["seq"] if isinstance(old.get("seq"), int) and not isinstance(old.get("seq"), bool) else 0
@@ -241,6 +249,8 @@ class ActionRunner(NullActions):
                 rec["left"] = z.left
             if z.owed or (r is not None and not r.over and not r.begun and r.event == "enter"):
                 rec["owed"] = True                              # an "entered" list that is still to begin
+                if isinstance(z.owed, str) or (r is not None and not r.over and r.held):
+                    rec["held"] = True
             zones[z.id] = rec
         return json.dumps({"schema": 1, "paused": self._paused, "seq": self._seq, "zones": zones}, separators=(",", ":")).encode("utf-8")
 
@@ -251,10 +261,12 @@ class ActionRunner(NullActions):
                 if self._stopping and not last:
                     return
                 data = self._snapshot()
+            if data == self._written:
+                return
             try:
                 (self.data_dir / "map").mkdir(parents=True, exist_ok=True)
                 atomic_write(self.data_dir / "map" / RUNTIME_FILE, data)
-                self._write_failed = False
+                self._write_failed, self._written = False, data
             except OSError as exc:
                 if not self._write_failed:
                     log.warning("%s cannot be written: %s", RUNTIME_FILE, exc.__class__.__name__)
@@ -358,7 +370,7 @@ class ActionRunner(NullActions):
             return
         z.last = rec["last"]
         z.complete = rec.get("complete") is True
-        z.owed = z.last == "enter" and rec.get("owed") is True
+        z.owed = z.last == "enter" and rec.get("owed") is True and ("The app was started again." if rec.get("held") is True else True)
         rest = rec.get("rest")
         if (isinstance(rest, dict) and rest.get("event") == z.last and type(rest.get("i")) is int and type(rest.get("at_ms")) is int and type(rest.get("wait")) is bool
                 and 0 <= rest["i"] < len(z.doc[z.last]["steps"]) and rest.get("fp") == _fingerprint(z.doc[z.last]["steps"])):
@@ -382,6 +394,9 @@ class ActionRunner(NullActions):
         if r is None or r.over or r.event not in events:
             return
         self._cancel(r)
+        if r.held and not r.begun:                        # somebody is there, and the new list has not been asked yet
+            self._new_run(z, "enter", self.monotonic(), self.clock_ms(), r.people).before = r.before
+            self._hold(z.run, r.held)
         if r.event == "leave" and not r.begun:            # still in the leave delay: the new list takes its place
             self._new_run(z, "leave", r.at, r.at_ms, r.people)
 
@@ -421,8 +436,16 @@ class ActionRunner(NullActions):
     def _not_entered(r: _Run) -> None:
         """The "entered" list could not begin. If an earlier one ran and its "left" list did not, that one is still to come."""
         z = r.zone
+        if r.held:                                            # the visit counted, only the list is still to come
+            z.owed = r.held
+            return
         z.owed = r.before == "enter"
         z.last = "enter" if z.owed else "leave"
+
+    @staticmethod
+    def _hold(r: _Run, why: str) -> None:
+        """An "entered" list that waits as long as somebody is there."""
+        r.held, r.limit, r.tries = why, float("inf"), 0
 
     def _left(self, z: _Zone, due: float, due_ms: int, people: int) -> None:
         r = z.run if z.run is not None and not z.run.over else None
@@ -554,6 +577,8 @@ class ActionRunner(NullActions):
         r = z.run if z.run is not None and not z.run.over else None
         rest, owed, z.owed = z.rest, z.owed, False
         left, z.left = z.left, None
+        if left is not None and not z.complete and rest is None and z.doc["enter"]["conditions"]:
+            owed = owed or "The app was started again."          # back within the leave delay, over a restart: it may have been waiting
         if self._paused and left is not None and z.held_leave is None:         # left before a restart in the pause: goes on after it
             z.held_leave = (mono + min(max(0.0, (left["at_ms"] - now_ms) / 1000.0), LEFT_WAIT_MAX_S), left["at_ms"], left["people"])
         if self._paused or z.last is None:
@@ -573,6 +598,8 @@ class ActionRunner(NullActions):
                 self._say(z, "entered, the rest of the list is too old and was dropped")
             elif r is None and owed and state == "enter":
                 self._new_run(z, "enter", mono, now_ms, now.people).before = "enter"
+                if isinstance(owed, str):
+                    self._hold(z.run, owed)
             return
         z.rest = None
         if r is not None and r.event == state:                   # the leave delay that went on in the silence
@@ -650,7 +677,12 @@ class ActionRunner(NullActions):
                 states = self.api.states(ids) if ids else {}
             except HaError as exc:
                 with self._lock:
-                    if not r.over:
+                    if r.over:
+                        pass
+                    elif r.held:
+                        r.held = exc.text
+                        self._again(r, HOLD_S)
+                    else:
                         self._no_answer(r, exc)
                 return False
             lt = self.time_model.local(self.clock_ms())
@@ -660,9 +692,15 @@ class ActionRunner(NullActions):
         with self._lock:
             if r.over or self._stopping:
                 return False
+            if not ok and r.event == "enter":
+                if not r.held:
+                    self._say(z, "entered, the actions wait for their conditions", why)
+                z.trouble.pop(r.event, None)
+                self._hold(r, why)
+                self._again(r, HOLD_S)
+                return False
             if not ok:
-                if r.event == "leave":
-                    z.last = "leave"
+                z.last = "leave"
                 r.state, r.done_at = "skipped", self.monotonic()
                 for m in r.marks:
                     m[0] = "skipped"
@@ -766,6 +804,10 @@ class ActionRunner(NullActions):
                         z.last = r.was
                     if z.starts:
                         z.starts.pop()
+                    if r.held:                                   # asked again with its conditions
+                        self._hold(r, error.text)
+                        self._again(r, HOLD_S)
+                        return False
                     self._no_answer(r, error)
                     return False
                 if r.event == "leave":                           # nothing was done and the zone is empty: it waits here, as long as a list
@@ -816,7 +858,7 @@ class ActionRunner(NullActions):
         self._ran(r)
         if not r.test and r.event == "enter" and z.last == "enter":
             z.complete = r.state == "ok"
-        head = "tested by hand" if r.test else WORD[r.event]
+        head = "tested by hand" if r.test else "its conditions have become true" if r.held else WORD[r.event]
         many = f"{len(ran)} action{'' if len(ran) == 1 else 's'}"
         if r.state == "ok":
             z.trouble.pop(r.event, None)
@@ -852,7 +894,7 @@ class ActionRunner(NullActions):
             self._paused = bool(on)
             if on:
                 for z in self._zones.values():
-                    z.rest = None
+                    z.rest, z.owed = None, False
                     r = z.run
                     if r is not None and not r.over:
                         self._cancel(r)

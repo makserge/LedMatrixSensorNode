@@ -2,7 +2,7 @@
 import { btn, field, h, input, note, seg, select, tick } from "./ui.js";
 import { bbox, isSimple, polyArea } from "./geom.js";
 import { LIMITS, copy, covering } from "./docmodel.js";
-import { condText, fmtWait, stepDetail, stepTitle } from "./steps.js";
+import { condsText, fmtWait, stepDetail, stepTitle } from "./steps.js";
 import { devicesPanel } from "./devpanel.js";
 import { devicesOf } from "./devices.js";
 import { suggestPanel } from "./suggest.js";
@@ -61,8 +61,8 @@ function onePanel(A, z) {
     z.leave.stay_min !== undefined && [h("div", { class: "row wrap" }, h("span", { class: "mut" }, "but at most"), number(A, z.id + "stay", z.leave.stay_min, (n) => set({ leave: { ...z.leave, stay_min: n === null ? NaN : Math.round(n) } }), { class: "short", "aria-label": "Longest stay without being seen, minutes" }), h("span", { class: "mut" }, "min without seeing anybody")),
       h("p", { class: "small mut" }, "For a sofa, a desk or a bed where the radar loses you while you sit still. The time above starts when it sees somebody walk away from this zone. Somebody who only passes by does not end it."),
       !z.count_passers && h("p", { class: "small mut" }, "If the radar loses you as soon as you arrive, also switch off \u201cDo not count people who only walk through\u201d under More."), issues(A, path + "/leave/stay_min")],
-    ["enter", "leave"].map((ev) => z[ev].conditions.length > 0 && h("p", { class: "small mut" }, (ev === "enter" ? "On entering" : "On leaving") + " only if: " + z[ev].conditions.map((c) => condText(c, A.catalog())).join(", and ") + ".")),
-    ["enter", "leave"].map((ev) => runs.filter((r) => r.event === ev).slice(0, 1).map((r) => runCard(A, r))),
+    ["enter", "leave"].map((ev) => z[ev].conditions.length > 0 && h("p", { class: "small mut" }, (ev === "enter" ? "On entering" : "On leaving") + " only if: " + condsText(z[ev].conditions, A.catalog()) + ".")),
+    ["enter", "leave"].map((ev) => runs.filter((r) => r.event === ev).filter((r, i, l) => i === 0 || (i === 1 && l[0].held)).map((r) => runCard(A, r))),
     h("p", { class: "small mut" }, sizeText(z) + " \u00b7 " + (by.length ? "covered by " + by.map((s) => s.name).join(", ") : "no sensor covers it") + (ent ? " \u00b7 " + ent : "")),
     advanced(A, z, i),
     h("details", { open: !!A.more[z.id], ontoggle: (e) => { A.more[z.id] = e.target.open; } }, h("summary", null, "More"),
@@ -111,7 +111,7 @@ function listEditor(A, z, zi, ev) {
     A.issues.filter((x) => x.path === path || x.path === path + "/steps").map((x) => h("p", { class: "bad small" }, x.text)),
     h("div", { class: "row wrap" }, btn("Add action", () => open(null), "sm", { disabled: full }), btn("Add wait", () => openWait(A, z, ev, null), "sm", { disabled: full }),
       l.steps.length > 0 && btn(A.dirty() || !saved ? "Save and test" : "Test now", () => A.test(z.id, ev), "sm ghost")),
-    h("p", { class: "small mut" }, l.conditions.length ? "Only if: " + l.conditions.map((c) => condText(c, cat)).join(", and ") + ". " : "Always. ",
+    h("p", { class: "small mut" }, l.conditions.length ? "Only if: " + condsText(l.conditions, cat) + ". " : "Always. ",
       h("button", { type: "button", class: "link", onclick: () => { A.sheet = { type: "cond", zone: z.id, ev, list: copy(l.conditions) }; A.loadCat(); A.render(); } }, l.conditions.length ? "Change" : "Add a condition")), issues(A, path + "/conditions"));
 }
 

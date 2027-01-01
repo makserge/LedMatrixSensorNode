@@ -241,18 +241,23 @@ const numeric = (op) => op === "above" || op === "below";
 function condSheet(A, S) {
   const cat = A.catalog(), edit = (i, p) => { S.list[i] = { ...S.list[i], ...p }; S.msg = null; A.render(); };
   const time = (c, i, k, label) => field(label, h("input", { type: "time", class: "inp", value: c[k] || "", oninput: (e) => edit(i, { [k]: e.target.value || null }) }));
-  const rows = S.list.map((c, i) => h("div", { class: "card", key: "c" + i + c.type }, h("div", { class: "row" }, h("h4", { class: "grow" }, c.type === "time" ? "Time" : "State of an entity"), btn("Remove", () => { S.list.splice(i, 1); A.render(); }, "sm danger")),
+  const join = (c, i) => h("div", { class: "row", key: "j" + i }, seg("Joined with the condition above by", [["and", "and"], ["or", "or"]], c.or ? "or" : "and", (v) => { const { or: _, ...rest } = S.list[i]; S.list[i] = v === "or" ? { ...rest, or: true } : rest; A.render(); }));
+  const remove = (i) => {                                                        // "or" stays only where both the removed one and the next were joined by it
+    if (S.list[i + 1] && !(i > 0 && S.list[i].or)) delete S.list[i + 1].or;
+    S.list.splice(i, 1); A.render();
+  };
+  const rows = S.list.map((c, i) => [i > 0 && join(c, i), h("div", { class: "card", key: "c" + i + c.type }, h("div", { class: "row" }, h("h4", { class: "grow" }, c.type === "time" ? "Time" : "State of an entity"), btn("Remove", () => remove(i), "sm danger")),
     c.type === "time" ? [h("div", { class: "row" }, time(c, i, "after", "From"), time(c, i, "before", "Until")), h("p", { class: "small mut" }, "Over midnight is fine: 17:00 to 01:00. One of the two may stay empty.")]
       : [h("div", { class: "f" }, h("span", null, "Entity"), cat ? picker(A, S, "cond" + i, [["entity_id", null]], c.entity_id ? { entity_id: [c.entity_id] } : {}, (t) => edit(i, { entity_id: (t.entity_id || [])[0] || "" }), true) : input(c.entity_id, (t) => edit(i, { entity_id: t.trim() }), { placeholder: "sun.sun", "aria-label": "Entity" })),
         h("div", { class: "row under" }, select(c.op, [["is", "is"], ["is_not", "is not"], ["above", "is above"], ["below", "is below"]], (v) => edit(i, { op: v }), { "aria-label": "Comparison", class: "unit" }),
-          input(c.value, (t) => edit(i, { value: t }), { placeholder: numeric(c.op) ? "a number, for example 30" : "on, off, home, below_horizon \u2026", inputmode: numeric(c.op) ? "decimal" : "text", "aria-label": "Value" }))]));
+          input(c.value, (t) => edit(i, { value: t }), { placeholder: numeric(c.op) ? "a number, for example 30" : "on, off, home, below_horizon \u2026", inputmode: numeric(c.op) ? "decimal" : "text", "aria-label": "Value" }))])]);
   const done = async () => {
     const bad = S.list.find((c) => (c.type === "time" ? !c.after && !c.before : !/^[a-z0-9_]+\.[a-z0-9_]+$/.test(c.entity_id) || !String(c.value).trim()));
     if (bad) { S.msg = bad.type === "time" ? "Give at least one of the two times." : "Choose an entity and type the state it should have."; A.render(); return; }
     if (S.list.some((c) => numeric(c.op) && !Number.isFinite(Number(String(c.value).trim().replace(",", "."))))) { S.msg = "Above and below need a number, for example 30."; A.render(); return; }
     if (S.list.some((c) => c.type === "time" && c.after === c.before)) { S.msg = "The two times are the same."; A.render(); return; }
     S.busy = true; A.render();
-    const list = S.list.map((c) => (c.type === "time" ? { type: "time", after: c.after || null, before: c.before || null } : { type: "state", entity_id: c.entity_id, op: c.op, value: String(c.value).trim() }));
+    const list = S.list.map((c, i) => ({ ...(c.type === "time" ? { type: "time", after: c.after || null, before: c.before || null } : { type: "state", entity_id: c.entity_id, op: c.op, value: String(c.value).trim() }), ...(i && c.or ? { or: true } : {}) }));
     const r = await send("api/check", { steps: [], conditions: list });
     S.busy = false;
     if (A.sheet !== S) return;
@@ -262,7 +267,8 @@ function condSheet(A, S) {
     A.editZone(S.zone, (z) => ({ ...z, [S.ev]: { ...z[S.ev], conditions: list } }));
   };
   const add = (c) => { S.list.push(c); A.render(); }, full = S.list.length >= LIMITS.conditions;
-  return frame(A, S, "Only if \u00b7 " + EVENT[S.ev] + A.zone(S.zone).name, [h("p", { class: "small mut" }, "All of these must be true at the moment the list starts; otherwise it does not run."), rows,
+  return frame(A, S, "Only if \u00b7 " + EVENT[S.ev] + A.zone(S.zone).name, [h("p", { class: "small mut" }, (S.list.length < 2 ? "This must be true." : S.list.some((c, i) => i && c.or) ? "Of conditions joined by \u201cor\u201d one is enough; all the others must be true." : "All of these must be true.")
+    + (S.ev === "enter" ? " If not, the list waits while somebody is there and runs once as soon as it is so." : " Checked at the moment the list starts; otherwise it does not run.")), rows,
     h("div", { class: "row wrap" }, btn("Add a time", () => add({ type: "time", after: null, before: null }), "sm", { disabled: full }), btn("Add a state", () => add({ type: "state", entity_id: "", op: "is", value: "" }), "sm", { disabled: full })), S.msg && note("warn", S.msg)],
   [btn("Cancel", () => close(A)), btn(S.busy ? "Checking\u2026" : "Done", done, "pri", { disabled: !!S.busy })]);
 }
