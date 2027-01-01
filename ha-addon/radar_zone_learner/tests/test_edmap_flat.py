@@ -127,6 +127,7 @@ class FlatRig(P7Harness):
         self.worker_call = self.api.call
         self.api.call = lambda fn, *a: fn(*a)                    # the tests are the worker thread
         self.api.actions_api = CheckedActions()
+        self.layer.remote_zone = lambda payload: None            # the thread; ``remote`` below does its work on the tests' thread
         self.act, self.learn = RecordingActions(), RecordingLearning()
         self.layer.attach_map(self.act, self.learn, self.mqtt)
 
@@ -275,6 +276,84 @@ class FlatTest(FlatRig, unittest.TestCase):
         rev += 1
         send(heading_deg=10)
         self.assertEqual((self.mqtt_last(state), self.layer.doc["rev"]), ("OFF", rev))
+
+    def remote(self, **kw):
+        self.client.fire_message("radar_zones/map/zone/set", json.dumps({"rev": self.layer.doc["rev"], "zone": self.layer.doc["zones"][0]["id"], **kw}).encode())
+        self.run_s(1)
+        thread = self.layer._remote_thread
+        if thread is not None:
+            thread.join(5)
+        for payload in self.sent[self.done:]:
+            self.api.remote_zone(payload)
+        self.done = len(self.sent)
+        self.run_s(1)
+
+    def test_remote_control_of_zones(self):
+        lamp = {"action": "light.turn_on", "target": {"entity_id": ["light.sofa"]}, "data": {"brightness_pct": 40}}
+        off = {"action": "light.turn_off", "target": {"entity_id": ["light.sofa"]}, "data": {}}
+        lock = {"action": "lock.unlock", "target": {"entity_id": ["lock.door"]}, "data": {}}
+        dark = {"type": "state", "entity_id": "sensor.lux", "op": "below", "value": "30"}
+
+        def change(d):
+            for z, steps in zip(d["zones"], ([], [lock])):
+                z["enter"], z["leave"] = {"conditions": [], "steps": steps}, {**z["leave"], "conditions": [], "steps": []}
+        self.start_flat(change)
+        self.sent, self.done = [], 0
+        self.layer.remote_zone = self.sent.append
+        self.run_s(2)
+        before = json.loads(json.dumps(self.layer.doc))
+        first, second = before["zones"]
+        box = [[500, 200], [600, 200], [600, 300], [500, 300]]
+        self.remote(after_s=20)                                                        # the switch is off
+        self.assertEqual((self.layer.doc, self.sent), (before, []))
+        self.client.fire_message("radar_zones/map/control/set", b"ON")
+        self.client.fire_message("radar_zones/map/live/set", b"ON")
+        self.run_s(1)
+
+        def enter(*steps, **kw):
+            return {"enter": {"steps": list(steps), **kw}}
+        bad = ({}, {"after_s": 2}, {"after_s": 20.5}, {"after_s": None}, {"after_mode": "x"}, {"stay_min": 4}, {"stay_min": True}, {"rev": 0, "after_s": 20},
+               {"rev": True, "after_s": 20}, {"zone": "m9999", "after_s": 20}, {"zone": None, "after_s": 20}, {"poly_cm": [[0, 0], [1, 1]]}, {"poly_cm": "x"},
+               {"name": ""}, {"count_passers": "x"}, {"margin_cm": 9999}, {"zone": "new", "name": "Door"}, {"zone": "new", "poly_cm": box}, {"sources": []},
+               {"id": "x", "after_s": 20}, {"on_sensor_loss": {"mode": "nothing"}}, {"enter": []}, {"enter": {}}, {"enter": {"steps": None}}, {"leave": {"after_s": 5}},
+               enter(lock), enter(lamp, lock), enter({**lamp, "action": "light.toggle"}), enter({**lamp, "action": "LIGHT.turn_on"}), enter({**lamp, "service": "lock.unlock"}),
+               enter({**lamp, "target": {"entity_id": ["lock.door"]}}), enter({**lamp, "target": {"entity_id": ["all"]}}), enter({**lamp, "target": {"entity_id": []}}),
+               enter({**lamp, "target": {"area_id": ["living"]}}), enter({**lamp, "target": {**lamp["target"], "device_id": ["d"]}}), enter({**lamp, "target": {}}),
+               enter({**lamp, "data": {"entity_id": "lock.door"}}), enter({**lamp, "data": {"area_id": "living"}}), enter({**lamp, "data": {"brightness_pct": "{{ 1 }}"}}),
+               enter({**lamp, "data": {"rgb_color": ["{{ 1 }}"]}}), enter({**lamp, "entity_id": "lock.door"}), enter({**lamp, "data": None}), enter("x"),
+               enter({"action": "scene.turn_on", "target": {"entity_id": ["scene.x"]}}), enter({"action": "homeassistant.turn_on", "target": lamp["target"]}),
+               {"zone": second["id"], **enter(lamp)}, {"zone": second["id"], "enter": {"conditions": []}})     # a list of the owner with a lock in it
+        for kw in bad:
+            self.remote(**kw)
+            self.assertEqual(self.layer.doc, before, kw)
+        live = json.loads(self.mqtt_last("radar_zones/map/live/data"))
+        self.assertEqual((live["remote"]["n"], live["remote"]["ok"]), (len(bad), False))
+        self.assertIsNone(live["zones"][1]["enter"])
+        self.assertNotIn("lock.door", json.dumps(live))
+
+        self.remote(after_s=5, after_mode="fixed", stay_min=60, count_passers=True, enter={"steps": [lamp], "conditions": [dark]}, leave={"steps": [{"delay_s": 3}, off]})
+        self.assertEqual(self.layer.doc["zones"][0], {**first, "count_passers": True, "enter": {"conditions": [dark], "steps": [lamp]}, "leave": {
+            **first["leave"], "after_s": 5, "after_mode": "fixed", "stay_min": 60, "steps": [{"delay_s": 3}, off]}})
+        self.assertEqual(self.layer.doc["zones"][1], second)
+        self.remote(stay_min=None, enter={"conditions": []})
+        self.assertNotIn("stay_min", self.layer.doc["zones"][0]["leave"])
+        self.assertEqual(self.layer.doc["zones"][0]["enter"], {"conditions": [], "steps": [lamp]})
+        self.remote(zone=second["id"], after_s=30)                                     # its times may change, its lists stay
+        self.assertEqual(self.layer.doc["zones"][1], {**second, "leave": {**second["leave"], "after_s": 30}})
+        self.remote(zone="new", name="Door", poly_cm=box, after_s=30, enter={"steps": [lamp]})
+        door = self.layer.doc["zones"][-1]
+        self.assertEqual((len(self.layer.doc["zones"]), door["name"], door["poly_cm"], door["enter"]["steps"], door["leave"]),
+                         (3, "Door", box, [lamp], {"after_s": 30, "after_mode": "auto", "conditions": [], "steps": []}))
+        self.assertEqual((self.layer.doc["sources"], self.layer.doc["rooms"]), (before["sources"], before["rooms"]))
+        live = json.loads(self.mqtt_last("radar_zones/map/live/data"))
+        self.assertTrue(live["remote"]["ok"])
+        self.assertEqual([(z["id"], z["enter"]["steps"]) for z in live["zones"] if z["name"] == "Door"], [(door["id"], [lamp])])
+        self.assertIn("Door was added by remote control", str(self.api.live()["activity"]))
+        doc = self.layer.doc                                                            # switched off while Home Assistant was asked
+        self.client.fire_message("radar_zones/map/control/set", b"OFF")
+        self.run_s(1)
+        self.api.remote_zone(json.dumps({"rev": doc["rev"], "zone": door["id"], "after_s": 9}).encode())
+        self.assertEqual(self.layer.doc, doc)
 
     def test_a_height_moves_people_and_zones_alike(self):
         def change(d):

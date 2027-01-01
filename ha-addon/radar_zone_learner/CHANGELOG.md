@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.15.2 - Remote control of zones
+
+- While the switch **Map remote control** is on, a script may also add a zone, or change its name, outline, margin, time after leaving, the two rules for
+  people who walk through or sit still, and what it switches and under which conditions, with a message to `radar_zones/map/zone/set`. Only lamps, sockets and
+  fans can be switched this way, and no zone can be deleted. Every change and every refusal is listed in *Activity*.
+- *Map live data* also holds the id and these settings of every zone, and what became of the last remote command.
+
 ## 0.15.1 - Remote control of the place of a radar
 
 - New switch **Map remote control** (off, and off again after every start of the app). While it is on, a script may move or turn a radar on the map with a

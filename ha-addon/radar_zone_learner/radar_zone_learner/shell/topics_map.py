@@ -12,6 +12,7 @@ LIVE_DATA = f"{BASE}/live/data"                   # what the map shows, only whi
 CONTROL_STATE = f"{BASE}/control"                 # retained: ON / OFF, the switch 'Map remote control'
 CONTROL_SET = f"{BASE}/control/set"               # command, never retained
 POSE_SET = f"{BASE}/pose/set"                     # command, never retained: {"rev", "node", "heading_deg", ...}, heard only while it is on
+ZONE_SET = f"{BASE}/zone/set"                     # the same for one zone: {"rev", "zone", "poly_cm", ...}, see core/remotezone.py
 
 
 def occupancy(zid: str) -> str:

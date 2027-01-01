@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import logging
 import re
 from collections import deque
 from dataclasses import replace
 
-from ..core import mapgeom, mapmodel, poseest
+from ..core import mapgeom, mapmodel, poseest, remotezone
 from ..core.fusion import COVER_MIN, MERGE_M, Fusion, clusters
 from ..core.mapports import NullActions, NullLearning
 from ..core.maptypes import ExtraTopic, LogEntry, SourceMessage, ZoneNow
@@ -81,6 +82,9 @@ class MapLayer(ExplainLayer):
         self._no_n = 0
         self._live_on = False                 # the switch 'Map live data': off again after every start
         self._control_on = False              # the switch 'Map remote control': the same
+        self.remote_zone = None               # fn(payload) for a zone, on a thread; set by the wiring
+        self._remote_thread: Optional[threading.Thread] = None
+        self._remote: Optional[dict] = None   # what became of the last one
 
     def _map_clear(self) -> None:
         self._zones: dict = {}                # zone id -> ZoneNow of the last step
@@ -317,6 +321,7 @@ class MapLayer(ExplainLayer):
             extra.append(ExtraTopic(M.LIVE_SET, "map", "live", 1, 16))
             extra.append(ExtraTopic(M.CONTROL_SET, "map", "control", 1, 16))
             extra.append(ExtraTopic(M.POSE_SET, "map", "pose", 1, 512))
+            extra.append(ExtraTopic(M.ZONE_SET, "map", "zone", 1, 8192))
         for t in self.room.topics():
             if t.topic not in taken:
                 extra.append(t)
@@ -344,15 +349,15 @@ class MapLayer(ExplainLayer):
 
     # ------------------------------------------------------------ messages
     def _source_message(self, msg: SourceMessage, now_ms: int) -> None:
-        """To the source ``msg.key``; key "scan": a prefix was seen; key "map": the switches, and the place of a radar."""
+        """To the source ``msg.key``; key "scan": a prefix was seen; key "map": the switches, the place of a radar, a zone."""
         if msg.key == "scan":
             prefix = msg.topic.rsplit("/radar/", 1)[0]
             if self._scan_until is not None and prefix not in self._found and len(self._found) < 50:
                 self._found[prefix] = "ld2454"
                 self._state_part = None
-        elif msg.key == "map" and msg.channel == "pose":
+        elif msg.key == "map" and msg.channel in ("pose", "zone"):
             if not msg.retain and self._control_on:
-                self._pose_message(msg.payload, now_ms)
+                (self._pose_message if msg.channel == "pose" else self._zone_message)(msg.payload, now_ms)
         elif msg.key == "map":
             text = msg.payload.decode("utf-8", "replace").strip().upper()
             if not msg.retain and text in ("ON", "OFF") and msg.channel == "live":
@@ -646,6 +651,23 @@ class MapLayer(ExplainLayer):
         else:
             log.warning("a remote command for the map was refused")
 
+    def _zone_message(self, payload: bytes, now_ms: int) -> None:
+        """'Map remote control': one zone. Home Assistant may have to be asked about the lamps, so it is done on a thread of its own."""
+        if self.remote_zone is None or (self._remote_thread is not None and self._remote_thread.is_alive()):
+            self.remote_done(False, "A remote command came while another one was worked on.", None)
+            return
+        self._remote_thread = threading.Thread(target=self.remote_zone, args=(payload,), name="rzl-remote-zone", daemon=True)
+        self._remote_thread.start()
+
+    def remote_apply(self, doc: dict, rev: int) -> tuple:
+        """``apply_map`` for a remote command, if the switch is still on."""
+        return self.apply_map(doc, rev, False, self._clock_ms()) if self._control_on else (False, self.doc)
+
+    def remote_done(self, ok: bool, text: str, zone: Optional[str], why: str = "") -> None:
+        """What became of a remote command: for *Activity* and for the script that sent it."""
+        self._remote = {"n": self._remote["n"] + 1 if self._remote else 1, "ok": ok, "text": text, "why": why}
+        self._note(self._clock_ms(), "source", text if ok else "A remote command was refused", why if ok else text, zone, None, "info" if ok else "warning")
+
     def _live_data(self) -> Optional[dict]:
         """For the sensor 'Map live data', None while its switch is off. No times and no countdown: it is sent when something changed."""
         if not self._live_on or self.doc is None or self.view is None:
@@ -657,8 +679,12 @@ class MapLayer(ExplainLayer):
                              "range_cm": cfg[s["id"]]["range_cm"], "fov_deg": cfg[s["id"]]["fov_deg"],
                              **({"beam2": {**cfg[s["id"]]["beam2"], **s["beam2"]}} if s.get("beam2") else {})} for s in live["sources"] if s["id"] in cfg],
                 "people": [[p["x_cm"], p["y_cm"]] for p in live["people"]],
-                "zones": [{"name": names[z["id"]]["name"], "state": z["state"], "people": z["people"], "poly_cm": names[z["id"]]["poly_cm"]}
-                          for z in live["zones"] if z["id"] in names]}
+                "zones": [self._live_zone(names[z["id"]], z) for z in live["zones"] if z["id"] in names], "remote": self._remote}
+
+    @staticmethod
+    def _live_zone(cfg: dict, now: dict) -> dict:
+        return {"id": cfg["id"], "name": cfg["name"], "state": now["state"], "people": now["people"], "poly_cm": cfg["poly_cm"], "margin_cm": cfg["margin_cm"],
+                "count_passers": cfg["count_passers"], **{k: cfg["leave"][k] for k in remotezone.LEAVE_KEYS if k in cfg["leave"]}, **remotezone.lists_of(cfg)}
 
     def _slow_part(self) -> dict:
         doc = self.doc
