@@ -113,7 +113,7 @@ the one in force, and while the owner drags, the one being dragged.
   `attached`: the learner's own radar. The keys with `?` (0.15.0) are left out when not known; `api/live` then has `sources[].beam2` `{state, moving_cm, still_cm}`.
 - `zones[]` `{id: "m0001"|"new1", name, poly_cm, count_passers, margin_cm, sources: "auto"|[ids], enter, leave, on_sensor_loss}`.
   - `enter` `{conditions, steps}`; `leave` `{after_s, after_mode: "auto"|"fixed", conditions, steps, stay_min?}`. `stay_min` (0.15.0, 5..720, left out
-    when off): the zone stays occupied after the last sighting until somebody walks away from it, from inside or `STAY_NEAR_CM` around it (then `after_s` runs) or that many minutes are over; `Fusion` does it. Empty lists are normal: such a
+    when off): the zone stays occupied after the last sighting until somebody walks away from it, from inside or `STAY_NEAR_CM` around it (then `after_s` runs) or that many minutes are over; `Fusion` does it. Who came in from outside while it was on is a guest and ends nothing (0.15.5). Empty lists are normal: such a
     zone is a sensor only.
   - `on_sensor_loss` `{mode: "nothing"}` or `{mode: "run_leave", after_min}`.
   - step: `{action: "domain.service", target: {entity_id: [], device_id: [], area_id: []}, data: {}}` (empty target keys left out) or

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.5 - A visitor does not switch off the light of the one who sits
+
+- Zones that stay on for people who sit still: somebody who comes into such a zone while it is on and leaves again no longer ends it. Of two who sit there
+  the first may leave, the zone stays on for the other. When the one who was there first walks away, it ends as before.
+
 ## 0.15.4 - Zones react sooner
 
 - When a radar shows somebody in an empty zone, the zone and its actions start at once. Until now they waited for the next check, which comes once a second.

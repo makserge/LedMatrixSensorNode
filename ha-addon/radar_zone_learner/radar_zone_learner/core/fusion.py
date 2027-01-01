@@ -10,6 +10,10 @@ the zone is empty: when all of those are silent the zone is "unavailable", as if
 the last sighting until somebody *walks away from it* (then the leave delay runs, and a new sighting inside stops it) or ``stay_min`` minutes
 are over. Away from it: outside now, and the walk began inside or within ``STAY_NEAR_CM``; somebody who only passes by comes from farther
 away and changes nothing. Somebody who was seen walking out leaves it as in every other zone.
+
+Who walks away matters (0.15.5). A track that comes in from outside while the zone is on already is a *guest*: somebody else may sit there
+unseen, so the guest's leaving ends nothing. A guest who walked and is lost inside has *joined* those who sit there; then the next one who leaves is
+taken for one of two, and the zone stays on for the other. At worst, when somebody left unseen before, it stays on until ``stay_min``.
 """
 from __future__ import annotations
 
@@ -21,12 +25,14 @@ from .maptypes import STAY_NEAR_CM, MapZoneEvent, ZoneNow
 
 COVER_MIN = 0.30                     # a source covers a zone when its sector holds at least this share of it
 MERGE_M = 0.8                        # two radars see the same person within this distance; never two tracks of one radar
+JOINED_MAX = 2                       # an LD2454 sees three persons
+LEFT_MS = 10_000                     # a vote that says "walked out" is about a track that went out at most this long ago
 START_MS = 30_000                    # a zone nobody has said anything about yet is "starting" for this long, then "unavailable"
 
 
 class _Zone:
     __slots__ = ("key", "since", "state", "occ", "votes", "carry", "born", "delay", "covering", "sure",
-                 "poly", "margin", "stay", "seen", "out", "by", "dark")
+                 "poly", "margin", "stay", "seen", "out", "by", "dark", "tracks", "joined", "left")
 
     def __init__(self, key) -> None:
         self.key = key
@@ -45,6 +51,9 @@ class _Zone:
         self.out = None                      # wall ms at which the delay after a walk away from it is over
         self.by: tuple = ()                  # the sources of that sighting
         self.dark = None                     # wall ms since when no sensor says anything
+        self.tracks: dict = {}               # track -> [is it a guest, is it inside, has it walked] of those that have been inside
+        self.joined: set = set()             # guests lost inside: they sit there too
+        self.left: dict = {}                 # is it a guest -> wall ms at which such a track was last seen going out
         self.sure: set = set()               # source ids that have seen somebody in this zone, or were chosen for it by hand
 
 
@@ -85,18 +94,19 @@ class Fusion:
         for z in self.zones.values():
             z.sure.discard(source)
 
-    def step(self, now_ms: int, votes: Mapping[str, Mapping[str, object]], movers: Sequence[tuple] = ()) -> tuple:
-        """``votes``: source id -> zone id -> ZoneVote; ``movers``: ``Source.movers`` of all of them. Returns ([MapZoneEvent], {zone id: ZoneNow}). No event is ever made from
+    def step(self, now_ms: int, votes: Mapping[str, Mapping[str, object]], movers: Sequence[tuple] = (),
+             trails: Sequence[tuple] = ()) -> tuple:
+        """``votes``: source id -> zone id -> ZoneVote; ``movers``, ``trails``: those of all sources. Returns ([MapZoneEvent], {zone id: ZoneNow}). No event is ever made from
         time nobody observed: unavailable -> anything and anything -> unavailable are states without an event."""
         events, out = [], {}
         for zid, z in self.zones.items():
-            ev, out[zid] = self._zone(zid, z, now_ms, votes, movers)
+            ev, out[zid] = self._zone(zid, z, now_ms, votes, movers, trails)
             if ev is not None:
                 events.append(ev)
         return events, out
 
     @staticmethod
-    def _zone(zid: str, z: _Zone, now: int, votes, movers) -> tuple:
+    def _zone(zid: str, z: _Zone, now: int, votes, movers, trails) -> tuple:
         if z.born is None:
             z.born = now
         valid = {}
@@ -133,6 +143,9 @@ class Fusion:
         dark, z.dark = z.dark, None
         if dark is not None and now - dark > z.delay * 1000:       # nobody watched for too long: they may have walked out unseen
             z.seen = z.out = None
+            _forget_tracks(z)
+        if z.stay:
+            _guests(z, now, trails)
         kept = _stay(z, now, before, valid, on, seeing, movers) if z.stay else None
         occ = bool(on or z.carry) if kept is None else kept
         people = max(count_people([p for s in seeing for p in valid[s].people]), 1 if seeing else 0)
@@ -153,6 +166,7 @@ class Fusion:
             z.occ, z.since = occ, now
         if not occ:
             z.seen = z.out = None
+            _forget_tracks(z)
         z.state = "free" if not occ else "occupied" if seeing else "held"
         left = None
         if z.state == "held":
@@ -164,6 +178,35 @@ class Fusion:
                               bool(kept and z.state == "held" and z.out is not None))
 
 
+def _forget_tracks(z: _Zone) -> None:
+    z.tracks, z.joined, z.left = {}, set(), {}
+
+
+def _guests(z: _Zone, now: int, trails) -> None:
+    """Keeps account of who came into a zone that was on already, and of who went out."""
+    there = set()
+    for who, x, y, x0, y0, walked in trails:
+        there.add(who)
+        inside = not outside_by(x, y, z.poly, z.margin)
+        t = z.tracks.get(who)
+        if t is None:
+            if inside:
+                known = who in z.joined                          # lost for a while, and here again
+                z.joined.discard(who)
+                z.tracks[who] = [known or bool(z.occ and z.out is None and outside_by(x0, y0, z.poly, z.margin)), True, walked]
+            continue
+        if t[1] and not inside:
+            if not t[0] and z.joined:                            # one of two who sit there
+                z.joined.pop()
+                t[0] = True
+            z.left[t[0]] = now
+        t[1:] = inside, walked
+    for who in [w for w in z.tracks if w not in there]:
+        guest, inside, walked = z.tracks.pop(who)
+        if guest and inside and walked and len(z.joined) < JOINED_MAX:
+            z.joined.add(who)
+
+
 def _stay(z: _Zone, now: int, before: dict, valid: dict, on: list, seeing: list, movers) -> Optional[bool]:
     """``leave.stay_min``: is the zone on? None: the rule has nothing to say (nobody was seen inside, or they were seen walking out)."""
     if seeing:
@@ -173,11 +216,14 @@ def _stay(z: _Zone, now: int, before: dict, valid: dict, on: list, seeing: list,
     if z.seen is None:
         return None
     gone = any(v.occ and s in valid and not valid[s].occ and valid[s].via in ("edge", "door") for s, v in before.items())
+    guest, other = (z.left.get(k, now - LEFT_MS) > now - LEFT_MS for k in (True, False))
+    if gone and guest and not other:
+        gone = False                                         # it was the guest
     if gone and not on and not z.carry:
         z.seen = z.out = None
         return None
     if z.out is None and (gone or any(seen > z.seen and outside_by(x, y, z.poly, z.margin) and not outside_by(x0, y0, z.poly, STAY_NEAR_CM)
-                                      for x, y, seen, x0, y0 in movers)):
+                                      for x, y, seen, x0, y0, *who in movers if not (who and z.tracks.get(who[0], (False,))[0]))):
         z.out = now + z.delay * 1000
     return bool(on or z.carry) or (now < z.seen + z.stay and (z.out is None or now < z.out))
 
