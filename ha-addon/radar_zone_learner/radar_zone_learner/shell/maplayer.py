@@ -101,6 +101,7 @@ class MapLayer(ExplainLayer):
         self._night = None                    # the date of the last nightly look at the directions
         self._checked_ms = None
         self._step_ms = None
+        self._entered = False                 # a batch has just shown somebody in a zone that was empty
 
     def attach_map(self, actions, learning, mqtt) -> None:
         """Before ``start``: part B's objects and the ``MqttIO`` (for ``set_extra``)."""
@@ -178,6 +179,13 @@ class MapLayer(ExplainLayer):
     def tick(self, now_ms: int) -> None:
         super().tick(now_ms)
         self._map_safe(self._map_tick, now_ms)
+
+    def take_core_events(self) -> list:
+        """The service asks after every event: an enter does not wait for the next tick, a lamp would come on up to a second later."""
+        if self._entered:
+            self._map_safe(self._zones_tick, self._clock_ms())
+            self._entered = False                            # also after an error
+        return super().take_core_events()
 
     def _map_tick(self, now_ms: int) -> None:
         try:
@@ -266,7 +274,7 @@ class MapLayer(ExplainLayer):
             src = old.get(s["id"])
             if src is None or (src.TYPE, src.attached) != (s["type"], s["attached"]) or src.cfg["node_prefix"] != s["node_prefix"]:
                 src = types[s["type"]](s["id"], s["attached"], params, self.p6params, self.time_model)
-                src.on_batch = self._room_batch
+                src.on_batch = self._batch_done
                 fresh.append(src)
             self.sources[s["id"]] = src
         self.poses.keep(self.sources)
@@ -395,15 +403,17 @@ class MapLayer(ExplainLayer):
         if sight is not None:
             self.room.on_batch((sight,), now_ms)
 
-    def _room_batch(self, src) -> None:
+    def _batch_done(self, src) -> None:
         """A batch of frames of this sensor went through its tracker."""
+        self._entered = self._entered or any(self.fusion.is_free(zid) for zid in src.entered())
         if getattr(self.room, "wants_sights", False):
             now_ms = self._clock_ms()
             self._map_safe(self.room.on_batch, src.sights(now_ms), now_ms)
 
-    # ------------------------------------------------------------ once a second
+    # ------------------------------------------------------------ once a second, and when somebody enters a zone
     def _map_step(self, now_ms: int) -> tuple:
         """([MapZoneEvent], {zone id: ZoneNow}, [HiddenSpell], [TrackSummary]) of this second; publishes, makes ``self.view``."""
+        self._entered = False
         if self._scan_until is not None and now_ms >= self._scan_until:
             self._scan_until = None
             self._state_part = None

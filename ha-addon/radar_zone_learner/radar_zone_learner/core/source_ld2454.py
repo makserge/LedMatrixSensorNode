@@ -607,6 +607,13 @@ class Ld2454Source(Tap):
                                 self._via.get(zid, ""))
         self._votes = out
 
+    def entered(self) -> tuple:
+        """The map zones somebody is seen in after the batch that has just ended; ``votes`` says it from the next ``tick`` on."""
+        if self.cfg is None or not self.cfg["enabled"] or not self.ev.valid or self.ev.suspended:
+            return ()
+        return tuple(zid for zid in self.zones for z in (self.ev.zones.get(_zid(zid)),)
+                     if z is not None and z.occ and z.S and self._now >= self._ready.get(zid, 0))
+
     def votes(self) -> Mapping[str, ZoneVote]:
         return self._votes
 
