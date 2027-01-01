@@ -153,7 +153,8 @@ class MapZoneEvent:
     due_ms: int                          # when its list may start. enter: ``at_ms``. leave: ``at_ms`` when the leave delay was already
                                          # waited inside the hold, else ``at_ms`` plus the delay in force
     people: int = 0
-    via: str = ""                        # "edge" | "hold_expired" | "door" | "moved" | "limit" | "other"; the 4th and 5th: ``leave.stay_min``
+    via: str = ""                        # "edge" | "hold_expired" | "door" | "moved" | "limit" | "other"; the 4th and 5th: ``leave.stay_min``.
+                                         # enter: "back" when the zone was still held for somebody who was gone
     sources: tuple = ()                  # source ids that decided it
 
 

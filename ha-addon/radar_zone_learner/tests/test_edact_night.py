@@ -53,11 +53,11 @@ class NightTest(Rig):
         self.assertEqual(self.took(), [self.DAY])
         self.run_for(600)                                                        # past ten
         self.assertEqual(self.took(), [])
-        self.api.now[LAMP] = "off"
+        self.api.now[LAMP] = "on"
         self.event("leave")
         self.run_for(D // 2)
-        self.event("enter")                                                      # back within the delay, the lamp was off
-        self.assertEqual(self.took(), [self.DAY])
+        self.event("enter")                                                      # back within the delay, and the lamp is still on
+        self.assertEqual(self.took(), [])
         self.event("leave")
         self.run_for(D + 1)
         self.assertEqual(self.took(), [self.OFF])
@@ -67,6 +67,34 @@ class NightTest(Rig):
         self.run_for(D + 1)
         self.assertEqual(self.took(), [self.OFF, self.OFF])                      # the strip, and the list as always
         self.assertEqual([t for t in self.said() if "night" in t], ["Sofa: left, the night light"])
+
+    def test_back_at_night_and_the_lamp_of_the_day_is_off(self):
+        """2027-01-02: switched off by hand, out, and back within the delay: not the lamp of the day."""
+        self.at(21.99)
+        self.use(room())
+        self.event("enter")
+        self.run_for(600)
+        self.took()
+        self.api.now.update({LAMP: "off", STRIP: "on"})                          # the strip is on for another zone, darker
+        self.restart(state="free")
+        self.run_for(D // 2)
+        self.event("enter")
+        self.assertEqual(self.took(), [self.ON])
+        self.event("leave")
+        self.run_for(D + 1)
+        self.assertEqual(self.took(), [self.OFF, self.OFF])
+
+    def test_back_after_sunrise_and_the_night_lamp_is_off(self):
+        self.sun(False)
+        self.at(24 + 7)
+        self.use(room())
+        self.event("enter")
+        self.sun(True)
+        self.api.now[STRIP] = "off"
+        self.event("leave")
+        self.run_for(D // 2)
+        self.event("enter")
+        self.assertEqual(self.took(), [self.ON, self.DAY])
 
     def test_back_within_the_delay_the_night_lamp_is_looked_at(self):
         self.at(23)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.1 - Coming back at night
+
+- Somebody comes back before the time after leaving is over, it has become night meanwhile, and the lamps they had are off: they get the night light. Until now the
+  lamp of the day came on. The same the other way round after the night. A lamp that is still on stays as it is.
+- A zone that counts passers, or one with seats while nobody has one, is sometimes only held because the radar lost somebody on the way out. It looks at its lamps again when somebody is seen there after 10 seconds or more. Until now a
+  lamp switched off by hand in between stayed off.
+
 ## 0.16.0 - Seats and a night light
 
 - Zones with *Stay on until somebody walks away from it* now know who sits there. Whoever stays in one place for 5 seconds has a seat, and while a seat is
