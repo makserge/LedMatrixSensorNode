@@ -5,6 +5,7 @@ import { LIMITS, copy, covering } from "./docmodel.js";
 import { condsText, fmtWait, stepDetail, stepTitle } from "./steps.js";
 import { devicesPanel } from "./devpanel.js";
 import { devicesOf } from "./devices.js";
+import { nightPanel } from "./nightpanel.js";
 import { suggestPanel } from "./suggest.js";
 import { issues, number, runCard, unsaved, zoneChip } from "./panels.js";
 
@@ -52,6 +53,7 @@ function onePanel(A, z) {
     !by.length && note("held", "No sensor covers this zone yet: its actions will not run until one does."),
     live && h("p", { class: "small" }, zoneChip(live), " ", live.why),
     devicesPanel(A, z, i),
+    nightPanel(A, z, i),
     h("h3", null, "When everyone has left"),
     h("div", { class: "row wrap" }, h("span", { class: "mut" }, "wait"), number(A, z.id + "after", z.leave.after_s / f, after(f), { class: "short", "aria-label": "Time after leaving" }),
       select(unit, [["s", "s"], ["min", "min"]], (u) => { const n = z.leave.after_s / f; A.units[z.id] = u; after(u === "min" ? 60 : 1)(n); }, { class: "unit", "aria-label": "Unit" }),
@@ -59,7 +61,7 @@ function onePanel(A, z) {
     force && h("p", { class: "small mut" }, "In force now: " + fmtWait(live.delay_s) + " (you typed " + fmtWait(z.leave.after_s) + "); it was adjusted by itself, see Activity."), issues(A, path + "/leave/after_s"),
     tick(z.leave.stay_min !== undefined, "Stay on until somebody walks away from it", (v) => { const { stay_min: _, ...l } = z.leave; delete A.raw[z.id + "stay"]; set({ leave: v ? { ...l, stay_min: 120 } : l }); }),
     z.leave.stay_min !== undefined && [h("div", { class: "row wrap" }, h("span", { class: "mut" }, "but at most"), number(A, z.id + "stay", z.leave.stay_min, (n) => set({ leave: { ...z.leave, stay_min: n === null ? NaN : Math.round(n) } }), { class: "short", "aria-label": "Longest stay without being seen, minutes" }), h("span", { class: "mut" }, "min without seeing anybody")),
-      h("p", { class: "small mut" }, "For a sofa, a desk or a bed where the radar loses you while you sit still. The time above starts when it sees somebody walk away from this zone. Somebody who only passes by does not end it."),
+      h("p", { class: "small mut" }, "For a sofa, a desk or a bed where the radar loses you while you sit still. Whoever stays in one place for 5 seconds has a seat. The time above starts when the last one who sat here has walked away; anybody else who passes or leaves ends nothing. Nobody who is inside for less than 2 seconds switches it on."),
       !z.count_passers && h("p", { class: "small mut" }, "If the radar loses you as soon as you arrive, also switch off \u201cDo not count people who only walk through\u201d under More."), issues(A, path + "/leave/stay_min")],
     ["enter", "leave"].map((ev) => z[ev].conditions.length > 0 && h("p", { class: "small mut" }, (ev === "enter" ? "On entering" : "On leaving") + " only if: " + condsText(z[ev].conditions, A.catalog()) + ".")),
     ["enter", "leave"].map((ev) => runs.filter((r) => r.event === ev).filter((r, i, l) => i === 0 || (i === 1 && l[0].held)).map((r) => runCard(A, r))),

@@ -23,8 +23,8 @@ MAX_STEP_BYTES = 4096
 MAX_NAME = 48
 WAIT_MIN_S, WAIT_MAX_S = 1, 6 * 3600
 LEAVE_MIN_S, LEAVE_MAX_S = 3, 900                    # ``leave.after_s``: the range ``Zone6.tune.cd`` accepts
-STAY_MIN_MIN, STAY_MAX_MIN = 5, 720                   # ``leave.stay_min``: "occupied until somebody walks away from it", at most this long
-STAY_NEAR_CM = 150                                    # ... who started to walk inside the zone or at most this far from it
+STAY_MIN_MIN, STAY_MAX_MIN = 5, 720                   # ``leave.stay_min``: on while somebody has a seat there (``seats.py``); unseen at most this long
+MAX_NIGHT_LAMPS = 10                                 # ``night.lamps``
 SENSOR_LOSS_MIN, SENSOR_LOSS_MAX = 1, 24 * 60        # ``on_sensor_loss.after_min``
 MARGIN_MIN_CM, MARGIN_MAX_CM = -50, 100
 MAX_DOC_BYTES = 256 * 1024
@@ -168,7 +168,6 @@ class ZoneNow:
     delay_s: int = 0                     # the leave delay in force
     why: str = ""                        # one or two English sentences
     stay_ms: Optional[int] = None        # kept by ``leave.stay_min`` although nobody is seen: the last sighting inside
-    moved: bool = False                  # ... and somebody has walked away from it since: the leave delay runs
 
     @property
     def valid(self) -> bool:

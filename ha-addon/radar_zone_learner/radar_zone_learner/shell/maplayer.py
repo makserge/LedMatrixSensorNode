@@ -38,6 +38,7 @@ CHECK_AGAIN_MS = 3_600_000               # a sensor without enough walking is lo
 PROBLEM_MS = 60_000                      # a sensor must be missing for this long to be called a problem
 MISSED_MS = 60_000                       # 'walked through' is told once a minute for a zone
 LOG_MAX = 60
+LIVE_LINES = 15                      # lines of Activity in the live data
 NO_MAX = 100                             # remembered places somebody said no to
 POSE_KEYS = ("x_cm", "y_cm", "height_cm", "tilt_deg", "heading_deg")       # what 'Map remote control' may set, and ``mirror``
 ENTITY_RE = re.compile(r"^binary_sensor\.radar_zone_[a-z0-9_]{1,200}\Z")
@@ -436,7 +437,6 @@ class MapLayer(ExplainLayer):
         self._room_states = states
         self._note_unseen(states, now_ms)
         events, zones = self.fusion.step(now_ms, {sid: s.votes() for sid, s in self.sources.items()},
-                                         [m for s in self.sources.values() for m in s.movers()],
                                          [t for s in self.sources.values() for t in s.trails()])
         spells, tracks = [], []
         for s in self.sources.values():
@@ -552,8 +552,7 @@ class MapLayer(ExplainLayer):
             left = span(z.left_s or 0)
             if z.stay_ms is not None:
                 ago = span((now_ms - z.stay_ms) / 1000.0)
-                out = ("Last seen %s ago, and somebody has walked away from it since; the zone stays on for %s more." % (ago, left) if z.moved else
-                       "Last seen %s ago. The zone stays on until somebody walks away from it, for %s more at most." % (ago, left))
+                out = "Somebody sits here and was last seen %s ago. The zone stays on until they walk away, for %s more at most." % (ago, left)
             elif gone:
                 out = "%s went silent while someone was inside; the zone stays on for %s more." % (self._names(gone), left)
             else:
@@ -571,8 +570,8 @@ class MapLayer(ExplainLayer):
             self._note(ev.at_ms, "entered", "%s: someone came in" % name, "Seen by %s." % who, ev.zone, ev.sources[0] if len(ev.sources) == 1 else None)
             return
         why = {"edge": "%s saw the last person walk out." % who, "door": "%s saw the last person leave through a door." % who,
-               "moved": "%s saw somebody walk away from it, and nobody inside for %s after that." % (who, span(self._delays[ev.zone])),
-               "limit": "Nobody was seen inside or walking away from it until the longest stay was over (%s)." % who,
+               "moved": "%s saw the last one who sat here walk away." % who,
+               "limit": "Whoever sat here was not seen until the longest stay was over (%s)." % who,
                "hold_expired": "Nobody was seen inside for %s (%s)." % (span(self._delays[ev.zone]), who)}.get(ev.via, "Nobody is inside any more.")
         self._note(ev.at_ms, "left", "%s: empty" % name, why, ev.zone, ev.sources[0] if len(ev.sources) == 1 else None)
 
@@ -701,12 +700,20 @@ class MapLayer(ExplainLayer):
                              "range_cm": cfg[s["id"]]["range_cm"], "fov_deg": cfg[s["id"]]["fov_deg"],
                              **({"beam2": {**cfg[s["id"]]["beam2"], **s["beam2"]}} if s.get("beam2") else {})} for s in live["sources"] if s["id"] in cfg],
                 "people": [[p["x_cm"], p["y_cm"]] for p in live["people"]],
-                "zones": [self._live_zone(names[z["id"]], z) for z in live["zones"] if z["id"] in names], "remote": self._remote}
+                "zones": [self._live_zone(names[z["id"]], z) for z in live["zones"] if z["id"] in names], "remote": self._remote,
+                "activity": self._live_activity()}
+
+    def _live_activity(self) -> list:
+        """The newest lines of *Activity*, the oldest first: what the zones saw and what their lists did, with the reason."""
+        ran = self.actions.view()["activity"] if hasattr(self.actions, "view") else ()
+        lines = sorted((*self._log, *ran), key=lambda e: e.ms)[-LIVE_LINES:]
+        return [{"id": e.id, "ms": e.ms, "text": e.text, "why": e.why} for e in lines]
 
     @staticmethod
     def _live_zone(cfg: dict, now: dict) -> dict:
         return {"id": cfg["id"], "name": cfg["name"], "state": now["state"], "people": now["people"], "poly_cm": cfg["poly_cm"], "margin_cm": cfg["margin_cm"],
-                "count_passers": cfg["count_passers"], **{k: cfg["leave"][k] for k in remotezone.LEAVE_KEYS if k in cfg["leave"]}, **remotezone.lists_of(cfg)}
+                "count_passers": cfg["count_passers"], **{k: cfg["leave"][k] for k in remotezone.LEAVE_KEYS if k in cfg["leave"]}, **remotezone.lists_of(cfg),
+                **({"night": cfg["night"]} if "night" in cfg else {})}
 
     def _slow_part(self) -> dict:
         doc = self.doc

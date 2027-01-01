@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.16.0 - Seats and a night light
+
+- Zones with *Stay on until somebody walks away from it* now know who sits there. Whoever stays in one place for 5 seconds has a seat, and while a seat is
+  taken the zone stays on, seen or not. Only the person of a seat frees it, by going at least 1.2 m away; visitors and passers end nothing, however close they
+  come or wherever the radar first sees them. The time after leaving starts when the last seat is free. A seat nobody was seen on is dropped after the limit
+  you typed.
+- Such a zone goes on when somebody has been inside for 2 seconds, so that a passer does not switch it on. Other zones react at once, as before.
+- **Night light**: from a time you choose until sunrise (or another time) a zone can use other lamps, each with its own brightness. Whoever comes in then gets
+  them; whoever is there already keeps the lamps they have. They go off by themselves after everyone has left, unless another zone still needs them.
+- Somebody comes back before the time after leaving is over: the zone now asks Home Assistant whether the lamps of its *enter* list are on. One that is off
+  is switched on again, under the same conditions as always. Until now the zone took it for granted that they were on. Nothing is sent when they are on, and
+  a lamp you switch off by hand while you stay there stays off.
+- **Map live data** also carries the newest lines of *Activity* with their reasons, for a script that looks for the cause of something.
+
 ## 0.15.6 - Two at the same time
 
 - Zones that stay on for people who sit still: when the radar sees two people in such a zone at the same time, it stays on after one of them has left, also

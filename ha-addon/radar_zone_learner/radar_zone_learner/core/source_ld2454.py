@@ -35,7 +35,6 @@ RANGE_CM = 600
 OFF_FLOOR_CM = 40.0
 SETTLE_MS = 3500                     # a new or changed zone says nothing for this long, then what it sees is taken without an event
 PERSON_MS = 2000                     # a track not detected for this long has ended (the tracker's ttl)
-TOGETHER_MS = 300                    # two tracks detected within this time are seen at the same time
 SHOWN_MS = 3500                      # ... and by the clock of this computer, batches being up to a second late
 PART_MS = 600_000                    # a track that goes on is summarised this often
 EDGE_DEG, EDGE_M = 10.0, 0.5
@@ -228,12 +227,11 @@ class RadarUnit:
 
 class _Path:
     """What is remembered of one confirmed track for its summary."""
-    __slots__ = ("tid", "start", "last", "pts", "recent", "edge", "walked", "unseen", "walk", "born", "others")
+    __slots__ = ("tid", "start", "last", "pts", "recent", "edge", "walked", "unseen", "born")
 
     def __init__(self, tid: int, dev: int, edge: bool, born: tuple = (0.0, 0.0)) -> None:
         self.tid = tid
         self.born = born                     # (x, y) of its first detection
-        self.others: tuple = ()              # (x, y) of the tracks that were seen at the same time when it became one
         self.start = dev                     # of the span not summarised yet
         self.last = dev
         self.pts: list = []                  # (x, y) of that span, one per second
@@ -241,7 +239,6 @@ class _Path:
         self.edge = edge
         self.walked = False
         self.unseen = 0
-        self.walk = None                     # (x, y) where the present walk began, None: not walking
 
 
 def stays_of(bh, obs) -> dict:
@@ -480,9 +477,7 @@ class Ld2454Source(Tap):
         self._last_people[t.id] = (dev, t.x, t.y)
         p = self._paths.get(t.id)
         if p is None:
-            others = tuple(o.recent[-1][1:] for o in self._paths.values() if o.recent and dev - o.last <= TOGETHER_MS)
             p = self._paths[t.id] = _Path(t.id, dev, self._at_edge(t.bx, t.by), (t.bx, t.by))
-            p.others = others
         q = p.recent
         if not q or dev - q[-1][0] >= STEP_MS:
             q.append((dev, t.x, t.y))
@@ -491,10 +486,8 @@ class Ld2454Source(Tap):
             for d0, x0, y0 in q:
                 m = math.hypot(t.x - x0, t.y - y0)
                 if m >= WALK_M and m >= WALK_MPS * (dev - d0) / 1000.0:
-                    p.walked, p.walk = True, p.walk or (x0, y0)
+                    p.walked = True
                     break
-            else:
-                p.walk = None
         if not p.pts or dev - p.start >= 1000 * len(p.pts):
             p.pts.append((t.x, t.y))
         p.last = dev
@@ -632,22 +625,15 @@ class Ld2454Source(Tap):
                 out.append(self._person(tid))
         return tuple(out)
 
-    def movers(self) -> tuple:
+    def trails(self) -> tuple:
         if self.cfg is None or self.pose is None or not self.cfg["enabled"]:
             return ()
         out = []
         for p in self._paths.values():
             seen = self._wall(p.last)
-            if p.walk is not None and seen is not None and self._now - seen <= SHOWN_MS:
-                out.append((*mapgeom.to_map(self.pose, *p.recent[-1][1:]), seen, *mapgeom.to_map(self.pose, *p.walk), (self.id, p.tid)))
+            if p.recent and seen is not None:
+                out.append(((self.id, p.tid), *mapgeom.to_map(self.pose, *p.recent[-1][1:]), *mapgeom.to_map(self.pose, *p.born), seen))
         return tuple(out)
-
-    def trails(self) -> tuple:
-        if self.cfg is None or self.pose is None or not self.cfg["enabled"]:
-            return ()
-        return tuple(((self.id, p.tid), *mapgeom.to_map(self.pose, *p.recent[-1][1:]), *mapgeom.to_map(self.pose, *p.born), p.walked,
-                      tuple(mapgeom.to_map(self.pose, *o) for o in p.others))
-                     for p in self._paths.values() if p.recent)
 
     def sights(self, now_ms: int) -> tuple:
         """Room light: the tracks with a kept detection in the batch that has just ended, from their first detection on. ``hits`` is the

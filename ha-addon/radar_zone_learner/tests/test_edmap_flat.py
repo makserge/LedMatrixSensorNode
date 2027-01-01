@@ -272,6 +272,10 @@ class FlatTest(FlatRig, unittest.TestCase):
         self.assertNotIn("beam2", got["sensors"][1])
         self.assertEqual((len(got["people"]), got["zones"][0]["name"], got["zones"][0]["state"]), (1, "Sofa", "occupied"))
         self.assertEqual(self.api.live()["sources"][0]["beam2"]["still_cm"], 150)
+        lines = got["activity"]
+        self.assertIn("Sofa: someone came in", [e["text"] for e in lines])
+        self.assertEqual(lines, sorted(lines, key=lambda e: e["ms"]))
+        self.assertTrue(all(set(e) == {"id", "ms", "text", "why"} for e in lines) and len(lines) <= 15)
         self.client.fire_message(prefix + "/radar/ld2412/data", b"rubbish")
         self.run_s(5)                                                                  # the board says nothing more
         self.assertIsNone(json.loads(self.mqtt_last(data))["sensors"][0]["beam2"]["state"])
@@ -376,6 +380,12 @@ class FlatTest(FlatRig, unittest.TestCase):
         either = [dark, {**dark, "op": "is", "value": "on", "or": True}]
         self.remote(enter={"conditions": either})
         self.assertEqual(self.layer.doc["zones"][0]["enter"], {"conditions": either, "steps": [lamp]})
+        light = {"from": "22:00", "until": "sunrise", "lamps": [{"entity_id": "switch.lamp"}]}
+        self.remote(night=light)
+        self.assertEqual(self.layer.doc["zones"][0]["night"], light)
+        self.assertEqual(json.loads(self.mqtt_last("radar_zones/map/live/data"))["zones"][0]["night"], light)
+        self.remote(night=None)
+        self.assertNotIn("night", self.layer.doc["zones"][0])
         self.remote(stay_min=None, enter={"conditions": []})
         self.assertNotIn("stay_min", self.layer.doc["zones"][0]["leave"])
         self.assertEqual(self.layer.doc["zones"][0]["enter"], {"conditions": [], "steps": [lamp]})
@@ -464,20 +474,19 @@ class FlatTest(FlatRig, unittest.TestCase):
         self.run_s(120)
         z = self.zone()
         self.assertEqual((z["state"], self.kinds()), ("held", ["enter"]))
-        self.assertIn("until somebody walks away from it", z["why"])
-        self.enter(walk((560, 330), (560, 330.1), stay=30))          # a dot that stands still elsewhere is nobody who walks
+        self.assertIn("stays on until they walk away", z["why"])
+        self.enter(walk((560, 330), (560, 330.1), stay=30))          # a dot that stands still elsewhere
         self.run_s(45)
-        self.assertEqual((self.zone()["state"], self.kinds()), ("held", ["enter"]))
-        self.enter(walk((600, 480), (600, 180)))                     # walks past: comes from afar
+        self.enter(walk((600, 480), (600, 180)))                     # walks past
+        self.run_s(40)
+        self.enter(walk((480, 250), (640, 480)))                     # first seen near the zone, and goes away
         self.run_s(40)
         self.assertEqual((self.zone()["state"], self.kinds()), ("held", ["enter"]))
-        self.enter(walk((480, 250), (640, 480)))                     # the first sighting is 60 cm from the zone, and away from it
-        self.run_s(4)
-        self.assertIn("somebody has walked away from it since", self.zone()["why"])
+        self.enter(walk((300, 215), (640, 480)))                     # first seen on the seat: it is theirs
         self.run_s(25)
         e = self.act.events[-1]
-        self.assertEqual((self.zone()["state"], e.kind, e.via, e.due_ms - e.at_ms), ("free", "leave", "moved", 0))
-        self.assertIn("saw somebody walk away from it", str(self.api.live()["activity"]))
+        self.assertEqual((self.zone()["state"], e.kind, e.via, e.due_ms - e.at_ms), ("free", "leave", "moved", 20_000))
+        self.assertIn("who sat here walk away", str(self.api.live()["activity"]))
 
     def sitter(self, zone=None):
         """Somebody sits down in the zone and is lost; the rule keeps it on."""
@@ -539,7 +548,10 @@ class FlatTest(FlatRig, unittest.TestCase):
         self.enter(walk((300, 215), (560, 330)))
         self.run_s(40)
         self.assertEqual(self.zone()["state"], "free")
-        self.enter(walk((560, 330), (300, 215), (560, 330)))         # in and out in one go
+        self.enter(walk((560, 330), (300, 215), (560, 330)))         # in and out in one go: a passer
+        self.run_s(50)
+        self.assertEqual((self.zone()["state"], self.kinds()), ("free", ["enter", "leave"]))
+        self.enter(walk((560, 330), (300, 215), stay=4), walk((300, 215), (560, 330), start=8))
         self.run_s(50)
         self.assertEqual((self.zone()["state"], self.kinds()), ("free", ["enter", "leave"] * 2))
 
