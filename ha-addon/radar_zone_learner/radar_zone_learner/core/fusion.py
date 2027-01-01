@@ -75,6 +75,11 @@ class Fusion:
         """zone id -> the sources that have proved to see it."""
         return {zid: sorted(z.sure) for zid, z in self.zones.items() if z.sure}
 
+    def is_free(self, zid: str) -> bool:
+        """Known to be empty, as of the last ``step``."""
+        z = self.zones.get(zid)
+        return z is not None and z.occ is False
+
     def forget(self, source: str) -> None:
         """It hangs somewhere else now."""
         for z in self.zones.values():

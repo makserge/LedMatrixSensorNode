@@ -213,6 +213,44 @@ class FlatTest(FlatRig, unittest.TestCase):
     def tearDown(self):
         self.assertEqual((self.svc.shell_errors, self.svc.core_errors, getattr(self.learner, "tap_errors", 0)), (0, 0, 0))
 
+    def enter_at(self, node, offset):
+        """One radar, somebody appears in the zone ``offset`` s after a tick -> s until the "entered" list may start."""
+        self.start_flat()
+        self.nodes = [self.nodes[node]]
+        self.run_s(4 + offset)
+        self.act.events.clear()
+        self.assertEqual(self.zone()["state"], "free")
+        self.enter(lambda t: (300, 215))
+        waited = 0
+        while not self.act.events and waited < 5:
+            self.run_s(0.5)
+            waited += 0.5
+        self.assertEqual(self.zone()["state"], "occupied")
+        self.run_s(3)
+        self.assertEqual(self.kinds(), ["enter"])                                      # once
+        return waited
+
+    def test_an_enter_does_not_wait_for_the_tick(self):
+        """A board sends twice a second, the tick comes once a second: the batch that shows somebody is enough."""
+        self.assertEqual(self.enter_at(0, 0.0), 0.5)
+
+    def test_an_enter_does_not_wait_for_the_tick_either_half_a_second_later(self):
+        self.assertEqual(self.enter_at(0, 0.5), 0.5)
+
+    def test_an_enter_of_a_radar_that_only_the_map_has_does_not_wait(self):
+        self.assertEqual(self.enter_at(1, 0.0), 0.5)
+
+    def test_an_enter_of_a_radar_that_only_the_map_has_does_not_wait_either_half_a_second_later(self):
+        self.assertEqual(self.enter_at(1, 0.5), 0.5)
+
+    def test_batches_without_an_enter_do_not_look_at_the_zones_more_often(self):
+        self.start_flat()
+        self.enter(lambda t: (300, 215))
+        self.run_s(3)
+        with mock.patch.object(self.layer, "_zones_tick", wraps=self.layer._zones_tick) as look:
+            self.run_s(10)
+        self.assertLessEqual(look.call_count, 11)
+
     def test_the_live_data_is_off_until_it_is_switched_on(self):
         def change(d):
             d["sources"][0]["beam2"] = {"turn_deg": 45, "range_cm": 300, "fov_deg": 150}

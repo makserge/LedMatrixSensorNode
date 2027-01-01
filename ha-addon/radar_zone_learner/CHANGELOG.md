@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.4 - Zones react sooner
+
+- When a radar shows somebody in an empty zone, the zone and its actions start at once. Until now they waited for the next check, which comes once a second.
+  Which zones react, their conditions and the times after leaving are as before.
+
 ## 0.15.3 - Conditions joined by "or"
 
 - Between two conditions of a zone you can choose **or** instead of **and**: of conditions joined by "or" one is enough. Example: *Panel illuminance is below
