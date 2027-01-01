@@ -4,11 +4,12 @@ Bodies are described in the contract, section 5. A method returns a ``Reply``; `
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from typing import Optional
 
-from ..core import mapgeom, mapmodel, poseest, suggest
+from ..core import mapgeom, mapmodel, poseest, remotezone, suggest
 from ..core.maptypes import Issue
 from .editor_http import Reply, error
 from .mapstore import PictureError
@@ -85,7 +86,7 @@ class MapApi:
     def _now_doc(self) -> Optional[dict]:
         return self.call(lambda: self.layer.doc)
 
-    def save(self, body: dict) -> Reply:
+    def save(self, body: dict, apply=None) -> Reply:
         """``mapmodel.validate`` -> ``actions_api.check_zones`` -> ``layer.apply_map`` on the worker. The worker is asked to store the
         document over exactly the one it was validated against: its ids were given on that basis."""
         rev, force = _rev(body), body.get("force") is True
@@ -105,7 +106,8 @@ class MapApi:
             if doc is None or any(i.level == "error" for i in issues):
                 return self._invalid(issues or [Issue("", "invalid", "The actions could not be checked.")])
             try:
-                ok, now = self.call(self.layer.apply_map, doc, old["rev"] if old is not None else 0, False, self.layer._clock_ms())
+                ok, now = self.call(apply, doc, old["rev"]) if apply else self.call(
+                    self.layer.apply_map, doc, old["rev"] if old is not None else 0, False, self.layer._clock_ms())
             except OSError as exc:
                 log.error("the map could not be stored: %s", exc.__class__.__name__)
                 return self._disk()
@@ -114,6 +116,31 @@ class MapApi:
             if not force:
                 return self._conflict(now)
         return self._conflict(now)
+
+    def remote_zone(self, payload: bytes) -> None:
+        """'Map remote control', on a thread of its own: one zone, checked and stored like a map that is saved on the page."""
+        try:
+            try:
+                got = json.loads(payload)
+            except (ValueError, RecursionError):
+                got = None
+            old = self._now_doc()
+            doc = remotezone.change(old, got)
+            reply = self.save({"rev": got["rev"], "map": doc}, self.layer.remote_apply)
+            if reply.status != 200:
+                raise remotezone.Refused(reply.body["text"])
+            new = got["zone"] == "new"
+            zones = reply.body["map"]["zones"]
+            at = len(zones) - 1 if new else next(i for i, z in enumerate(zones) if z["id"] == got["zone"])
+            zone = zones[at]
+            doubts = [i["text"] for i in reply.body["issues"] if i["path"].startswith("zones/%d/" % at)]       # such as a lamp that is not known
+            what = ", ".join(k for k in (*remotezone.ZONE_KEYS, *remotezone.LEAVE_KEYS, "enter", "leave") if k in got)
+            self.call(self.layer.remote_done, True, "%s was %s by remote control" % (zone["name"], "added" if new else "changed"), zone["id"],
+                      " ".join(["Set: %s." % what, *doubts[:3]]))
+        except remotezone.Refused as exc:
+            self.call(self.layer.remote_done, False, str(exc), None)
+        except Exception:                                    # a thread of its own: nobody else would say it
+            log.exception("a remote command for a zone failed")
 
     def _check_picture(self, pic: dict) -> list:
         size = self.layer.store.picture_size(pic["sha"])

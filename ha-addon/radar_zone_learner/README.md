@@ -69,10 +69,17 @@ no spot, because this radar does not know the direction. Nothing is switched by 
 (map centimetres) and `zones` are what the map shows, sent once a second at most and only when something changed. It is off, and off again after every start
 of the app. The recorder of Home Assistant keeps the positions while it is on; exclude the sensor there if you do not want that.
 
-**Remote control of the place of a radar.** While the switch *Map remote control* (`switch.radar_zones_map_control`) is on, a script may set where a radar
+**Remote control of a radar and of zones.** While the switch *Map remote control* (`switch.radar_zones_map_control`) is on, a script may set where a radar
 hangs and looks: publish `{"rev": 12, "node": "radar_node", "heading_deg": 180, "mirror": true}` to `radar_zones/map/pose/set`, not retained. `rev` must be the
-one in *Map live data*, so that a newer map is never overwritten; `x_cm`, `y_cm`, `height_cm` and `tilt_deg` may be given too. Zones, actions and rooms cannot be
-changed this way. The switch is off, and off again after every start of the app. Switch it on only for as long as you need it: whoever may publish on your
+one in *Map live data*, so that a newer map is never overwritten; `x_cm`, `y_cm`, `height_cm` and `tilt_deg` may be given too. For a zone publish
+`{"rev": 12, "zone": "m0003", "poly_cm": [[0, 0], [90, 0], [90, 60], [0, 60]], "after_s": 20}` to `radar_zones/map/zone/set`; `"zone": "new"` with a `name` and a
+`poly_cm` adds one. It may also hold `name`, `margin_cm`, `count_passers`, `after_mode` (`auto` or `fixed`) and `stay_min` (minutes, `null` = off). What a
+zone does is set with `"enter"` and `"leave"`, each with `steps` and `conditions` as the page stores them:
+`{"steps": [{"action": "light.turn_on", "target": {"entity_id": ["light.sofa"]}, "data": {"brightness_pct": 40}}], "conditions": [{"type": "state", "entity_id":
+"sensor.brightness", "op": "below", "value": "30"}]}`; a condition may also be `{"type": "time", "after": "17:00", "before": "23:00"}`, a step a wait `{"delay_s": 30}`.
+Only `turn_on` and `turn_off` of `light`, `switch` and `fan` entities are accepted: no locks, covers, scenes, scripts or messages, and a list that holds one of
+those is neither shown nor replaced. Mind that a `switch` can be anything that is wired to it. Rooms and the scale cannot be changed this way, and nothing can
+be deleted. A new outline lets the zone start again. What became of the last command is in *Activity* and in `remote` of the live data. The switch is off, and off again after every start of the app. Switch it on only for as long as you need it: whoever may publish on your
 broker can use it.
 
 **Room light.** Three lamps of one room can be looked after together instead of zone by zone: see the section *Room light* below.

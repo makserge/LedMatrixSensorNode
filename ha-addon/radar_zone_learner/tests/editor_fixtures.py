@@ -247,6 +247,9 @@ class FakeMapApi:
         self.doc = None
         return Reply(200, {"ok": True})
 
+    def remote_zone(self, payload):
+        """Not a page's call: it comes over MQTT."""
+
     def scan(self):
         from radar_zone_learner.shell.editor_http import Reply
         return Reply(202, {"ok": True, "until_ms": T0 + 10_000})

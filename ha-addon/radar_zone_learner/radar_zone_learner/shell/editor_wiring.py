@@ -62,4 +62,6 @@ def wire_editor(layer, mqtt, events, settings, time_model, *, token=None, api=No
     actions_api.room_lamps = room.lamps_in_control
     api.on_call = room.zone_call
     room_api = RoomApi(room, api, call, taken=[t for t, _ in layer.topics.subscriptions()], clock_ms=clock_ms)
-    return EditorHttp(MapApi(layer, settings, actions_api, call), actions_api, APP_VERSION, clock_ms=clock_ms, room_api=room_api)
+    map_api = MapApi(layer, settings, actions_api, call)
+    layer.remote_zone = map_api.remote_zone
+    return EditorHttp(map_api, actions_api, APP_VERSION, clock_ms=clock_ms, room_api=room_api)

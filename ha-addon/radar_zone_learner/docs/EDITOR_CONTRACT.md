@@ -174,6 +174,7 @@ Home Assistant not reachable: a changed list of actions is an error (`no_catalog
 worker: spells and tracks -> learning; `MapZoneEvent`s -> actions, then learning; `actions.tick(now, {zone: ZoneNow})`; `learning.tick`.
 
 - `radar_zones/map/pose/set` (0.15.1): only while the switch `radar_zones_map_control` is on; `rev` and `node` must fit, then `mapmodel.validate` and `apply_map`.
+- `radar_zones/map/zone/set` (0.15.2): the same switch and `rev`; one zone by id or "new". `core/remotezone.py` says what it may hold; then the way of `POST ./api/map` (`MapApi.save`) on a thread of its own.
 - A leave by `stay_min` has `via` "moved" or "limit" and `due_ms` = `at_ms`: the delay was waited before.
 - `MapZoneEvent.due_ms` already contains the leave delay; B never adds it again. B starts the list at `due_ms` and cancels it when the
   opposite event comes, waits included.

@@ -292,6 +292,40 @@ class ServiceTest(P7Harness, unittest.TestCase):
     def make_learner(self):
         return Learner(DEFAULT_PARAMS, FixedOffsetTime(0))
 
+    def test_a_remote_command_is_checked_against_home_assistant(self):
+        ha = FakeSupervisor()
+        self.addCleanup(ha.close)
+        http = wire_editor(self.layer, self.mqtt, self.events, self.settings, FixedOffsetTime(0), api=HaApi(TOKEN, ha.url),
+                           clock_ms=self.clock.clock_ms, monotonic=self.clock.monotonic)
+        self.svc.start()
+        self.connect()
+        doc = F.example_map()
+        doc["picture"]["sha"] = http.map_api.put_picture(F.example_png()).body["sha"]
+        doc["zones"] = [{**doc["zones"][0], "enter": {"conditions": [], "steps": []}, "leave": {**doc["zones"][0]["leave"], "conditions": [], "steps": []}}]
+        self.assertEqual(self.layer.apply_map(doc, 0, True, self.clock.clock_ms())[0], True)
+
+        def send(steps):
+            self.client.fire_message("radar_zones/map/zone/set", json.dumps({"rev": self.layer.doc["rev"], "zone": "m0001", "enter": {"steps": steps}}).encode())
+            n, end = (self.layer._remote or {"n": 0})["n"], time.monotonic() + 15
+            while (self.layer._remote or {"n": 0})["n"] == n and time.monotonic() < end:
+                self.svc.step(0)
+                self.pump()
+                time.sleep(0.005)
+            self.layer._remote_thread.join(5)
+            return self.layer._remote
+        on = {"action": "light.turn_on", "target": {"entity_id": ["light.lamp"]}, "data": {"brightness_pct": 40}}
+        self.client.fire_message("radar_zones/map/control/set", b"ON")
+        self.pump()
+        self.assertTrue(send([on])["ok"])
+        self.assertEqual(self.layer.doc["zones"][0]["enter"]["steps"], [on])
+        got = send([{**on, "target": {"entity_id": ["light.nowhere"]}}])
+        self.assertTrue(got["ok"])
+        self.assertIn("light.nowhere is not in Home Assistant now", got["why"])
+        rev = self.layer.doc["rev"]
+        got = send([{**on, "data": {"brightness_pct": "much"}}])
+        self.assertEqual((got["ok"], got["text"], self.layer.doc["rev"]), (False, "Brightness must be a number.", rev))
+        self.assertEqual(ha.calls, [])                          # nothing was switched by any of this
+
     def test_from_an_event_to_home_assistant_and_a_clean_stop(self):
         ha = FakeSupervisor()
         self.addCleanup(ha.close)
