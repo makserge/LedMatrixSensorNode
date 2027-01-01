@@ -347,9 +347,14 @@ def _zones(c: _Check, items: list, old: dict, sids: dict, known: set, size: tupl
                 c.err(path + "/" + key, "not_an_object", "The actions of '%s' cannot be read." % name)
                 v = default
             lists[key] = copy.deepcopy(v)
+        if z.get("night") is not None:                       # left out when the zone has no night light
+            if not isinstance(z["night"], dict):
+                c.err(path + "/night", "not_an_object", "The night light of '%s' cannot be read." % name)
+            else:
+                lists["night"] = copy.deepcopy(z["night"])
         out.append({"id": ids[i], "name": name, "poly_cm": poly, "count_passers": c.flag(z, "count_passers", path, False),
                     "margin_cm": None if margin is None else _round(margin), "sources": src, **{k: lists[k] for k in
-                                                                                           ("on_sensor_loss", "enter", "leave")}})
+                                                                                           ("on_sensor_loss", "enter", "leave", "night") if k in lists}})
     return out, nxt
 
 
@@ -392,4 +397,4 @@ def validate(doc: object, old: Optional[dict], node_prefix: str) -> tuple:
 
 def shape_only(doc: dict) -> dict:
     """The document without any list of actions, to see whether a save changes more than shapes."""
-    return {**doc, "zones": [{k: v for k, v in z.items() if k not in ("enter", "leave", "on_sensor_loss")} for z in doc["zones"]]}
+    return {**doc, "zones": [{k: v for k, v in z.items() if k not in ("enter", "leave", "on_sensor_loss", "night")} for z in doc["zones"]]}

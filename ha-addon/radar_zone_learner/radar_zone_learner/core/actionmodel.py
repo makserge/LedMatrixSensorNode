@@ -495,7 +495,88 @@ def validate_zone(zone: dict, old: Optional[dict], catalog, allow_system: bool, 
         out["on_sensor_loss"] = {"mode": "run_leave", "after_min": minutes}
     elif mode != "nothing":
         issues.append(Issue(p, "bad_value", "Without a sensor a zone does nothing or runs its 'left' list after a time."))
+    if isinstance(zone.get("night"), dict):
+        out["night"] = _night(zone["night"], old.get("night") if isinstance(old, dict) else None, cat, _join(path, "night"), issues)
     return out, issues
+
+
+# ---------------------------------------------------------------- night light
+NIGHT_DOMAINS = ("light", "switch", "fan")
+NOON, NO_SUN = 720, 420              # minutes of the day; without ``sun.sun`` the sun rises at 7:00
+
+
+def night_step(lamp: dict, on: bool = True, pct: Optional[int] = None) -> dict:
+    """The step that switches one lamp of ``night.lamps``; ``pct``: another brightness than its own."""
+    eid, pct = lamp["entity_id"], pct or lamp.get("brightness_pct")
+    return {"action": "%s.turn_%s" % (eid.partition(".")[0], "on" if on else "off"), "target": {"entity_id": [eid]},
+            "data": {"brightness_pct": pct} if on and pct else {}}
+
+
+def asks_sun(night: dict, minute: int) -> bool:
+    return night["until"] == "sunrise" and minute < NOON
+
+
+def is_night(night: dict, minute: int, sun: Optional[str]) -> bool:
+    """``sun``: the state of ``sun.sun``, only needed when ``asks_sun``."""
+    start = _minutes(night["from"])
+    if night["until"] == "sunrise":
+        if minute >= NOON:
+            return NOON <= start <= minute
+        return (start >= NOON or minute >= start) and (sun == "below_horizon" if sun in ("below_horizon", "above_horizon") else minute < NO_SUN)
+    end = _minutes(night["until"])
+    return start <= minute < end if start < end else minute >= start or minute < end
+
+
+def _night(raw: dict, old: object, cat: Optional[Index], path: str, issues: list) -> dict:
+    """{"from": "22:00", "until": "sunrise" | "07:00", "lamps": [{"entity_id", "brightness_pct"?}]}"""
+    out = {}
+    for key, word in (("from", "begins"), ("until", "ends")):
+        v = raw.get(key)
+        m = HHMM_RE.match(v) if isinstance(v, str) else None
+        if key == "until" and v == "sunrise":
+            out[key] = v
+        elif m:
+            out[key] = "%02d:%s" % (int(m.group(1)), m.group(2))
+        else:
+            out[key] = None
+            issues.append(Issue(_join(path, key), "bad_time", f"Give the time the night light {word}, such as 22:00."))
+    if out["from"] is not None and out["from"] == out["until"]:
+        issues.append(Issue(_join(path, "until"), "bad_time", "The night light begins and ends at the same time."))
+    out["lamps"], seen = [], set()
+    lamps = raw.get("lamps")
+    if not isinstance(lamps, list) or not lamps:
+        issues.append(Issue(_join(path, "lamps"), "empty", "Choose at least one lamp for the night."))
+        lamps = []
+    elif len(lamps) > T.MAX_NIGHT_LAMPS:
+        issues.append(Issue(_join(path, "lamps"), "too_many", f"A night light can have at most {T.MAX_NIGHT_LAMPS} lamps."))
+        lamps = []
+    was = old.get("lamps") if isinstance(old, dict) else None
+    for i, x in enumerate(lamps):
+        p = _join(path, "lamps", i)
+        eid = x.get("entity_id") if isinstance(x, dict) else None
+        if not isinstance(eid, str) or not ENTITY_RE.match(eid) or eid.partition(".")[0] not in NIGHT_DOMAINS:
+            issues.append(Issue(p, "bad_entity", "The night light can switch lights, switches and fans."))
+            continue
+        if eid in seen:
+            issues.append(Issue(p, "twice", f"{eid} is in the night light twice."))
+            continue
+        seen.add(eid)
+        lamp = {"entity_id": eid}
+        if x.get("brightness_pct") is not None:
+            pct = _int(x["brightness_pct"], 1, 100)
+            if pct is None or not eid.startswith("light."):
+                issues.append(Issue(p, "out_of_range", "The brightness is for lights only, from 1 to 100 %."))
+                continue
+            lamp["brightness_pct"] = pct
+        out["lamps"].append(lamp)
+        found: list = []
+        if cat is not None:
+            _with_catalog(night_step(lamp), cat, p, found)
+        elif not (isinstance(was, list) and lamp in was):
+            found.append(Issue(p, "no_catalog", "Home Assistant cannot be reached, so changed actions cannot be checked and saved now."))
+        known = isinstance(was, list) and lamp in was
+        issues += [Issue(p, f.code, f.text, "warning" if known else f.level) for f in found]
+    return out
 
 
 # ---------------------------------------------------------------- texts

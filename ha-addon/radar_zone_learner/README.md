@@ -28,12 +28,17 @@ somebody enters and off after everyone has left; under every device you can choo
 dimmed. Type once how long to wait after everyone has left. The cross removes a device. For locks, doors, blinds, valves, alarms, heating, robots
 and buttons (and for switches, scenes and scripts that sound like one) nothing is chosen until you do it. Nothing runs until you press *Save*.
 
-**People who sit still.** Some radars see somebody walk but lose them once they sit. For such a zone tick *Stay on until somebody walks away from it*. It then
-stays on although nobody is seen, and the time after leaving starts only when the radar sees somebody walk away from the zone: they started inside it or at most 1.5 m from
-its edge. Somebody who only passes by, coming from farther away, does not end it. Neither does a visitor who comes in while it is on and leaves again. If nobody walks away, the zone ends
-after 120 minutes, or the limit you type (5 minutes to 12 hours). Draw the zone so that the radar still sees you for a moment inside it, and if it
-loses you as soon as you arrive, also switch off *Do not count people who only walk through* under *More*. Two limits: somebody who gets out unseen leaves the zone on until the limit,
-and somebody else who starts to walk close to the zone, or walks through it and out, ends the zone of a person who sits unseen.
+**People who sit still.** Some radars see somebody walk but lose them once they sit. For such a zone tick *Stay on until somebody walks away from it*. Whoever
+stays in one place of it for 5 seconds then has a seat there, and the zone stays on while a seat is taken, although nobody is seen. Only the person of a seat frees
+it: when they are outside the zone and at least 1.2 m from the seat, or sit down in another such zone. Somebody who passes, visits or leaves ends nothing. The
+time after leaving starts when the last seat is free. A seat on which nobody was seen for 120 minutes, or the limit you type (5 minutes to 12 hours), is
+dropped. Such a zone goes on when somebody has been inside for 2 seconds, so that a passer does not switch it on. Limits: somebody who gets out unseen leaves
+the zone on until the limit, and somebody the radar first sees within 0.7 m of a person it has lost is taken for that person.
+
+**Night light.** *Use other lamps at night* in a zone: from a time you choose until sunrise (from `sun.sun` of Home Assistant; 7:00 if it has none) or
+another time, whoever comes in gets these lamps instead of the actions for entering, each with its own brightness and under the same conditions. Whoever is
+there already keeps the lamps they have until the next time. After everyone has left and the time after leaving is over, the night lamps go off by themselves, and the
+*left* list runs as always. Zones may share a lamp: it stays on while one of them needs it, as bright as the brightest of them wants it.
 
 **More than that** is under *Advanced*, in the same zone: two lists, *when someone enters* and *when everyone has left*. *Add action* offers everything your
 Home Assistant can do, notifications for example. You can add waits, change the order, limit a list to a time of day or to the state of an entity, or paste
@@ -66,14 +71,16 @@ LD2454, its range and its viewing angle. The arc is the distance it reports (`<n
 no spot, because this radar does not know the direction. Nothing is switched by it.
 
 **Live data for a script.** The switch *Map live data* (`switch.radar_zones_map_live`, also on the page at the end of the tab *Activity*) fills `sensor.radar_zones_map_live_data`: its attributes `sensors`, `people`
-(map centimetres) and `zones` are what the map shows, sent once a second at most and only when something changed. It is off, and off again after every start
+(map centimetres) and `zones` are what the map shows, sent once a second at most and only when something changed. `activity` holds the
+15 newest lines of *Activity* with their reasons (names of your zones and devices among them). It is off, and off again after every start
 of the app. The recorder of Home Assistant keeps the positions while it is on; exclude the sensor there if you do not want that.
 
 **Remote control of a radar and of zones.** While the switch *Map remote control* (`switch.radar_zones_map_control`, also at the end of the tab *Activity*) is on, a script may set where a radar
 hangs and looks: publish `{"rev": 12, "node": "radar_node", "heading_deg": 180, "mirror": true}` to `radar_zones/map/pose/set`, not retained. `rev` must be the
 one in *Map live data*, so that a newer map is never overwritten; `x_cm`, `y_cm`, `height_cm` and `tilt_deg` may be given too. For a zone publish
 `{"rev": 12, "zone": "m0003", "poly_cm": [[0, 0], [90, 0], [90, 60], [0, 60]], "after_s": 20}` to `radar_zones/map/zone/set`; `"zone": "new"` with a `name` and a
-`poly_cm` adds one. It may also hold `name`, `margin_cm`, `count_passers`, `after_mode` (`auto` or `fixed`) and `stay_min` (minutes, `null` = off). What a
+`poly_cm` adds one. It may also hold `name`, `margin_cm`, `count_passers`, `after_mode` (`auto` or `fixed`), `stay_min` (minutes, `null` = off) and
+`night` (`{"from": "22:00", "until": "sunrise", "lamps": [{"entity_id": "light.strip", "brightness_pct": 30}]}`, `null` = none). What a
 zone does is set with `"enter"` and `"leave"`, each with `steps` and `conditions` as the page stores them:
 `{"steps": [{"action": "light.turn_on", "target": {"entity_id": ["light.sofa"]}, "data": {"brightness_pct": 40}}], "conditions": [{"type": "state", "entity_id":
 "sensor.brightness", "op": "below", "value": "30"}]}`; a condition may also be `{"type": "time", "after": "17:00", "before": "23:00"}`, a step a wait `{"delay_s": 30}`.
@@ -87,7 +94,8 @@ broker can use it.
 conditions joined by "or" one is enough, and such a group counts as one: *A or B, and C* means that C must be true and one of A and B. Example for a lamp that
 blinds the brightness sensor itself: *Panel illuminance is below 300* or *Ceiling light is on*.
 When somebody enters and the conditions are not true, the list waits. They are checked again every 10 seconds while somebody is there, and the list runs once as
-soon as they are true: you sit at the desk, it gets dark, and the lamp comes on. A lamp you then switch off by hand stays off until the next time somebody enters.
+soon as they are true: you sit at the desk, it gets dark, and the lamp comes on. A lamp you then switch off by hand stays off until the next time somebody enters. Somebody who comes back before
+the time after leaving is over counts as entering too: lamps that are off by then are switched on again, those that are on are left alone.
 
 **Room light.** Three lamps of one room can be looked after together instead of zone by zone: see the section *Room light* below.
 

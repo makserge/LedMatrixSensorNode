@@ -134,7 +134,7 @@ class MapApi:
             at = len(zones) - 1 if new else next(i for i, z in enumerate(zones) if z["id"] == got["zone"])
             zone = zones[at]
             doubts = [i["text"] for i in reply.body["issues"] if i["path"].startswith("zones/%d/" % at)]       # such as a lamp that is not known
-            what = ", ".join(k for k in (*remotezone.ZONE_KEYS, *remotezone.LEAVE_KEYS, "enter", "leave") if k in got)
+            what = ", ".join(k for k in (*remotezone.ZONE_KEYS, *remotezone.LEAVE_KEYS, "enter", "leave", "night") if k in got)
             self.call(self.layer.remote_done, True, "%s was %s by remote control" % (zone["name"], "added" if new else "changed"), zone["id"],
                       " ".join(["Set: %s." % what, *doubts[:3]]))
         except remotezone.Refused as exc:

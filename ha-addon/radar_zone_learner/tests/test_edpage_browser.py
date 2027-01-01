@@ -835,6 +835,32 @@ class DevicesTest(PageCase):
             p.js(TICK + ".click()")
             p.until("!document.querySelector(\"%s\")" % LIMIT)
 
+    def test_a_night_light(self):
+        TICK = "[...document.querySelectorAll('label.tick')].find(e => e.innerText.includes('Use other lamps at night')).querySelector('input')"
+        for size in (DESK, PHONE):
+            p = self.open(size, prepare=rich_home)
+            self.table()
+            p.js(TICK + ".click()")
+            p.until("!!document.querySelector('[data-night-add]')")
+            p.choose("[data-night-add]", "light.floor_lamp")
+            p.until("!!document.querySelector('[data-night=\"light.floor_lamp\"]')")
+            p.choose("[data-night-level]", "30")
+            self.fits()
+            if SHOTS:
+                p.js("document.querySelector('.night').scrollIntoView({block: 'center'})")
+                p.shot(SHOTS + "/night_%d.png" % size[0])
+            p.click("Save")
+            z = self.sent()["zones"]
+            self.assertEqual(z[2]["night"], {"from": "22:00", "until": "sunrise", "lamps": [{"entity_id": "light.floor_lamp", "brightness_pct": 30}]})
+            self.assertNotIn("night", z[0])
+            p.see("Saved.")
+            p.js(TICK + ".click()")
+            p.until("!document.querySelector('[data-night-add]')")
+            n = len(self.srv.map.saved)
+            p.click("Save")
+            p.until("!document.querySelector('[data-night-add]')")
+            self.assertNotIn("night", self.sent(n + 1)["zones"][2])
+
     def test_a_new_zone_keeps_its_open_parts_when_it_gets_its_id(self):
         p = self.open(prepare=rich_home)
         self.tab("Zones")

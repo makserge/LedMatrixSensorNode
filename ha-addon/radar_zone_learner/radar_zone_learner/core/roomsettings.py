@@ -377,4 +377,8 @@ def find_uses(doc: Optional[dict], entity_ids: Collection[str], catalog: Optiona
                     if via:
                         out.append({"entity_id": eid, "zone": zone["id"], "zone_name": zone.get("name", ""), "event": event, "step": k, "via": via,
                                     "path": f"zones/{i}/{event}/steps/{k}"})
+        for k, lamp in enumerate((zone.get("night") or {}).get("lamps", ())):
+            if lamp["entity_id"] in entity_ids:
+                out.append({"entity_id": lamp["entity_id"], "zone": zone["id"], "zone_name": zone.get("name", ""), "event": "enter", "step": k,
+                            "via": "entity", "path": f"zones/{i}/night/lamps/{k}"})
     return out

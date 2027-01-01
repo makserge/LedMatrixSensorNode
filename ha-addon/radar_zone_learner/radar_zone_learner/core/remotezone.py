@@ -60,12 +60,12 @@ def change(doc: Optional[dict], got: object) -> dict:
         raise Refused("The command could not be read.")
     if type(got.get("rev")) is not int or got["rev"] != doc["rev"]:
         raise Refused("The command was made for another version of the map.")
-    unknown = sorted(set(got) - {"rev", "zone", *T.EVENTS, *ZONE_KEYS, *LEAVE_KEYS})
+    unknown = sorted(set(got) - {"rev", "zone", *T.EVENTS, *ZONE_KEYS, *LEAVE_KEYS, "night"})
     if unknown:
         raise Refused("'%s' cannot be set from here." % unknown[0][:40])
     want, leave = ({k: got[k] for k in keys if k in got} for keys in (ZONE_KEYS, LEAVE_KEYS))
     events = {e: got[e] for e in T.EVENTS if e in got}
-    if not (want or leave or events):
+    if not (want or leave or events or "night" in got):
         raise Refused("The command changes nothing.")
     if not _whole(leave.get("after_s", T.LEAVE_MIN_S), T.LEAVE_MIN_S, T.LEAVE_MAX_S) or leave.get("after_mode", "auto") not in ("auto", "fixed"):
         raise Refused("The time after leaving is not valid.")
@@ -93,5 +93,11 @@ def change(doc: Optional[dict], got: object) -> dict:
     zone["leave"] = {**zone["leave"], **leave}
     if zone["leave"].get("stay_min", 0) is None:                 # null switches the rule off
         del zone["leave"]["stay_min"]
+    if "night" in got:                                           # null: no night light
+        if got["night"] is not None and not isinstance(got["night"], dict):
+            raise Refused("The night light could not be read.")
+        zone.pop("night", None)
+        if got["night"] is not None:
+            zone["night"] = got["night"]
     zones[at] = zone
     return {**doc, "zones": zones}

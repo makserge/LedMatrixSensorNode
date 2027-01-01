@@ -2,7 +2,7 @@
 import { bbox, floorReader, inPoly, inSector, isSimple } from "./geom.js";
 
 const LIMITS = { sources: 16, zones: 48, rooms: 48, corners: 24, steps: 20, conditions: 5, name: 48, leaveMin: 3, leaveMax: 900, stayMin: 5, stayMax: 720, waitMax: 21600,
-  lossMax: 1440, marginMin: -50, marginMax: 100 };
+  lossMax: 1440, marginMin: -50, marginMax: 100, nightLamps: 10 };
 const PREFIX = /^[A-Za-z0-9_/-]{1,64}$/;
 
 const copy = (v) => JSON.parse(JSON.stringify(v));
@@ -85,7 +85,7 @@ function cleaned(doc, floor) {
       ...(s.beam2 ? { beam2: { turn_deg: r(s.beam2.turn_deg), range_cm: r(s.beam2.range_cm), fov_deg: r(s.beam2.fov_deg) } } : {}) })),
     zones: doc.zones.map((z) => ({ id: z.id, name: z.name, poly_cm: z.poly_cm.map((p) => p.map(r)), count_passers: z.count_passers, margin_cm: z.margin_cm,
       sources: z.sources, enter: list(z.enter), leave: { after_s: z.leave.after_s, after_mode: z.leave.after_mode, ...list(z.leave), ...given(z.leave, "stay_min") },
-      on_sensor_loss: z.on_sensor_loss })) };
+      on_sensor_loss: z.on_sensor_loss, ...(z.night ? { night: z.night } : {}) })) };
 }
 
 // What the page can see by itself before it asks the server. Same shape as the server's issues.
@@ -106,6 +106,8 @@ function check(doc, floorTooLarge) {
     const stay = z.leave.stay_min;
     if (stay !== null && stay !== undefined && !(stay >= LIMITS.stayMin && stay <= LIMITS.stayMax)) bad(at + "/leave/stay_min", "The longest stay without being seen must be from 5 minutes to 12 hours.");
     if (!(z.margin_cm >= LIMITS.marginMin && z.margin_cm <= LIMITS.marginMax)) bad(at + "/margin_cm", "The tolerance at the edge must be from -50 to 100 cm.");
+    if (z.night && !z.night.lamps.length) bad(at + "/night/lamps", "Choose at least one lamp for the night, or switch the night light off.");
+    if (z.night && !(z.night.from && z.night.until)) bad(at + "/night/from", "Give the time the night light begins and ends.");
     const l = z.on_sensor_loss;
     if (l.mode === "run_leave" && !(l.after_min >= 1 && l.after_min <= LIMITS.lossMax)) bad(at + "/on_sensor_loss/after_min", "The time without a sensor must be from 1 minute to 24 hours.");
     if (Array.isArray(z.sources) && !z.sources.length) bad(at + "/sources", "Choose at least one sensor, or \u201cAutomatic\u201d.");

@@ -441,6 +441,91 @@ class HeldTest(Rig):
         self.assertEqual(self.said()[-1], "Sofa: left, the actions did not run")
 
 
+class BackTest(Rig):
+    """Back within the leave delay: the lamps are looked at."""
+    def lamp(self, **more):
+        on = {"action": "switch.turn_on", "target": {"entity_id": ["switch.desk"]}, "data": {}}
+        off = {"action": "switch.turn_off", "target": {"entity_id": ["switch.desk"]}, "data": {}}
+        self.api.now["switch.desk"] = "on"
+        self.use(zone(enter=("hello", on), leave=(off,), **more))
+        self.event("enter")
+        self.assertEqual(self.took(), ["hello", "turn_on"])
+
+    def away(self):
+        self.event("leave")
+        self.run_for(D // 2)
+        self.event("enter")
+        self.run_for(2)
+
+    def test_a_lamp_that_is_on_is_left_alone(self):
+        self.lamp()
+        for _ in range(3):
+            self.away()
+        self.assertEqual(self.took(), [])
+        self.assertEqual(self.said()[-1], "Sofa: back within the leave delay, nothing to do")
+
+    def test_a_lamp_that_is_off_is_switched_on_and_nothing_else(self):
+        self.lamp()
+        self.api.now["switch.desk"] = "off"
+        self.run_for(600)
+        self.assertEqual(self.took(), [])                                        # by hand, while somebody is there: it stays off
+        self.away()
+        self.assertEqual(self.took(), ["turn_on"])
+        self.assertEqual(self.said()[-1], "Sofa: back, a lamp was off, 1 action ran, all ok")
+        self.event("leave")
+        self.run_for(D + 1)
+        self.assertEqual(self.took(), ["turn_off"])
+        self.event("enter")
+        self.assertEqual(self.took(), ["hello", "turn_on"])
+
+    def test_the_conditions_count(self):
+        self.api.now["s.lux"] = "20"
+        self.lamp(enter_if=[{"type": "state", "entity_id": "s.lux", "op": "below", "value": "300"}])
+        self.api.now.update({"s.lux": "1600", "switch.desk": "off"})
+        self.away()
+        self.run_for(60)
+        self.assertEqual(self.took(), [])
+        self.api.now["s.lux"] = "20"
+        self.run_for(11)
+        self.assertEqual(self.took(), ["turn_on"])
+        self.api.now.update({"s.lux": "1600", "switch.desk": "off"})
+        self.away()
+        self.event("leave")                                                      # gone while it still waited
+        self.run_for(D + 1)
+        self.assertEqual(self.took(), ["turn_off"])
+
+    def test_no_answer_or_an_unavailable_lamp_sends_nothing(self):
+        self.lamp()
+        self.api.now["switch.desk"] = "unavailable"
+        self.away()
+        self.assertEqual(self.took(), [])
+        self.api.now["switch.desk"] = "off"
+        self.event("leave")
+        self.api.down = True
+        self.event("enter")
+        self.api.down = False
+        self.run_for(30)
+        self.assertEqual(self.took(), [])
+
+    def test_a_silent_sensor_or_a_restart_does_not_begin_the_whole_list_again(self):
+        for how in ("silence", "restart"):
+            with self.subTest(how):
+                self.setUp()
+                self.api.now["s.lux"] = "20"
+                self.lamp(enter_if=[{"type": "state", "entity_id": "s.lux", "op": "below", "value": "300"}])
+                self.api.now.update({"s.lux": "1600", "switch.desk": "off"})
+                self.away()                                                      # it waits for the dark
+                if how == "restart":
+                    self.restart(state="occupied")
+                else:
+                    self.state["m0001"] = "unavailable"
+                    self.run_for(5)
+                    self.state["m0001"] = "occupied"
+                self.api.now["s.lux"] = "20"
+                self.run_for(30)
+                self.assertEqual(self.took(), [])
+
+
 class NoAnswerTest(Rig):
     def test_an_entered_list_is_dropped_after_20_s(self):
         self.use(zone())

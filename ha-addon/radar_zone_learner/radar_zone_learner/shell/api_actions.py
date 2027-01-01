@@ -69,7 +69,7 @@ class ActionsApi:
                 out.append({**z, **clean})
                 issues += found
             return out, issues
-        needed = any(isinstance(z.get(e), dict) and (z[e].get("steps") or z[e].get("conditions")) for z in zones for e in ("enter", "leave"))
+        needed = any(isinstance(z.get(e), dict) and (z[e].get("steps") or z[e].get("conditions")) for z in zones for e in ("enter", "leave")) or any(z.get("night") for z in zones)
         clean, issues, _ = self._checked(needed, run)
         issues = list(issues) + self._room_uses(doc)
         if any(i.level == "error" for i in issues):

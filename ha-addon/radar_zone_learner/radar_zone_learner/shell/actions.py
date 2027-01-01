@@ -21,6 +21,9 @@ valid state is compared instead.
 An "entered" list whose conditions do not hold stays (``held`` says why) and asks again every ``HOLD_S`` while somebody is there: it gets
 dark, and the lamp comes on. It runs once; a lamp that is switched off by hand afterwards stays off until the next time somebody enters.
 
+Somebody who comes back within the leave delay finds the lamps on, as a rule. They are asked all the same: the steps of the "entered" list
+that switch on a lamp which is off now run again (``back``), under the conditions of the list; nothing is sent when all of them are on.
+
 The pause (the switch 'Zone actions') stops every list; the rest of one that had begun is dropped for good, a leave delay goes on after it.
 """
 from __future__ import annotations
@@ -50,6 +53,7 @@ THREADS = 4
 START_LIMIT_S = {"enter": 20, "leave": 12 * 3600}  # a list that cannot begin within this time after it was due is dropped
 LEAVE_TELL_S, LEAVE_SLOW_S = 600, 300             # a "left" list without an answer: told after, then tried every
 AGAIN_S = (60, 300)                               # what Home Assistant did not know (it is still starting) is tried again by a "left" list
+BACK = "back within the leave delay, nothing to do"
 HOLD_S = 10                                       # an "entered" list whose conditions did not hold asks again after this
 STEP_RETRIES = 2
 RETRY_S = 2
@@ -90,6 +94,18 @@ def _fingerprint(steps: list) -> str:
     return hashlib.sha256(json.dumps(steps, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
+def _lamps(steps: list) -> dict:
+    """step number -> the lamps, sockets and fans it switches on."""
+    out = {}
+    for k, s in enumerate(steps):
+        if s.get("action") in ("light.turn_on", "switch.turn_on", "fan.turn_on"):
+            ids = (s.get("target") or {}).get("entity_id") or []
+            ids = [ids] if isinstance(ids, str) else ids
+            if ids:
+                out[k] = list(ids)
+    return out
+
+
 def _indexes(v: object, n: int) -> bool:
     return isinstance(v, list) and all(type(k) is int and 0 <= k < n for k in v)
 
@@ -115,6 +131,8 @@ class _Run:
         self.was: Optional[str] = None            # ``last`` of the zone before this list began
         self.before: Optional[str] = None         # "entered": ``last`` before the event
         self.held = ""                            # "entered": why the conditions did not hold, the last time they were asked
+        self.night = False                        # "entered": the night lamps instead of the list
+        self.back = False                         # "entered": back within the leave delay, only for lamps that are off
         self.told = False                         # the page knows that Home Assistant does not answer
         self.unknown: set = set()                 # steps Home Assistant did not know
         self.only: Optional[set] = None           # another try: these steps and no others
@@ -123,6 +141,10 @@ class _Run:
         self.texts = [""] * len(self.steps)
         self.started_ms = at_ms
         self.done_at: Optional[float] = None
+
+    def take(self, steps: list) -> None:
+        """Other steps, before it begins."""
+        self.steps, self.marks, self.texts = steps, [["waiting", ""] for _ in steps], [""] * len(steps)
 
     @property
     def over(self) -> bool:
@@ -165,6 +187,7 @@ class _Zone:
         self.doc = doc
         self.last: Optional[str] = None
         self.complete = False                     # the "entered" list of the present stay ran to its end without an error
+        self.lit = False                          # the present stay has the night lamps
         self.run: Optional[_Run] = None
         self.busy: Optional[_Run] = None          # in the pool now; perhaps a cancelled one whose call is still going on
         self.hand: Optional[_Run] = None
@@ -189,6 +212,14 @@ class _Zone:
     def name(self) -> str:
         return self.doc["name"]
 
+    @property
+    def night(self) -> Optional[dict]:
+        return self.doc.get("night")
+
+    def enter_steps(self) -> list:
+        """What the present stay switched on."""
+        return [M.night_step(x) for x in self.night["lamps"]] if self.lit and self.night else self.doc["enter"]["steps"]
+
     def lists(self) -> tuple:
         return tuple((self.doc[e]["steps"], self.doc[e]["conditions"]) for e in ("enter", "leave"))
 
@@ -204,6 +235,7 @@ class ActionRunner(NullActions):
         self.allow_system = False                  # set by ``ActionsApi`` from the options; checked again before every call
         self._lock = threading.RLock()             # everything below; never held during a call or while a file is written
         self._io = threading.Lock()
+        self._lamps_io = threading.Lock()          # one zone after the other gives its night lamps back
         self._jobs: queue.Queue = queue.Queue()
         self._zones: dict = {}
         self._doc_seen = False
@@ -236,7 +268,7 @@ class ActionRunner(NullActions):
             rec = {"last": z.last, "complete": z.complete}
             r = z.run
             if r is not None and r.begun and not r.over:
-                rec["rest"] = r.rest(self.clock_ms())
+                rec["rest"] = None if r.night else r.rest(self.clock_ms())       # the night lamps have no waits
                 if rec["rest"] is None and r.event == "enter":
                     rec["complete"] = all(m[0] != "failed" for m in r.marks)
             else:
@@ -247,10 +279,12 @@ class ActionRunner(NullActions):
                 rec["left"] = {"at_ms": z.held_leave[1], "people": z.held_leave[2]}
             elif z.left is not None:
                 rec["left"] = z.left
-            if z.owed or (r is not None and not r.over and not r.begun and r.event == "enter"):
+            if z.owed or (r is not None and not r.over and not r.begun and r.event == "enter" and not r.back):
                 rec["owed"] = True                              # an "entered" list that is still to begin
                 if isinstance(z.owed, str) or (r is not None and not r.over and r.held):
                     rec["held"] = True
+            if z.lit:
+                rec["night"] = True
             zones[z.id] = rec
         return json.dumps({"schema": 1, "paused": self._paused, "seq": self._seq, "zones": zones}, separators=(",", ":")).encode("utf-8")
 
@@ -350,7 +384,9 @@ class ActionRunner(NullActions):
                     if first:
                         self._restore(z, self._old.get(z.id))
                 else:
-                    before, z.doc = z.lists(), zdoc
+                    before, night, z.doc = z.lists(), z.night, zdoc
+                    if z.night != night:                      # the present stay ends with what it began with
+                        self._night_changed(z, night)
                     changed = [e for e, was, now in zip(("enter", "leave"), before, z.lists()) if was != now]
                     if changed:
                         self._lists_changed(z, changed)
@@ -370,6 +406,7 @@ class ActionRunner(NullActions):
             return
         z.last = rec["last"]
         z.complete = rec.get("complete") is True
+        z.lit = z.last == "enter" and rec.get("night") is True and z.night is not None
         z.owed = z.last == "enter" and rec.get("owed") is True and ("The app was started again." if rec.get("held") is True else True)
         rest = rec.get("rest")
         if (isinstance(rest, dict) and rest.get("event") == z.last and type(rest.get("i")) is int and type(rest.get("at_ms")) is int and type(rest.get("wait")) is bool
@@ -425,8 +462,11 @@ class ActionRunner(NullActions):
             self._cancel(r)
         z.owed = False
         if back:
-            if any(z.doc[e]["steps"] for e in ("enter", "leave")):
-                self._say(z, "back within the leave delay, nothing to do")
+            if _lamps(z.enter_steps()):
+                r = self._new_run(z, "enter", due, due_ms, people)
+                r.before, r.back = "enter", True
+            elif any(z.doc[e]["steps"] for e in ("enter", "leave")):
+                self._say(z, BACK)
             return
         before, z.last, z.complete = z.last, "enter", False
         if not self._paused:
@@ -436,6 +476,8 @@ class ActionRunner(NullActions):
     def _not_entered(r: _Run) -> None:
         """The "entered" list could not begin. If an earlier one ran and its "left" list did not, that one is still to come."""
         z = r.zone
+        if r.back:                                            # its list did run; only a lamp was to be looked at
+            return
         if r.held:                                            # the visit counted, only the list is still to come
             z.owed = r.held
             return
@@ -660,30 +702,35 @@ class ActionRunner(NullActions):
         with self._lock:
             if r.over or self._stopping:
                 return False
-            if not r.steps:                                      # a zone that is only a sensor
+        if not r.test and r.event == "enter" and not self._at_night(r):
+            return False
+        if not r.test and r.event == "leave" and z.lit and not self._night_off(r):
+            return False
+        with self._lock:
+            if r.over or self._stopping:
+                return False
+            if not r.steps and not (r.night and r.conditions):   # a zone that is only a sensor, or its night lamps are on for another zone
+                z.lit = r.night or (z.lit and r.back)
                 r.begun = True
                 if r.event == "leave":
                     z.last = "leave"
                 else:
                     z.complete = True
+                    if r.night and not r.back:
+                        self._say(z, "entered, the night light is on already")
                 r.state = "ok"
                 return False
             if not r.test and self.monotonic() > r.limit:
                 self._drop(r, "The list could not begin in time.")
                 return False
+        if r.back and not self._lamps_off(r):
+            return False
         if not r.test and r.conditions:
             ids = [c["entity_id"] for c in r.conditions if c["type"] == "state"]
             try:
                 states = self.api.states(ids) if ids else {}
             except HaError as exc:
-                with self._lock:
-                    if r.over:
-                        pass
-                    elif r.held:
-                        r.held = exc.text
-                        self._again(r, HOLD_S)
-                    else:
-                        self._no_answer(r, exc)
+                self._unanswered(r, exc)
                 return False
             lt = self.time_model.local(self.clock_ms())
             ok, why = M.conditions_hold(r.conditions, lt.sec_of_day // 60, states)
@@ -711,12 +758,136 @@ class ActionRunner(NullActions):
             if not r.test and not self._flap_ok(r):
                 return False
             r.begun, r.was = True, z.last
+            if r.event == "enter" and not r.test:
+                z.lit = r.night
             r.started_ms = self.clock_ms()
             if r.event == "leave" and not r.test:
                 z.last = "leave"
             self._name(r)
             self._changed()
         return True
+
+    def _unanswered(self, r: _Run, exc: HaError) -> None:
+        """Home Assistant did not answer a question before the list began."""
+        with self._lock:
+            if r.over:
+                pass
+            elif r.held:
+                r.held = exc.text
+                self._again(r, HOLD_S)
+            else:
+                self._no_answer(r, exc)
+
+    # ------------------------------------------------------------ night light
+    def _at_night(self, r: _Run) -> bool:
+        """An "entered" list that is about to begin: the night lamps or the list? False: no answer."""
+        z, night = r.zone, r.zone.night
+        if night is None:
+            if r.night:                                          # it was taken away while the list waited
+                r.night = False
+                r.take(z.doc["enter"]["steps"])
+                self._name(r)
+            return True
+        if r.back:
+            dark = z.lit                                         # it goes on with what it had
+        else:
+            minute, sun = self.time_model.local(self.clock_ms()).sec_of_day // 60, None
+            if M.asks_sun(night, minute):
+                try:
+                    sun = self.api.states(["sun.sun"]).get("sun.sun")
+                except HaError as exc:
+                    self._unanswered(r, exc)
+                    return False
+            dark = M.is_night(night, minute, sun)
+        with self._lock:
+            if r.over:
+                return False
+            if dark:                                             # a lamp that is on for another zone, as bright or brighter, stays as it is
+                lamps = [x for x in night["lamps"] if self._level(x["entity_id"], z) < (x.get("brightness_pct") or 100)]
+                r.take([M.night_step(x) for x in lamps])
+            elif r.night:
+                r.take(z.doc["enter"]["steps"])
+            r.night = dark
+            self._name(r)
+        return True
+
+    def _level(self, eid: str, but: _Zone) -> int:
+        """How bright another zone with somebody in it wants this night lamp, 0: none does."""
+        return max([x.get("brightness_pct") or 100 for z in self._zones.values() if z is not but and z.lit and z.night and z.last == "enter"
+                    for x in z.night["lamps"] if x["entity_id"] == eid], default=0)
+
+    def _night_off(self, r: _Run) -> bool:
+        """Everyone has left: the night lamps go off, or as dark as another zone wants them. False: no answer, asked again."""
+        z = r.zone
+        with self._lamps_io:
+            with self._lock:
+                if r.over or z.night is None:
+                    return not r.over
+                steps = []
+                for x in z.night["lamps"]:
+                    level = self._level(x["entity_id"], z)
+                    if not level:
+                        steps.append(M.night_step(x, False))
+                    elif level < (x.get("brightness_pct") or 100):
+                        steps.append(M.night_step(x, True, level))
+                cat = M.index(self.api.known())
+            failed = []
+            for s in steps:
+                try:
+                    self.api.call(s["action"], s["target"], s["data"])
+                except HaError as exc:
+                    if exc.kind == "unreachable":
+                        self._unanswered(r, exc)
+                        return False
+                    failed.append(f"{M.describe_step(s, cat)}: {exc.text}")
+            with self._lock:
+                z.lit, r.tries = False, 0
+                if r.told:
+                    r.told = False
+                    z.trouble.pop(r.event, None)
+                what = ", ".join(M.short_step(s, cat) for s in steps)
+                if failed:
+                    self._say(z, "left, the night light could not be switched", "; ".join(failed), "warning")
+                elif steps:
+                    self._say(z, "left, the night light", what + ".")
+                    z.last_text = f"Ran at {self._hhmm()}: {what}."
+                else:
+                    self._say(z, "left, the night light stays on for another zone")
+                self._changed()
+        return True
+
+    def _night_changed(self, z: _Zone, old: Optional[dict]) -> None:
+        """Lamps that were taken out of the night light while they are on go off now: nobody would do it later."""
+        if not z.lit:
+            return
+        gone = [x for x in (old or {}).get("lamps", ()) if x["entity_id"] not in [y["entity_id"] for y in (z.night or {}).get("lamps", ())]]
+        z.lit = z.night is not None
+        for x in gone:
+            if not self._level(x["entity_id"], z):
+                self._jobs.put(partial(self._quiet_off, M.night_step(x, False)))
+
+    def _quiet_off(self, step: dict) -> None:
+        try:
+            self.api.call(step["action"], step["target"], step["data"])
+        except HaError as exc:
+            log.warning("a lamp that left the night light could not be switched off: %s", exc.text)
+
+    def _lamps_off(self, r: _Run) -> bool:
+        """Back within the leave delay: is a lamp off that the list switches on? Only such steps run."""
+        lamps = _lamps(r.steps)
+        try:
+            states = self.api.states(sorted({e for ids in lamps.values() for e in ids}))
+        except HaError:
+            states = {}                                          # no answer: as if they were on
+        with self._lock:
+            if r.over or self._stopping:
+                return False
+            r.only = {k for k, ids in lamps.items() if any(states.get(e) == "off" for e in ids)}
+            if r.only:
+                return True
+            self._say(r.zone, BACK)
+            r.state, r.done_at = "skipped", self.monotonic()
+            return False
 
     def _no_answer(self, r: _Run, exc: HaError) -> None:
         """Home Assistant had no answer: to the first question of a list or, in a "left" list, to any step."""
@@ -856,13 +1027,14 @@ class ActionRunner(NullActions):
                 m[0] = "skipped"
         self._done.append(r)
         self._ran(r)
-        if not r.test and r.event == "enter" and z.last == "enter":
+        if not r.test and r.event == "enter" and z.last == "enter" and not r.back:
             z.complete = r.state == "ok"
-        head = "tested by hand" if r.test else "its conditions have become true" if r.held else WORD[r.event]
+        head = "tested by hand" if r.test else "its conditions have become true" if r.held else "back, a lamp was off" if r.back else WORD[r.event]
         many = f"{len(ran)} action{'' if len(ran) == 1 else 's'}"
         if r.state == "ok":
             z.trouble.pop(r.event, None)
-            self._say(z, f"{head}, {many} ran, all ok", ", ".join(r.texts[k] for k in ran))
+            self._say(z, f"{head}, the night light is on already" if r.night and not r.steps else f"{head}, {many} ran, all ok",
+                      ", ".join(r.texts[k] for k in ran))
         else:
             text = f"{head}, {len(failed)} of {many} failed" if failed else f"{head}, the actions did not run"
             why = "; ".join(f"{t}: {e}" for t, e in failed) or why
