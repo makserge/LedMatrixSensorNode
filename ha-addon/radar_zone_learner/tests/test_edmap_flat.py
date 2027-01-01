@@ -508,6 +508,32 @@ class FlatTest(FlatRig, unittest.TestCase):
             self.run_s(60)
             self.assertEqual((self.zone()["state"], self.kinds()), (state, kinds))
 
+    def two(self, second):
+        """One sits and is still seen, the second one is first seen in the zone already."""
+        def change(d):
+            d["zones"][0]["leave"]["stay_min"] = 30
+        self.start_flat(change)
+        self.nodes = self.nodes[:1]
+        self.enter(walk(*SIT, stay=25), second)
+        self.run_s(70)
+
+    def test_a_visitor_first_seen_inside_does_not_switch_off_either(self):
+        self.two(walk((390, 170), (370, 170), (390, 200), (560, 330), start=15))
+        self.assertEqual((self.zone()["state"], self.kinds()), ("held", ["enter"]))
+        self.enter(walk((300, 215), (560, 330)))
+        self.run_s(40)
+        self.assertEqual((self.zone()["state"], self.kinds()), ("free", ["enter", "leave"]))
+
+    def test_the_first_leaves_while_the_second_is_seen(self):
+        self.start_flat(lambda d: d["zones"][0]["leave"].update(stay_min=30))
+        self.nodes = self.nodes[:1]
+        self.enter(walk(*SIT, (300, 215.1), (560, 330)), walk((560, 200), (385, 160), stay=10, start=0))
+        self.run_s(60)
+        self.assertEqual((self.zone()["state"], self.kinds()), ("held", ["enter"]))
+        self.enter(walk((385, 160), (600, 250)))                     # now the second one
+        self.run_s(40)
+        self.assertEqual((self.zone()["state"], self.kinds()), ("free", ["enter", "leave"]))
+
     def test_one_person_alone_leaves_as_ever(self):
         self.sitter()
         self.enter(walk((300, 215), (560, 330)))

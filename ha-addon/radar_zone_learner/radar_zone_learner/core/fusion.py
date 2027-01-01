@@ -12,7 +12,7 @@ are over. Away from it: outside now, and the walk began inside or within ``STAY_
 away and changes nothing. Somebody who was seen walking out leaves it as in every other zone.
 
 Who walks away matters (0.15.5). A track that comes in from outside while the zone is on already is a *guest*: somebody else may sit there
-unseen, so the guest's leaving ends nothing. A guest who walked and is lost inside has *joined* those who sit there; then the next one who leaves is
+unseen, so the guest's leaving ends nothing. So is the second one of two whom one radar sees in the zone at the same time. A guest who walked and is lost inside has *joined* those who sit there; then the next one who leaves is
 taken for one of two, and the zone stays on for the other. At worst, when somebody left unseen before, it stays on until ``stay_min``.
 """
 from __future__ import annotations
@@ -184,20 +184,24 @@ def _forget_tracks(z: _Zone) -> None:
 
 def _guests(z: _Zone, now: int, trails) -> None:
     """Keeps account of who came into a zone that was on already, and of who went out."""
-    there = set()
-    for who, x, y, x0, y0, walked in trails:
-        there.add(who)
+    there = {t[0] for t in trails}
+    for who, x, y, x0, y0, walked, others in trails:
         inside = not outside_by(x, y, z.poly, z.margin)
         t = z.tracks.get(who)
         if t is None:
             if inside:
                 known = who in z.joined                          # lost for a while, and here again
                 z.joined.discard(who)
-                z.tracks[who] = [known or bool(z.occ and z.out is None and outside_by(x0, y0, z.poly, z.margin)), True, walked]
+                second = any(math.dist(o, (x0, y0)) > MERGE_M * 100.0 and not outside_by(*o, z.poly, z.margin) for o in others)
+                z.tracks[who] = [known or second or bool(z.occ and z.out is None and outside_by(x0, y0, z.poly, z.margin)), True, walked]
             continue
         if t[1] and not inside:
-            if not t[0] and z.joined:                            # one of two who sit there
-                z.joined.pop()
+            stays = next((o for w, o in z.tracks.items() if o[0] and o[1] and o[2] and w in there), None)
+            if not t[0] and (stays or z.joined):                 # one of two who are there: the other one is the one who stays now
+                if stays:
+                    stays[0] = False
+                else:
+                    z.joined.pop()
                 t[0] = True
             z.left[t[0]] = now
         t[1:] = inside, walked
