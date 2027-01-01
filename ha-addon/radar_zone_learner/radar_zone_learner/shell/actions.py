@@ -788,20 +788,22 @@ class ActionRunner(NullActions):
                 r.take(z.doc["enter"]["steps"])
                 self._name(r)
             return True
-        if r.back:
-            dark = z.lit                                         # it goes on with what it had
-        else:
-            minute, sun = self.time_model.local(self.clock_ms()).sec_of_day // 60, None
-            if M.asks_sun(night, minute):
-                try:
-                    sun = self.api.states(["sun.sun"]).get("sun.sun")
-                except HaError as exc:
-                    self._unanswered(r, exc)
-                    return False
-            dark = M.is_night(night, minute, sun)
+        minute, kept = self.time_model.local(self.clock_ms()).sec_of_day // 60, r.back
+        try:
+            dark = M.is_night(night, minute, self.api.states(["sun.sun"]).get("sun.sun") if M.asks_sun(night, minute) else None)
+            if r.back and dark != z.lit:                         # a lamp they still have stays; when all are off it is as if they came in now
+                ids = sorted({e for ids in _lamps(z.enter_steps()).values() for e in ids})
+                kept = "on" in self.api.states(ids).values()
+        except HaError as exc:
+            self._unanswered(r, exc)
+            return False
         with self._lock:
             if r.over:
                 return False
+            if kept:
+                dark = z.lit
+            elif r.back:
+                r.back, r.before, z.complete = False, "enter", False
             if dark:                                             # a lamp that is on for another zone, as bright or brighter, stays as it is
                 lamps = [x for x in night["lamps"] if self._level(x["entity_id"], z) < (x.get("brightness_pct") or 100)]
                 r.take([M.night_step(x) for x in lamps])

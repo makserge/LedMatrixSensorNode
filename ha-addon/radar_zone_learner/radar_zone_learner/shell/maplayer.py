@@ -202,7 +202,7 @@ class MapLayer(ExplainLayer):
             self._map_safe(self.learning.on_tracks, tracks)
         if events:
             self._map_safe(self.actions.on_events, events, now_ms)
-            self._map_safe(self.learning.on_events, events, now_ms)
+            self._map_safe(self.learning.on_events, [e for e in events if e.via != "back"], now_ms)       # no new visit
         self._map_safe(self.actions.tick, now_ms, zones)
         self._map_safe(self.learning.tick, now_ms)
 
@@ -567,7 +567,7 @@ class MapLayer(ExplainLayer):
     def _note_event(self, ev) -> None:
         name, who = self._zone_name(ev.zone), self._names(ev.sources)
         if ev.kind == "enter":
-            self._note(ev.at_ms, "entered", "%s: someone came in" % name, "Seen by %s." % who, ev.zone, ev.sources[0] if len(ev.sources) == 1 else None)
+            self._note(ev.at_ms, "entered", "%s: someone came %s" % (name, "back" if ev.via == "back" else "in"), "Seen by %s." % who, ev.zone, ev.sources[0] if len(ev.sources) == 1 else None)
             return
         why = {"edge": "%s saw the last person walk out." % who, "door": "%s saw the last person leave through a door." % who,
                "moved": "%s saw the last one who sat here walk away." % who,

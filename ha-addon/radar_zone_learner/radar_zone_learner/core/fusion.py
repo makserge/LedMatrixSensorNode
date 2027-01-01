@@ -22,12 +22,13 @@ from .seats import Seats
 COVER_MIN = 0.30                     # a source covers a zone when its sector holds at least this share of it
 MERGE_M = 0.8                        # two radars see the same person within this distance; never two tracks of one radar
 ENTER_MS = 2_000                     # ``leave.stay_min``: somebody is in the zone for this long before it goes on
+BACK_MS = 10_000                     # nobody was seen in a zone for this long and nobody sits there: whoever is seen then has come back
 START_MS = 30_000                    # a zone nobody has said anything about yet is "starting" for this long, then "unavailable"
 
 
 class _Zone:
     __slots__ = ("key", "since", "state", "occ", "votes", "carry", "born", "delay", "covering", "sure",
-                 "poly", "margin", "stay", "come", "by", "dark")
+                 "poly", "margin", "stay", "come", "gone", "by", "dark")
 
     def __init__(self, key) -> None:
         self.key = key
@@ -43,6 +44,7 @@ class _Zone:
         self.margin = 0
         self.stay = 0                        # ms of ``leave.stay_min``, 0: off
         self.come = None                     # wall ms since when somebody is seen inside
+        self.gone = None                     # wall ms since when it is only held and nobody has a seat; not where people may sit unseen without seats
         self.by: tuple = ()                  # the sources of the last sighting or seat
         self.dark = None                     # wall ms since when no sensor says anything
         self.sure: set = set()               # source ids that have seen somebody in this zone, or were chosen for it by hand
@@ -85,9 +87,9 @@ class Fusion:
         return {zid: sorted(z.sure) for zid, z in self.zones.items() if z.sure}
 
     def is_free(self, zid: str) -> bool:
-        """Known to be empty, as of the last ``step``."""
+        """Known to be empty, or only held for somebody who is gone, as of the last ``step``."""
         z = self.zones.get(zid)
-        return z is not None and z.occ is False
+        return z is not None and (z.occ is False or z.gone is not None)
 
     def forget(self, source: str) -> None:
         """It hangs somewhere else now."""
@@ -133,7 +135,7 @@ class Fusion:
         if (not valid or blind) and not z.carry:
             if not (z.state == "starting" and now - z.born < START_MS):
                 z.state = "unavailable"
-            z.occ = z.since = z.come = None
+            z.occ = z.since = z.come = z.gone = None
             z.dark = now if z.dark is None else z.dark
             return None, ZoneNow(zid, z.state, None, delay_s=z.delay)
 
@@ -173,6 +175,12 @@ class Fusion:
                     waited = via in ("hold_expired", "limit")                                                  # somebody left just now: the delay starts now
                     event = MapZoneEvent(zid, "leave", now, now if waited else now + z.delay * 1000, 0, via, tuple(last or ended))
             z.occ, z.since = occ, now
+        elif occ and z.gone is not None and seeing and now - z.come >= (ENTER_MS if z.stay else 0) and now - z.gone >= BACK_MS:
+            event = MapZoneEvent(zid, "enter", now, now, people, "back", tuple(seeing))        # the actions look at the lamps again
+        if not occ or seats or not (z.stay or z.key[2]) or (seeing and now - z.come >= (ENTER_MS if z.stay else 0)):
+            z.gone = None
+        elif z.gone is None and not seeing:
+            z.gone = now
         z.state = "free" if not occ else "occupied" if seeing else "held"
         left = None
         if z.state == "held":

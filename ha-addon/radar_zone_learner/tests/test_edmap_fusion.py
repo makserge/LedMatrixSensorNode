@@ -156,6 +156,26 @@ class FusionTest(unittest.TestCase):
         self.assertEqual(r.kinds(), [("enter", "")])
         self.assertEqual((r.step(a=no("edge")).state, r.kinds()[-1]), ("free", ("leave", "edge")))
 
+    def test_back_in_a_zone_that_is_only_held(self):
+        r = Rig(("a",), 300)
+        r.f.configure([dict(Z, count_passers=True)], {"m0001": ("a",)}, {"m0001": 300})
+        r.step(a=no())
+        r.step(a=yes(r.now))
+        lost = lambda: yes(r.now, held=True, left=200)
+        r.step(a=lost())
+        r.step(8, a=yes(r.now))                                                             # a gap of the radar
+        self.assertEqual((r.f.is_free("m0001"), r.kinds()), (False, [("enter", "")]))
+        r.step(a=lost())
+        self.assertTrue(r.f.is_free("m0001"))                                               # a sighting does not wait for the next second
+        self.assertEqual(r.step(10, a=yes(r.now)).state, "occupied")
+        r.step(a=yes(r.now))
+        self.assertEqual(r.kinds(), [("enter", ""), ("enter", "back")])
+        r = Rig().stay()                                                                    # who has a seat is not back, they are there
+        r.step(100, a=lost())
+        for _ in range(4):
+            r.step(a=yes(r.now))
+        self.assertEqual(r.kinds(), [("enter", "")])
+
     def test_a_seat_has_a_limit(self):
         r = Rig().stay(5)
         self.assertEqual(r.step(299, a=no("hold_expired")).state, "held")
