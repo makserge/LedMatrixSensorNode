@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.15.6 - Two at the same time
+
+- Zones that stay on for people who sit still: when the radar sees two people in such a zone at the same time, it stays on after one of them has left, also
+  when the second one was first seen in the zone and not on the way to it.
+
 ## 0.15.5 - A visitor does not switch off the light of the one who sits
 
 - Zones that stay on for people who sit still: somebody who comes into such a zone while it is on and leaves again no longer ends it. Of two who sit there

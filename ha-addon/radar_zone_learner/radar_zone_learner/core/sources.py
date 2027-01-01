@@ -50,7 +50,7 @@ class Source(Protocol):
         that stands still is none."""
 
     def trails(self) -> tuple:
-        """(track, x_cm, y_cm, born x_cm, born y_cm, has walked) of every track that is not given up yet, for ``leave.stay_min``: who of them came from outside."""
+        """(track, x_cm, y_cm, born x_cm, born y_cm, has walked, [(x_cm, y_cm) of those seen at the same time at its start]) of every track that is not given up yet, for ``leave.stay_min``: who of them came from outside."""
 
     def note_unseen(self, tracks: Sequence[int], secs: int) -> None:
         """Other live sensors cover these tracks and see nobody there; it ends in ``TrackSummary.unseen_by_other_s``."""
