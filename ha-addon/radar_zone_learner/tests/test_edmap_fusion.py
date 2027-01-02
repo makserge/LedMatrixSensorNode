@@ -176,6 +176,18 @@ class FusionTest(unittest.TestCase):
             r.step(a=yes(r.now))
         self.assertEqual(r.kinds(), [("enter", "")])
 
+    def test_lost_before_they_had_a_seat(self):
+        r = Rig()
+        r.f.configure([dict(Z, leave={"stay_min": 5})], {"m0001": ("a",)}, {"m0001": 3})     # shorter than the wait
+        r.step(a=no())
+        for x in (60, 120, 60, 120):
+            r.step(trails=[(("a", 1), x, 40, 300, 40)], a=yes(r.now + 1000))
+        for _ in range(60):
+            z = r.step(a=no())
+        self.assertEqual((z.state, r.kinds()), ("held", [("enter", "")]))
+        r.step(240, a=no())
+        self.assertEqual(r.kinds(), [("enter", ""), ("leave", "limit")])
+
     def test_a_seat_has_a_limit(self):
         r = Rig().stay(5)
         self.assertEqual(r.step(299, a=no("hold_expired")).state, "held")
