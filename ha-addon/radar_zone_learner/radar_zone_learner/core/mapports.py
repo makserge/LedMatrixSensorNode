@@ -32,6 +32,9 @@ class ActionsPort(Protocol):
     def set_paused(self, on: bool) -> None:
         """The 'Zone actions' switch (persistent). Paused: running lists are cancelled, events are only remembered."""
 
+    def at_night(self, zone: str) -> bool:
+        """Are these the hours of the night light of that zone?"""
+
     def last_run_text(self, zone: str) -> str:
         """'Ran at 19:42: Floor lamp on, scene Evening TV.' or ''."""
 
@@ -72,6 +75,7 @@ class NullActions:
     def on_events(self, events, now_ms) -> None: pass
     def tick(self, now_ms, zones) -> None: pass
     def set_paused(self, on) -> None: pass
+    def at_night(self, zone) -> bool: return False
     def last_run_text(self, zone) -> str: return ""
 
 

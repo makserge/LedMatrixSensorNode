@@ -104,7 +104,7 @@ _STATE = {
 }
 
 _LIVE = {
-    "now_ms": T0 + 71_640_000, "rev": 17, "paused": False, "switches": {"live": False, "control": False},
+    "now_ms": T0 + 71_640_000, "rev": 17, "paused": False, "switches": {"live": False, "control": False, "heat": False},
     "sources": [{"id": "s1", "state": "live", "last_ms": T0 + 71_639_000, "why": ""},
                 {"id": "s2", "state": "silent", "last_ms": T0 + 71_460_000, "why": "No data for 3 min; its board is offline (node_two)."}],
     "people": [{"x_cm": 172, "y_cm": 208, "sources": ["s1"]}],
@@ -203,7 +203,7 @@ class FakeMapApi:
         self.png = example_png()
         self.saved = []
         self.suggested, self.refused, self.asked = example_suggest(), [], []
-        self.switched = {"live": False, "control": False}
+        self.switched = {"live": False, "control": False, "heat": False}
 
     def state(self) -> dict:
         s = example_state()
@@ -223,6 +223,20 @@ class FakeMapApi:
     def heat(self, source, kind):
         from radar_zone_learner.shell.editor_http import Reply
         return Reply(200, {"source": source, "kind": kind, "cell_cm": 20, "cells": [[10, 110, 40.0], [30, 150, 900.0], [-50, 210, 12.5]]})
+
+    def heatmap(self, layer, days, part):
+        from radar_zone_learner.shell.editor_http import Reply
+        self.asked_heat = (layer, days, part)
+        return Reply(200, {"layer": layer, "part": part, "cell_cm": 10, "days": ["2027-01-02"], "cells": [[305, 205, 900], [315, 205, 40], [305, 215, 3]]})
+
+    def heatmap_file(self):
+        from radar_zone_learner.shell.editor_http import Reply
+        return Reply(200, {"schema": 1, "zones": [], "days": []}, headers={"Content-Disposition": 'attachment; filename="presence-map-heat.json"'})
+
+    def heatmap_delete(self):
+        from radar_zone_learner.shell.editor_http import Reply
+        self.heat_gone = True
+        return Reply(200, {"ok": True})
 
     def picture(self, sha):
         from radar_zone_learner.shell.editor_http import Reply

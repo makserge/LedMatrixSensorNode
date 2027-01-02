@@ -9,7 +9,7 @@ import logging
 import threading
 from typing import Optional
 
-from ..core import mapgeom, mapmodel, poseest, remotezone, suggest
+from ..core import heatlog, mapgeom, mapmodel, poseest, remotezone, suggest
 from ..core.maptypes import Issue
 from .editor_http import Reply, error
 from .mapstore import PictureError
@@ -52,6 +52,28 @@ class MapApi:
         if heat is None:
             return error(404, "unknown_sensor", "There is no such sensor on the map.")
         return Reply(200, {"source": source, "kind": kind, **heat})
+
+    def _heat_days(self) -> list:
+        """The days that were collected, the newest first: the files, and the one that runs from the worker."""
+        store, now = self.layer.store, self.call(self.layer.heat_today)
+        days = [d for d in (store.load_heat(n) for n in (store.heat_days() if store is not None else ()) if now is None or n != now["day"]) if d is not None]
+        return sorted(days + ([now] if now is not None else []), key=lambda d: d["day"], reverse=True)
+
+    def heatmap(self, layer: str, days: int, part: str) -> Reply:
+        """Map centimetres, unlike ``heat``."""
+        have = self._heat_days()
+        return Reply(200, {"layer": layer, "part": part, "cell_cm": heatlog.CELL_CM, "days": [d["day"] for d in have], "cells": heatlog.picture(have[:days], layer, part)})
+
+    def heatmap_file(self) -> Reply:
+        """Everything that was collected, with the zones as they are now."""
+        doc = self._now_doc()
+        zones = [{k: z[k] for k in ("id", "name", "poly_cm", "margin_cm")} for z in doc["zones"]] if doc is not None else []
+        return Reply(200, {"schema": heatlog.SCHEMA, "zones": zones, "days": self._heat_days()},
+                     headers={"Content-Disposition": 'attachment; filename="presence-map-heat.json"'})
+
+    def heatmap_delete(self) -> Reply:
+        self.call(self.layer.heat_delete)
+        return Reply(200, {"ok": True})
 
     def picture(self, sha: Optional[str]) -> Reply:
         data = self.layer.store.picture(sha) if self.layer.store is not None else None
@@ -162,11 +184,15 @@ class MapApi:
         return Reply(202, {"ok": True, "until_ms": self.call(self.layer.scan, self.layer._clock_ms())})
 
     def switches(self, body: dict) -> Reply:
-        """'Map live data' and 'Map remote control', the same as the switches in Home Assistant; one of them or both."""
-        want = {k: body[k] for k in ("live", "control") if k in body}
+        """'Map live data' and 'Map remote control', the same as the switches in Home Assistant, and 'Collect heat maps'; any of them."""
+        want = {k: body[k] for k in ("live", "control", "heat") if k in body}
         if not want or not all(isinstance(v, bool) for v in want.values()):
             return error(400, "bad_request", "Say on or off.")
-        return Reply(200, {"ok": True, **self.call(lambda: self.layer.set_switches(**want))})
+        try:
+            return Reply(200, {"ok": True, **self.call(lambda: self.layer.set_switches(**want))})
+        except OSError as exc:
+            log.error("a switch could not be stored: %s", exc.__class__.__name__)
+            return self._disk()
 
     # ------------------------------------------------------------ suggested places
     def suggest(self, body: dict) -> Reply:

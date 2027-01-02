@@ -30,6 +30,24 @@ class NightTest(Rig):
     def sun(self, up):
         self.api.now["sun.sun"] = "above_horizon" if up else "below_horizon"
 
+    def test_the_hours_for_the_limit_of_a_seat(self):
+        self.use(room())
+        self.sun(False)
+        self.at(21.9)
+        self.assertEqual((self.runner.at_night("m0001"), self.runner.at_night("m0009")), (False, False))
+        self.at(24 + 5)
+        self.assertTrue(self.runner.at_night("m0001"))                       # before the sun was read: until 7:00
+        self.runner.run_jobs()
+        self.at(24 + 7.5)                                                # a dark winter morning
+        self.runner.at_night("m0001")
+        self.runner.run_jobs()
+        self.assertTrue(self.runner.at_night("m0001"))
+        self.sun(True)
+        self.clock.advance(301)
+        self.runner.at_night("m0001")
+        self.runner.run_jobs()
+        self.assertFalse(self.runner.at_night("m0001"))
+
     def test_from_ten_in_the_evening_until_sunrise(self):
         self.sun(False)
         for hours, got in ((21.9, self.DAY), (22.1, self.ON), (24 + 5, self.ON)):

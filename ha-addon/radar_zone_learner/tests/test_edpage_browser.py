@@ -593,13 +593,37 @@ class ActionsTest(PageCase):
         p.until(on % 1)
         p.until(TICKED % "Map remote control")
         p.until(on % 2)
-        switched(live=True, control=True)
+        switched(live=True, control=True, heat=False)
         if SHOTS:
             p.js("[...document.querySelectorAll('.side .tick')].pop().scrollIntoView({block: 'center'})")
             p.shot(os.path.join(SHOTS, "switches.png"))
         p.until(TICKED % "Map remote control")
         p.until(on % 1)
-        switched(live=True, control=False)
+        switched(live=True, control=False, heat=False)
+
+    def test_heat_maps(self):
+        for size in (DESK, PHONE):
+            p = self.open(size)
+            self.tab("Activity")
+            p.until(TICKED % "Collect heat maps")
+            p.until("document.querySelectorAll('.side input[type=checkbox]:checked').length === 1")
+            self.assertEqual(p.js("document.querySelectorAll('select.hm').length"), 1)
+            p.choose("select[aria-label='Heat map']", "end")
+            p.until("document.querySelector('[data-cells]')?.dataset.cells === '3'")
+            p.choose("select[aria-label='Time of day of the heat map']", "night")
+            p.see("Collected: 1 day.")
+            self.assertEqual(self.srv.map.asked_heat, ("end", 7, "night"))
+            self.fits()
+            if SHOTS:
+                p.js("scrollTo(0, 0)")
+                p.shot(os.path.join(SHOTS, "heat_%d.png" % size[0]))
+            p.click("Delete heat maps")
+            p.see("Everything that was collected for them goes.")
+            p.js("[...document.querySelectorAll('button')].filter(b => b.innerText === 'Delete heat maps').pop().click()")
+            p.see("Heat maps deleted.")
+            self.assertTrue(self.srv.map.heat_gone)
+            self.tab("Live")
+            p.until("!document.querySelector('[data-cells]')")
 
     def test_a_list_that_waits_for_its_conditions(self):
         def prepare(srv):
@@ -845,6 +869,10 @@ class DevicesTest(PageCase):
             p.choose("[data-night-add]", "light.floor_lamp")
             p.until("!!document.querySelector('[data-night=\"light.floor_lamp\"]')")
             p.choose("[data-night-level]", "30")
+            stay = "[...document.querySelectorAll('label.tick')].find(e => e.innerText.includes('Stay on until somebody walks away from it')).querySelector('input')"
+            p.js(stay + ".click()")
+            p.until("!!document.querySelector(\"input[aria-label='Longest stay at night, minutes']\")")
+            p.type("input[aria-label='Longest stay at night, minutes']", "30")
             self.fits()
             if SHOTS:
                 p.js("document.querySelector('.night').scrollIntoView({block: 'center'})")
@@ -853,6 +881,7 @@ class DevicesTest(PageCase):
             z = self.sent()["zones"]
             self.assertEqual(z[2]["night"], {"from": "22:00", "until": "sunrise", "lamps": [{"entity_id": "light.floor_lamp", "brightness_pct": 30}]})
             self.assertNotIn("night", z[0])
+            self.assertEqual((z[2]["leave"]["stay_min"], z[2]["leave"]["stay_night_min"]), (120, 30))
             p.see("Saved.")
             p.js(TICK + ".click()")
             p.until("!document.querySelector('[data-night-add]')")
@@ -860,6 +889,7 @@ class DevicesTest(PageCase):
             p.click("Save")
             p.until("!document.querySelector('[data-night-add]')")
             self.assertNotIn("night", self.sent(n + 1)["zones"][2])
+            self.assertNotIn("stay_night_min", self.sent(n + 1)["zones"][2]["leave"])
 
     def test_a_new_zone_keeps_its_open_parts_when_it_gets_its_id(self):
         p = self.open(prepare=rich_home)

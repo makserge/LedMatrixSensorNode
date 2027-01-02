@@ -131,3 +131,5 @@ pre.yaml{margin:6px 0;background:#f6f7f9;border:1px solid var(--line);border-rad
  .tools .mut{flex-basis:100%;order:9;line-height:1.3}
 }
 .inp.clock { width: 8.5rem; flex: none; }
+.inp.hm { width: auto; flex: none; }
+a.btn { text-decoration: none; }

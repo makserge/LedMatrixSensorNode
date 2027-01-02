@@ -84,7 +84,7 @@ function cleaned(doc, floor) {
         mirror: s.pose.mirror, mirror_mode: s.pose.mirror_mode, ...given(s.pose, "height_cm"), ...given(s.pose, "tilt_deg") }, range_cm: r(s.range_cm), fov_deg: r(s.fov_deg),
       ...(s.beam2 ? { beam2: { turn_deg: r(s.beam2.turn_deg), range_cm: r(s.beam2.range_cm), fov_deg: r(s.beam2.fov_deg) } } : {}) })),
     zones: doc.zones.map((z) => ({ id: z.id, name: z.name, poly_cm: z.poly_cm.map((p) => p.map(r)), count_passers: z.count_passers, margin_cm: z.margin_cm,
-      sources: z.sources, enter: list(z.enter), leave: { after_s: z.leave.after_s, after_mode: z.leave.after_mode, ...list(z.leave), ...given(z.leave, "stay_min") },
+      sources: z.sources, enter: list(z.enter), leave: { after_s: z.leave.after_s, after_mode: z.leave.after_mode, ...list(z.leave), ...given(z.leave, "stay_min"), ...(z.night && z.leave.stay_min !== undefined ? given(z.leave, "stay_night_min") : {}) },
       on_sensor_loss: z.on_sensor_loss, ...(z.night ? { night: z.night } : {}) })) };
 }
 
@@ -105,6 +105,8 @@ function check(doc, floorTooLarge) {
     if (!(z.leave.after_s >= LIMITS.leaveMin && z.leave.after_s <= LIMITS.leaveMax)) bad(at + "/leave/after_s", "The time after leaving must be from 3 seconds to 15 minutes.");
     const stay = z.leave.stay_min;
     if (stay !== null && stay !== undefined && !(stay >= LIMITS.stayMin && stay <= LIMITS.stayMax)) bad(at + "/leave/stay_min", "The longest stay without being seen must be from 5 minutes to 12 hours.");
+    const dark = z.leave.stay_night_min;
+    if (z.night && stay !== undefined && dark !== null && dark !== undefined && !(dark >= LIMITS.stayMin && dark <= LIMITS.stayMax)) bad(at + "/leave/stay_night_min", "The longest stay at night must be from 5 minutes to 12 hours.");
     if (!(z.margin_cm >= LIMITS.marginMin && z.margin_cm <= LIMITS.marginMax)) bad(at + "/margin_cm", "The tolerance at the edge must be from -50 to 100 cm.");
     if (z.night && !z.night.lamps.length) bad(at + "/night/lamps", "Choose at least one lamp for the night, or switch the night light off.");
     if (z.night && !(z.night.from && z.night.until)) bad(at + "/night/from", "Give the time the night light begins and ends.");

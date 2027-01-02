@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.0 - Day, night and heat maps
+
+- *Stay on until somebody walks away from it* can have another limit **at night**, in the hours of the night light of the zone. When the
+  night begins it counts from then on: whoever was not seen for an hour does not sit in the dark at once. Empty: the limit of the day.
+- **Heat maps** for finding better zones: *Collect heat maps* at the end of the tab *Activity* keeps where people were seen, where the radar
+  first saw them and where it lost them, by the hour for 14 days. Shown on the map by day or night, and saved as one file with *Download*.
+  Off until you switch it on; nothing is switched by it, and it stays in the app.
+
 ## 0.16.2 - Lost on the sofa
 
 - In a zone with *Stay on until somebody walks away from it*, somebody the radar loses before they were 5 seconds in one place now has a seat too: if they were

@@ -17,7 +17,7 @@ const DRAFT = "rzl-map-draft", TABS = [["live", "Live"], ["zones", "Zones"], ["r
 const root = document.getElementById("app");
 
 const A = { state: null, live: null, cat: null, catBusy: null, catAt: 0, doc: null, rev: 0, savedJson: "", floorSrc: null, blob: null, blobUrl: null, tab: "live", sel: null,
-  srcSel: null, roomSel: null, corner: null, tool: null, draft: [], rect: null, points: [], pointsM: "", placing: null, heatOn: true, heat: {}, sheet: null, wiz: null, issues: [], saveErr: "",
+  srcSel: null, roomSel: null, corner: null, tool: null, draft: [], rect: null, points: [], pointsM: "", placing: null, heatOn: true, heat: {}, hm: { layer: "", days: "7", part: "all" }, hmGot: {}, sheet: null, wiz: null, issues: [], saveErr: "",
   busy: "", toast: null, lost: false, theirs: false, raw: {}, units: {}, menu: null, more: {}, drag: null, restored: false, adv: {}, idle: {}, pick: null, whole: false, sug: { data: null, q: "", at: 0, busy: false, err: "", seq: 0, edits: {} }, sugSel: null, sugShow: null, room: null };
 
 let queued = false;
@@ -233,7 +233,7 @@ A.test = (id, event) => {
 };
 A.switches = async (want) => {
   const r = await send("api/switches", want);
-  if (r.status === 200) { if (A.live) A.live.switches = { live: r.body.live, control: r.body.control }; } else A.say(r.body.text);
+  if (r.status === 200) { if (A.live) A.live.switches = { live: r.body.live, control: r.body.control, heat: r.body.heat }; } else A.say(r.body.text);
   A.render();
 };
 A.pause = async (on) => {
@@ -295,6 +295,27 @@ A.heatOf = (id, kind) => {
     read("api/heat?source=" + id + "&kind=" + kind).then((r) => { if (r.status === 200 && Array.isArray(r.body.cells)) { A.heat[key].data = r.body; A.render(); } });
   }
   return A.heat[key].data;
+};
+
+// The chosen heat map, read again every minute. Counts are drawn on the scale of seconds: once is a minute.
+A.heatmap = () => {
+  const c = A.hm, key = c.layer + "/" + c.days + "/" + c.part, have = A.hmGot[key];
+  if (!have || Date.now() - have.at > 60000) {
+    const mine = A.hmGot[key] = { at: Date.now(), data: have ? have.data : null }, f = c.layer === "seen" ? 1 : 60;
+    read("api/heatmap?layer=" + c.layer + "&days=" + c.days + "&part=" + c.part).then((r) => { if (r.status === 200 && Array.isArray(r.body.cells)) { mine.data = { ...r.body, cells: r.body.cells.map(([x, y, n]) => [x, y, n * f]) }; A.render(); } });
+  }
+  return A.hmGot[key].data;
+};
+A.dropHeat = () => {
+  A.sheet = { type: "confirm", title: "Delete the heat maps?", text: "Everything that was collected for them goes. The map, the zones and what was learned stay.",
+    ok: "Delete heat maps", danger: true, run: async () => {
+      A.sheet = null;
+      const r = await send("api/heatmap/delete", {});
+      A.hmGot = {};
+      A.say(r.status === 200 ? "Heat maps deleted." : r.body.text);
+      A.render();
+    } };
+  A.render();
 };
 
 function lost(r) { A.lost = r.status === 0 || r.status >= 502; A.render(); }

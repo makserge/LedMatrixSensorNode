@@ -484,6 +484,15 @@ def validate_zone(zone: dict, old: Optional[dict], catalog, allow_system: bool, 
                     issues.append(Issue(_join(p, "stay_min"), "out_of_range",
                                         f"The longest stay without being seen must be between {T.STAY_MIN_MIN} minutes and "
                                         f"{T.STAY_MAX_MIN // 60} hours."))
+            if raw.get("stay_night_min") is not None:
+                night = _int(raw["stay_night_min"], T.STAY_MIN_MIN, T.STAY_MAX_MIN)
+                if night is None:
+                    issues.append(Issue(_join(p, "stay_night_min"), "out_of_range",
+                                        f"The longest stay at night must be between {T.STAY_MIN_MIN} minutes and {T.STAY_MAX_MIN // 60} hours."))
+                elif raw.get("stay_min") is None or not isinstance(zone.get("night"), dict):
+                    issues.append(Issue(_join(p, "stay_night_min"), "no_night",
+                                        "A longest stay at night needs one for the day, and a night light: its hours are the night."))
+                out[event]["stay_night_min"] = night
     loss = zone.get("on_sensor_loss")
     p = _join(path, "on_sensor_loss")
     mode = loss.get("mode") if isinstance(loss, dict) else ("nothing" if loss is None else None)

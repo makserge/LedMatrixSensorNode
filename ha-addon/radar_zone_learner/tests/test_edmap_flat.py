@@ -90,6 +90,7 @@ class RecordingActions:
     def on_events(self, events, now_ms): self.events += events
     def tick(self, now_ms, zones): self.zones = zones
     def set_paused(self, on): self.paused = on
+    def at_night(self, zone): return zone in getattr(self, "night", ())
     def last_run_text(self, zone): return ""
 
 
@@ -330,6 +331,23 @@ class FlatTest(FlatRig, unittest.TestCase):
         self.done = len(self.sent)
         self.run_s(1)
 
+    def test_heat_maps_outlive_a_restart(self):
+        self.start_flat()
+        self.assertEqual(list((self.layer.store.dir).glob("heat*")), [])                 # off: nothing is kept
+        self.layer.set_switches(heat=True)
+        self.enter(walk(*SIT, stay=20))
+        self.run_s(40)
+        day = self.layer.heat_today()
+        self.assertTrue(day["seen"] and day["begin"] and day["end"] and day["sensors"])
+        self.assertEqual(day["visits"][0][1:3], ["m0001", "enter"])
+        self.layer.save(self.clock.clock_ms())
+        again = type(self.layer.store)(self.layer.store.dir.parent)
+        self.assertEqual((again.heat_on(), again.load_heat(day["day"])), (True, day))
+        self.layer.set_switches(heat=False)
+        self.assertEqual((self.layer.heat_today(), again.heat_on(), again.heat_days()), (None, False, [day["day"]]))    # what was collected stays
+        self.layer.delete_map(self.layer.doc["rev"], self.clock.clock_ms())
+        self.assertEqual((again.heat_on(), again.heat_days()), (False, []))
+
     def test_remote_control_of_zones(self):
         lamp = {"action": "light.turn_on", "target": {"entity_id": ["light.sofa"]}, "data": {"brightness_pct": 40}}
         off = {"action": "light.turn_off", "target": {"entity_id": ["light.sofa"]}, "data": {}}
@@ -354,7 +372,7 @@ class FlatTest(FlatRig, unittest.TestCase):
 
         def enter(*steps, **kw):
             return {"enter": {"steps": list(steps), **kw}}
-        bad = ({}, {"after_s": 2}, {"after_s": 20.5}, {"after_s": None}, {"after_mode": "x"}, {"stay_min": 4}, {"stay_min": True}, {"rev": 0, "after_s": 20},
+        bad = ({}, {"after_s": 2}, {"after_s": 20.5}, {"after_s": None}, {"after_mode": "x"}, {"stay_min": 4}, {"stay_min": True}, {"stay_night_min": 4}, {"rev": 0, "after_s": 20},
                {"rev": True, "after_s": 20}, {"zone": "m9999", "after_s": 20}, {"zone": None, "after_s": 20}, {"poly_cm": [[0, 0], [1, 1]]}, {"poly_cm": "x"},
                {"name": ""}, {"count_passers": "x"}, {"margin_cm": 9999}, {"zone": "new", "name": "Door"}, {"zone": "new", "poly_cm": box}, {"sources": []},
                {"id": "x", "after_s": 20}, {"on_sensor_loss": {"mode": "nothing"}}, {"enter": []}, {"enter": {}}, {"enter": {"steps": None}}, {"leave": {"after_s": 5}},
@@ -384,7 +402,13 @@ class FlatTest(FlatRig, unittest.TestCase):
         self.remote(night=light)
         self.assertEqual(self.layer.doc["zones"][0]["night"], light)
         self.assertEqual(json.loads(self.mqtt_last("radar_zones/map/live/data"))["zones"][0]["night"], light)
-        self.remote(night=None)
+        self.remote(stay_min=240, stay_night_min=30)
+        self.assertEqual(json.loads(self.mqtt_last("radar_zones/map/live/data"))["zones"][0]["stay_night_min"], 30)
+        self.remote(stay_night_min=None)
+        self.assertEqual((self.layer.doc["zones"][0]["leave"]["stay_min"], "stay_night_min" in self.layer.doc["zones"][0]["leave"]), (240, False))
+        self.remote(stay_night_min=30)
+        self.remote(night=None)                                                        # without a night light there is no night
+        self.assertNotIn("stay_night_min", self.layer.doc["zones"][0]["leave"])
         self.assertNotIn("night", self.layer.doc["zones"][0])
         self.remote(stay_min=None, enter={"conditions": []})
         self.assertNotIn("stay_min", self.layer.doc["zones"][0]["leave"])
@@ -1051,14 +1075,24 @@ class OverTheWireTest(FlatRig, unittest.TestCase):
         status, heat = self.ask("api/heat?source=s2&kind=presence")
         self.assertEqual((status, heat["source"], bool(heat["cells"])), (200, "s2", True))
         self.assertEqual(self.ask("api/scan", {})[0], 202)
-        self.assertEqual(self.ask("api/live")[1]["switches"], {"live": False, "control": False})
+        self.assertEqual(self.ask("api/live")[1]["switches"], {"live": False, "control": False, "heat": False})
         for bad in ({}, {"live": 1}, {"control": "on"}, {"live": None, "control": True}, {"other": True}):
             self.assertEqual(self.ask("api/switches", bad)[0], 400, bad)
-        self.assertEqual(self.ask("api/switches", {"live": True, "control": True}), (200, {"ok": True, "live": True, "control": True}))
+        self.assertEqual(self.ask("api/switches", {"live": True, "control": True}), (200, {"ok": True, "live": True, "control": True, "heat": False}))
         self.assertEqual(self.mqtt_last("radar_zones/map/control"), "ON")
-        self.assertEqual(self.ask("api/switches", {"control": False})[1], {"ok": True, "live": True, "control": False})
-        self.assertEqual((self.ask("api/live")[1]["switches"], self.mqtt_last("radar_zones/map/control")), ({"live": True, "control": False}, "OFF"))
+        self.assertEqual(self.ask("api/switches", {"control": False})[1], {"ok": True, "live": True, "control": False, "heat": False})
+        self.assertEqual((self.ask("api/live")[1]["switches"], self.mqtt_last("radar_zones/map/control")), ({"live": True, "control": False, "heat": False}, "OFF"))
         self.assertEqual(self.ask("api/learn/undo", {"id": "pose:s1:1"})[0], 404)
+        self.assertEqual((self.ask("api/heatmap")[1]["cells"], self.ask("api/heatmap?layer=x")[0], self.ask("api/heatmap?days=2")[0]), ([], 400, 400))
+        self.assertTrue(self.ask("api/switches", {"heat": True})[1]["heat"])
+        self.run_s(5)
+        heat = self.ask("api/heatmap")[1]
+        self.assertEqual((len(heat["days"]), sum(n for _, _, n in heat["cells"])), (1, 5))
+        self.assertLess(math.dist(heat["cells"][0][:2], SIT[-1]), 30)
+        full = self.ask("api/heatmap/file")[1]
+        self.assertEqual((full["schema"], full["zones"][0]["name"], full["days"][0]["sensors"][0][1]), (1, ans["map"]["zones"][0]["name"], "s1"))
+        self.assertEqual(self.ask("api/heatmap/delete", {})[0], 200)
+        self.assertEqual(self.ask("api/heatmap")[1]["cells"], [])
         self.assertEqual(self.ask("api/map/delete", {"rev": 1})[0], 200)
 
 

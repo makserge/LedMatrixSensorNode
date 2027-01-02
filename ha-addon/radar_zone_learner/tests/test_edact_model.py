@@ -230,6 +230,16 @@ class ZoneTest(unittest.TestCase):
             self.zone["on_sensor_loss"] = loss
             self.assertEqual(len(self.check(self.zone, None, CAT)[1]), n, loss)
 
+    def test_the_longest_stay_at_night(self):
+        self.zone["leave"].update(stay_min=240, stay_night_min=30)
+        self.assertEqual([i.code for i in self.check(self.zone, None, CAT)[1]], ["no_night"])
+        self.zone["night"] = {"from": "22:00", "until": "sunrise", "lamps": [{"entity_id": "light.sofa"}]}
+        self.assertEqual(self.check(self.zone, None, CAT)[0]["leave"]["stay_night_min"], 30)
+        self.zone["leave"]["stay_night_min"] = None
+        self.assertNotIn("stay_night_min", self.check(self.zone, None, CAT)[0]["leave"])
+        self.zone["leave"]["stay_night_min"] = 4
+        self.assertIn("leave/stay_night_min", self.check(self.zone, None, CAT)[1][0].path)
+
     def test_never_raises_and_its_result_is_json(self):
         junk = [None, True, 0, -1, 1.5, 10 ** 400, "", "x", "\ud800", [], [[]], [None], {}, {"a": 1}, {"entity_id": [None]}, [{"action": {}}],
                 [{"action": "light.turn_on", "data": {"brightness_pct": {}}, "target": {"entity_id": [[1]]}}], {"steps": 5, "conditions": "x"},

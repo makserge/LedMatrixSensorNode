@@ -1,5 +1,5 @@
 """Files of the map in ``<data>/map/`` (part A): ``map.json``, ``map.json.bak-<rev>``, ``picture.png``, ``picture.staged.png``,
-``sources.json``, ``places.json``. Worker thread; the picture methods are for page threads too (a lock keeps a save and an upload apart). Not touched here:
+``sources.json``, ``places.json``, ``heat.json`` (is the switch on) and ``heat/<day>.json``. Worker thread; the picture methods are for page threads too (a lock keeps a save and an upload apart). Not touched here:
 ``learn.json``, ``runtime.json`` (part B)."""
 from __future__ import annotations
 
@@ -13,13 +13,14 @@ import zlib
 from pathlib import Path
 from typing import Callable, Optional
 
+from ..core import heatlog
 from ..core.maptypes import MAX_PICTURE_BYTES, MAX_PICTURE_SIDE
 from .persistence import atomic_write
 
 MAP_DIR = "map"
 KEEP_BACKUPS = 5
 KEEP_CORRUPT = 3
-MAP_NAME, PICTURE, STAGED, SOURCES, PLACES = "map.json", "picture.png", "picture.staged.png", "sources.json", "places.json"
+MAP_NAME, PICTURE, STAGED, SOURCES, PLACES, HEAT, HEAT_DIR = "map.json", "picture.png", "picture.staged.png", "sources.json", "places.json", "heat.json", "heat"
 BACKUP_RE = re.compile(r"^map\.json\.bak-([0-9]+)\Z")
 CORRUPT_RE = re.compile(r"^map\.json\.corrupt-([0-9]+)\Z")
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -219,6 +220,39 @@ class MapStore:
             paths += [p.with_name(p.name + ".tmp") for p in paths]
             self._drop(paths + [p for r in (BACKUP_RE, CORRUPT_RE) for _, p in self._numbered(r)])
             self._known = {}
+        self._drop([self.dir / HEAT])
+        self.delete_heat()
+
+    # ------------------------------------------------------------ heat maps
+    def heat_on(self) -> bool:
+        return self._load(HEAT, "heat maps are not collected").get("on") is True
+
+    def set_heat_on(self, on: bool) -> None:
+        self._save(HEAT, {"schema": 1, "on": on})
+
+    def heat_days(self) -> list:
+        """The days there is a file of, the newest first."""
+        try:
+            return sorted((p.stem for p in (self.dir / HEAT_DIR).iterdir() if p.suffix == ".json" and heatlog.DAY_RE.match(p.stem)), reverse=True)
+        except OSError:
+            return []
+
+    def load_heat(self, day: str) -> Optional[dict]:
+        """Any thread. None: there is none, or it cannot be read."""
+        try:
+            return heatlog.clean(json.loads((self.dir / HEAT_DIR / (day + ".json")).read_text(encoding="utf-8")))
+        except (OSError, ValueError, RecursionError):
+            return None
+
+    def save_heat(self, data: dict) -> None:
+        """OSError when it cannot be written. Days that are too old go."""
+        folder = self.dir / HEAT_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        atomic_write(folder / (data["day"] + ".json"), json.dumps(data, separators=(",", ":"), allow_nan=False).encode("utf-8"))
+        self._drop([folder / (d + ".json") for d in self.heat_days()[heatlog.KEEP_DAYS:]])
+
+    def delete_heat(self) -> None:
+        self._drop([self.dir / HEAT_DIR / (d + ".json") for d in self.heat_days()])
 
     # ------------------------------------------------------------ the picture
     def _info(self, name: str) -> Optional[tuple]:
