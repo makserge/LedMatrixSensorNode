@@ -194,6 +194,28 @@ class FusionTest(unittest.TestCase):
         self.assertEqual((r.step(1, a=no("hold_expired")).state, r.kinds()[-1]), ("free", ("leave", "limit")))
         self.assertEqual(r.events[-1].due_ms, r.events[-1].at_ms)
 
+    def test_at_night_a_seat_has_its_own_limit(self):
+        lost = no("hold_expired")
+        def rig():
+            r = Rig()
+            r.f.configure([dict(Z, leave={"stay_min": 240, "stay_night_min": 30})], {"m0001": ("a",)}, {"m0001": 20})
+            r.step(a=no())
+            for _ in range(7):
+                r.step(trails=[(("a", 1), 60, 40, 300, 40)], a=yes(r.now + 1000))
+            return r
+        def step(r, secs, night):
+            r.now += 1000 * secs
+            ev, out = r.f.step(r.now, {"a": {"m0001": lost}}, (), ["m0001"] if night else [])
+            r.events += ev
+            return out["m0001"]
+        r = rig()                                                                       # by day
+        self.assertEqual((step(r, 3600, False).left_s, step(r, 3600, False).state), (4 * 3600 - 3600, "held"))
+        self.assertEqual(step(r, 1, True).left_s, 1800)                                 # the night begins: two hours unseen do not end it at once
+        self.assertEqual((step(r, 1799, True).state, step(r, 1, True).state, r.kinds()[-1]), ("held", "free", ("leave", "limit")))
+        r = rig()                                                                       # seen at night, then the day begins
+        step(r, 1, True)
+        self.assertEqual((step(r, 600, True).left_s, step(r, 1, False).left_s), (1200, 4 * 3600 - 602))
+
     def test_a_seat_survives_a_short_silence_only(self):
         for secs, state in ((15, "held"), (40, "free")):
             r = Rig().stay()

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from ..core import maptypes as T
+from ..core.heatlog import LAYERS, PARTS
 from ..core.roomtypes import MAX_ROOM_BYTES
 
 log = logging.getLogger("radar_zone_learner.editor")
@@ -29,8 +30,9 @@ MIME = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "j
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; "
        "form-action 'none'")
 ACTIVITY_MAX = 60
-GET_ROUTES = ("api/state", "api/live", "api/catalog", "api/heat", "picture.png", "api/room", "api/room/live", "api/room/log")
+GET_ROUTES = ("api/state", "api/live", "api/catalog", "api/heat", "api/heatmap", "api/heatmap/file", "picture.png", "api/room", "api/room/live", "api/room/log")
 POST_ROUTES = {"api/picture": T.MAX_PICTURE_BYTES, "api/map": T.MAX_DOC_BYTES + 1024, "api/map/delete": 4096, "api/scan": 4096, "api/switches": 4096,
+               "api/heatmap/delete": 4096,
                "api/check": T.MAX_DOC_BYTES, "api/test": 4096, "api/learn/undo": 4096, "api/suggest": T.MAX_DOC_BYTES + 1024,
                "api/suggest/no": 4096, "api/suggest/again": 4096, "api/actions/pause": 4096,
                "api/room": MAX_ROOM_BYTES, "api/room/mode": 4096, "api/room/auto": 4096}
@@ -118,6 +120,13 @@ class EditorHttp:
             if not T.SOURCE_ID_RE.match(q("source") or "") or kind not in ("walk", "presence"):
                 return error(400, "bad_query", "Unknown sensor.")
             return self.map_api.heat(q("source"), kind)
+        if path == "api/heatmap":
+            layer, days, part = q("layer") or "seen", q("days") or "7", q("part") or "all"
+            if layer not in LAYERS or part not in PARTS or days not in ("1", "7", "14"):
+                return error(400, "bad_query", "Unknown heat map.")
+            return self.map_api.heatmap(layer, int(days), part)
+        if path == "api/heatmap/file":
+            return self.map_api.heatmap_file()
         return self.map_api.picture(q("v"))
 
     def _room(self):
@@ -146,6 +155,8 @@ class EditorHttp:
             return self.map_api.scan()
         if path == "api/switches":
             return self.map_api.switches(body)
+        if path == "api/heatmap/delete":
+            return self.map_api.heatmap_delete()
         if path == "api/suggest":
             return self.map_api.suggest(body)
         if path == "api/suggest/no":

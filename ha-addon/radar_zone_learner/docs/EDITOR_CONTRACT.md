@@ -146,7 +146,10 @@ from the root of what was sent (`zones/0/enter/steps/1/data/brightness_pct`).
 | `GET ./api/live` | A and B | | `example_live()`; the page asks once a second while it is visible |
 | `GET ./api/catalog?fresh=1` | B | | `example_catalog()`; `{ok: false, error: "no_access"/"unreachable", text}` with 200 |
 | `GET ./api/heat?source=s1&kind=walk` | A | `kind` walk, presence | `{source, kind, cell_cm, cells: [[x, y, seconds]]}` in **radar cm** |
-| `POST ./api/switches` | A | `{live?, control?}` (0.15.3) | `{ok, live, control}`: 'Map live data' and 'Map remote control', also in `api/live` `switches`; 400 |
+| `POST ./api/switches` | A | `{live?, control?, heat?}` (0.15.3, `heat` 0.17.0) | `{ok, live, control, heat}`: 'Map live data', 'Map remote control' and 'Collect heat maps', also in `api/live` `switches`; 400, 500 |
+| `GET ./api/heatmap?layer=seen&days=7&part=all` | A | `layer` seen, begin, end; `days` 1, 7, 14; `part` all, day, night (0.17.0) | `{layer, part, cell_cm, days: ["2027-01-02"], cells: [[x, y, n]]}` in **map cm**; seconds for `seen`, else times |
+| `GET ./api/heatmap/file` | A | | the file to download: `{schema, zones, days}`, see `core/heatlog.py` |
+| `POST ./api/heatmap/delete` | A | | `{ok}` |
 | `POST ./api/suggest` | A | `{map}`, zones not needed | `example_suggest()`: `places[]` `{id, poly_cm, why, minutes, days, at}`, `text` when there is none, `left_out[]`, `cautions[]`, `poses[]` (in force or estimated, in the order of `sources`), `refused[]` `{id, ms, at_cm}` |
 | `POST ./api/suggest/no` | A | `{at}` of a place | `{ok, id}` |
 | `POST ./api/suggest/again` | A | `{id}` of a refusal | `{ok}`; 404 |

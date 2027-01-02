@@ -156,6 +156,7 @@ class MapView {
     if (o.grid) scene.push(h("path", { class: "grid", d: grid(o.box, o.grid), ...wide(1) }));
     (o.rooms || []).forEach((r) => scene.push(this.room(r, o, u, text, wide, circle)));
     (o.heats || []).forEach((q) => scene.push(h("g", { transform: radarMatrix(q.pose, k), class: "heat" }, this.heat(q.data, dropM(q.pose)))));
+    if (o.cells) scene.push(h("g", { transform: "scale(" + k + ")", class: "heat", "data-cells": o.cells.cells.length }, this.heat(o.cells, null)));
     (o.sources || []).forEach((s) => {
       const p = s.pose, poly = s.sector && s.sector.length ? s.sector : sectorPoly(p, s.range_cm, s.fov_deg);
       scene.push(h("polygon", { points: pts(poly, k), class: "sector " + s.cls, ...wide(1), "stroke-dasharray": s.cls === "bad" ? 6 * u + " " + 5 * u : null }));

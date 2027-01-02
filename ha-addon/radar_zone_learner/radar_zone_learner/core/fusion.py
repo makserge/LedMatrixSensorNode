@@ -8,7 +8,8 @@ the zone is empty: when all of those are silent the zone is "unavailable", as if
 
 ``leave.stay_min`` (off when the key is missing): a radar loses people who sit still. Such a zone is on while somebody has a seat in it
 (``seats.py``), and then until the leave delay after its person left is over. It goes on when somebody has been in it for ``ENTER_MS``, so
-that a passer does not switch it on. Without a seat it ends like every other zone.
+that a passer does not switch it on. Without a seat it ends like every other zone. ``leave.stay_night_min``: the limit of a seat during the
+hours of the zone's night light; when they begin it counts from then on, so that nobody is dropped at that moment.
 """
 from __future__ import annotations
 
@@ -28,7 +29,7 @@ START_MS = 30_000                    # a zone nobody has said anything about yet
 
 class _Zone:
     __slots__ = ("key", "since", "state", "occ", "votes", "carry", "born", "delay", "covering", "sure",
-                 "poly", "margin", "stay", "come", "gone", "by", "dark")
+                 "poly", "margin", "stay", "stay_night", "dusk", "come", "gone", "by", "dark")
 
     def __init__(self, key) -> None:
         self.key = key
@@ -43,6 +44,8 @@ class _Zone:
         self.poly: list = []
         self.margin = 0
         self.stay = 0                        # ms of ``leave.stay_min``, 0: off
+        self.stay_night = 0                  # ms of ``leave.stay_night_min``, 0: the same as by day
+        self.dusk = None                     # wall ms since when that one counts
         self.come = None                     # wall ms since when somebody is seen inside
         self.gone = None                     # wall ms since when it is only held and nobody has a seat; not where people may sit unseen without seats
         self.by: tuple = ()                  # the sources of the last sighting or seat
@@ -68,6 +71,7 @@ class Fusion:
             n.delay = int(delays[z["id"]])
             n.poly, n.margin = z["poly_cm"], z["margin_cm"]
             n.stay = 60_000 * int(z.get("leave", {}).get("stay_min") or 0)
+            n.stay_night = 60_000 * int(z.get("leave", {}).get("stay_night_min") or 0)
             if old is not n or not n.stay:
                 self.seats.drop(z["id"])
             n.covering = tuple(covering.get(z["id"], ()))
@@ -96,16 +100,23 @@ class Fusion:
         for z in self.zones.values():
             z.sure.discard(source)
 
-    def step(self, now_ms: int, votes: Mapping[str, Mapping[str, object]], trails: Sequence[tuple] = ()) -> tuple:
-        """``votes``: source id -> zone id -> ZoneVote; ``trails``: those of all sources. Returns ([MapZoneEvent], {zone id: ZoneNow}). No
+    def step(self, now_ms: int, votes: Mapping[str, Mapping[str, object]], trails: Sequence[tuple] = (),
+             night: Sequence[str] = ()) -> tuple:
+        """``votes``: source id -> zone id -> ZoneVote; ``trails``: those of all sources; ``night``: the zones whose night hours it is. Returns ([MapZoneEvent], {zone id: ZoneNow}). No
         event is ever made from time nobody observed: unavailable -> anything and anything -> unavailable are states without an event."""
         events, out = [], {}
         left = self.seats.step(now_ms, trails, self._where, self._inside)
         for zid, z in self.zones.items():
+            z.dusk = (now_ms if z.dusk is None else z.dusk) if z.stay_night and zid in night else None
             ev, out[zid] = self._zone(zid, z, now_ms, votes, zid in left)
             if ev is not None:
                 events.append(ev)
         return events, out
+
+    @staticmethod
+    def _ends(z: _Zone, seen: int) -> int:
+        """Wall ms at which a seat somebody was last seen on is dropped."""
+        return seen + z.stay if z.dusk is None else max(seen, z.dusk) + z.stay_night
 
     def _zone(self, zid: str, z: _Zone, now: int, votes, left_seat: bool) -> tuple:
         if z.born is None:
@@ -145,7 +156,7 @@ class Fusion:
         if dark is not None and now - dark > z.delay * 1000:       # nobody watched for too long: they may have walked out unseen
             self.seats.drop(zid)
         limit = False
-        for q in [q for q in self.seats.of(zid) if now - q.seen >= z.stay]:
+        for q in [q for q in self.seats.of(zid) if now >= self._ends(z, q.seen)]:
             self.seats.seats.remove(q)
             limit = True
         seats = self.seats.of(zid)
@@ -187,7 +198,7 @@ class Fusion:
             left = max([0] + [valid[s].left_s for s in on if valid[s].left_s is not None] + [(u - now + 999) // 1000 for u in z.carry.values()])
         sat = max((q.seen for q in seats), default=None) if z.state == "held" else None
         if sat is not None:
-            left = max(0, (sat + z.stay - now + 999) // 1000)
+            left = max(0, (self._ends(z, sat) - now + 999) // 1000)
         who = seeing or on or [s for s in z.covering if s in z.carry] or list(z.by) if occ else list(valid)
         return event, ZoneNow(zid, z.state, z.since, people, left, tuple(who), z.delay, "", sat)
 

@@ -23,7 +23,8 @@ MAX_STEP_BYTES = 4096
 MAX_NAME = 48
 WAIT_MIN_S, WAIT_MAX_S = 1, 6 * 3600
 LEAVE_MIN_S, LEAVE_MAX_S = 3, 900                    # ``leave.after_s``: the range ``Zone6.tune.cd`` accepts
-STAY_MIN_MIN, STAY_MAX_MIN = 5, 720                   # ``leave.stay_min``: on while somebody has a seat there (``seats.py``); unseen at most this long
+STAY_MIN_MIN, STAY_MAX_MIN = 5, 720                   # ``leave.stay_min``: on while somebody has a seat there (``seats.py``); unseen at most this long;
+                                                      # ``leave.stay_night_min``: the same in the hours of the night light
 MAX_NIGHT_LAMPS = 10                                 # ``night.lamps``
 SENSOR_LOSS_MIN, SENSOR_LOSS_MAX = 1, 24 * 60        # ``on_sensor_loss.after_min``
 MARGIN_MIN_CM, MARGIN_MAX_CM = -50, 100

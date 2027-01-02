@@ -32,7 +32,8 @@ and buttons (and for switches, scenes and scripts that sound like one) nothing i
 stays in one place of it for 5 seconds, or is lost in it after 2 seconds or more and is not seen nearby again for 10 seconds, then has a seat there, and the zone stays on while a seat is taken, although nobody is seen. Only the person of a seat frees
 it: when they are outside the zone and at least 1.2 m from the seat, or sit down in another such zone. Somebody who passes, visits or leaves ends nothing. The
 time after leaving starts when the last seat is free. A seat on which nobody was seen for 120 minutes, or the limit you type (5 minutes to 12 hours), is
-dropped. Such a zone goes on when somebody has been inside for 2 seconds, so that a passer does not switch it on. Limits: somebody who gets out unseen leaves
+dropped. A zone with a *night light* can have a limit of its own for those hours (*at night*), a shorter one for example; when the night begins it counts from
+then on, so that nobody sits in the dark at once. Such a zone goes on when somebody has been inside for 2 seconds, so that a passer does not switch it on. Limits: somebody who gets out unseen leaves
 the zone on until the limit, and somebody the radar first sees within 0.7 m of a person it has lost is taken for that person.
 
 **Night light.** *Use other lamps at night* in a zone: from a time you choose until sunrise (from `sun.sun` of Home Assistant; 7:00 if it has none) or
@@ -70,6 +71,11 @@ moves nothing on the map. It tells what the radar sees at 1, 2 and 3 m; the view
 LD2454, its range and its viewing angle. The arc is the distance it reports (`<node_prefix>/radar/ld2412/data`), solid for moving and dotted for still. It is
 no spot, because this radar does not know the direction. Nothing is switched by it.
 
+**Heat maps.** *Collect heat maps* at the end of the tab *Activity* keeps, by the hour and for 14 days, where people were seen, where the radars first saw
+somebody and where they lost them, when your zones were entered and left, and where the radars hung. Choose above the map what it shows: the layer, the days and the time of
+day. It is for finding better zones; nothing is switched by it. It is off until you switch it on and then stays on over a start. The files stay in the data folder
+of the app (and so in backups of Home Assistant). *Download* saves everything with your zones in one file: it tells when you are at home, so mind whom you give it to.
+
 **Live data for a script.** The switch *Map live data* (`switch.radar_zones_map_live`, also on the page at the end of the tab *Activity*) fills `sensor.radar_zones_map_live_data`: its attributes `sensors`, `people`
 (map centimetres) and `zones` are what the map shows, sent once a second at most and only when something changed. `activity` holds the
 15 newest lines of *Activity* with their reasons (names of your zones and devices among them). It is off, and off again after every start
@@ -79,7 +85,7 @@ of the app. The recorder of Home Assistant keeps the positions while it is on; e
 hangs and looks: publish `{"rev": 12, "node": "radar_node", "heading_deg": 180, "mirror": true}` to `radar_zones/map/pose/set`, not retained. `rev` must be the
 one in *Map live data*, so that a newer map is never overwritten; `x_cm`, `y_cm`, `height_cm` and `tilt_deg` may be given too. For a zone publish
 `{"rev": 12, "zone": "m0003", "poly_cm": [[0, 0], [90, 0], [90, 60], [0, 60]], "after_s": 20}` to `radar_zones/map/zone/set`; `"zone": "new"` with a `name` and a
-`poly_cm` adds one. It may also hold `name`, `margin_cm`, `count_passers`, `after_mode` (`auto` or `fixed`), `stay_min` (minutes, `null` = off) and
+`poly_cm` adds one. It may also hold `name`, `margin_cm`, `count_passers`, `after_mode` (`auto` or `fixed`), `stay_min` (minutes, `null` = off), `stay_night_min` (the same for the hours of the night light) and
 `night` (`{"from": "22:00", "until": "sunrise", "lamps": [{"entity_id": "light.strip", "brightness_pct": 30}]}`, `null` = none). What a
 zone does is set with `"enter"` and `"leave"`, each with `steps` and `conditions` as the page stores them:
 `{"steps": [{"action": "light.turn_on", "target": {"entity_id": ["light.sofa"]}, "data": {"brightness_pct": 40}}], "conditions": [{"type": "state", "entity_id":

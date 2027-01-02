@@ -16,7 +16,7 @@ import re
 from collections import deque
 from dataclasses import replace
 
-from ..core import mapgeom, mapmodel, poseest, remotezone
+from ..core import heatlog, mapgeom, mapmodel, poseest, remotezone
 from ..core.fusion import COVER_MIN, MERGE_M, Fusion, clusters
 from ..core.mapports import NullActions, NullLearning
 from ..core.maptypes import ExtraTopic, LogEntry, SourceMessage, ZoneNow
@@ -38,6 +38,7 @@ CHECK_AGAIN_MS = 3_600_000               # a sensor without enough walking is lo
 PROBLEM_MS = 60_000                      # a sensor must be missing for this long to be called a problem
 MISSED_MS = 60_000                       # 'walked through' is told once a minute for a zone
 LOG_MAX = 60
+HEAT_SAVE_MS = 600_000                   # the heat map of the day is written this often
 LIVE_LINES = 15                      # lines of Activity in the live data
 NO_MAX = 100                             # remembered places somebody said no to
 POSE_KEYS = ("x_cm", "y_cm", "height_cm", "tilt_deg", "heading_deg")       # what 'Map remote control' may set, and ``mirror``
@@ -86,6 +87,9 @@ class MapLayer(ExplainLayer):
         self.remote_zone = None               # fn(payload) for a zone, on a thread; set by the wiring
         self._remote_thread: Optional[threading.Thread] = None
         self._remote: Optional[dict] = None   # what became of the last one
+        self._heat_on = False                 # the switch 'Collect heat maps': kept over a start
+        self._heat: Optional[heatlog.HeatLog] = None
+        self._heat_saved = 0
 
     def _map_clear(self) -> None:
         self._zones: dict = {}                # zone id -> ZoneNow of the last step
@@ -138,6 +142,7 @@ class MapLayer(ExplainLayer):
     def save(self, now_ms: int) -> None:
         super().save(now_ms)
         self._map_safe(self._save_sources)
+        self._map_safe(self._save_heat)
 
     def shutdown(self, now_ms: int) -> None:
         self._map_safe(self.room.stop)
@@ -145,6 +150,7 @@ class MapLayer(ExplainLayer):
         self._live_on = self._control_on = False
         self._map_safe(self.mpub.live, None)
         self._map_safe(self.mpub.control, False)
+        self._map_safe(self._save_heat)
         self._map_safe(self.mpub.update, {}, self.actions.paused)          # nobody watches the zones any more
         super().shutdown(now_ms)
 
@@ -154,6 +160,7 @@ class MapLayer(ExplainLayer):
         self._map_safe(self.learning.reset)
         self._map_safe(self._forget_map)
         self._map_safe(self._keep_no, ())
+        self._map_safe(self.heat_delete)
 
     def _more_facts(self) -> dict:
         """For the learner's page and its text sensors: they must not say 'no zones' when there are some on the map."""
@@ -220,6 +227,7 @@ class MapLayer(ExplainLayer):
         if self.store is not None:
             self._no = clean_no(self.store.load_places())
             self._no_n = max([0] + [int(d["id"][1:]) for d in self._no])
+            self._heat_on = self.store.heat_on()
         if doc is not None:
             data = self.store.load_sources()
             self.poses = poseest.PoseTracker(data.get("poses"))
@@ -357,10 +365,18 @@ class MapLayer(ExplainLayer):
             self._save_sources()
 
     def switches(self) -> dict:
-        """Any thread. 'Map live data' and 'Map remote control'."""
-        return {"live": self._live_on, "control": self._control_on}
+        """Any thread. 'Map live data', 'Map remote control' and 'Collect heat maps'."""
+        return {"live": self._live_on, "control": self._control_on, "heat": self._heat_on}
 
-    def set_switches(self, live: Optional[bool] = None, control: Optional[bool] = None) -> dict:
+    def set_switches(self, live: Optional[bool] = None, control: Optional[bool] = None, heat: Optional[bool] = None) -> dict:
+        if heat is not None and heat != self._heat_on:
+            if self.store is None:
+                raise OSError("no data folder")
+            self.store.set_heat_on(heat)
+            self._heat_on = heat
+            if not heat:
+                self._map_safe(self._save_heat)
+                self._heat = None
         if live is not None:
             self._live_on = live
             self.mpub.live(self._live_data())
@@ -437,7 +453,7 @@ class MapLayer(ExplainLayer):
         self._room_states = states
         self._note_unseen(states, now_ms)
         events, zones = self.fusion.step(now_ms, {sid: s.votes() for sid, s in self.sources.items()},
-                                         [t for s in self.sources.values() for t in s.trails()])
+                                         [t for s in self.sources.values() for t in s.trails()], self._at_night())
         spells, tracks = [], []
         for s in self.sources.values():
             a, b = s.drain()
@@ -449,9 +465,48 @@ class MapLayer(ExplainLayer):
         self._note_missed(now_ms)
         self.mpub.update(self._zones, self.actions.paused)
         self._make_view(now_ms, states)
+        if self._heat_on:
+            self._map_safe(self._heat_step, now_ms, states, events)
         self.mpub.live(self._live_data())
         self.mpub.control(self._control_on)
         return events, self._zones, spells, tracks
+
+    def _at_night(self) -> list:
+        """The zones with a limit of their own for the night whose night it is."""
+        return [z["id"] for z in self.doc["zones"] if z["leave"].get("stay_night_min") and self.actions.at_night(z["id"])]
+
+    # ------------------------------------------------------------ heat maps
+    def _heat_step(self, now_ms: int, states: dict, events: list) -> None:
+        t = self.time_model.local(now_ms)
+        day = heatlog.day_name(t.date_ord)
+        if self._heat is None:
+            self._heat = heatlog.HeatLog(day, self.store.load_heat(day))
+            self._heat_saved = now_ms
+        elif self._heat.day != day:
+            self._map_safe(self._save_heat)
+            self._heat, self._heat_saved = self._heat.next_day(day), now_ms
+        live = [sid for sid, n in states.items() if n.state == "live"]
+        self._heat.step(now_ms, t.sec_of_day // 3600, [(p["x_cm"], p["y_cm"]) for p in self.view["live"]["people"]],
+                        [q for sid in live for q in self.sources[sid].trails()], live, {sid: self.sources[sid].cfg["pose"] for sid in live})
+        self._heat.note(events)
+        if now_ms - self._heat_saved >= HEAT_SAVE_MS:
+            self._heat_saved = now_ms
+            self._save_heat()
+
+    def _save_heat(self) -> None:
+        if self._heat is not None and self._heat.dirty:
+            self.store.save_heat(self._heat.export())
+            self._heat.dirty = False
+
+    def heat_today(self) -> Optional[dict]:
+        """On the worker: a copy of the day that runs, None while nothing is collected."""
+        return self._heat.export() if self._heat is not None else None
+
+    def heat_delete(self) -> None:
+        """On the worker. Collecting goes on."""
+        self._heat = None
+        if self.store is not None:
+            self.store.delete_heat()
 
     def _note_unseen(self, states: dict, now_ms: int) -> None:
         """Somebody one sensor sees where another live one covers the place and sees nobody: evidence for part B's ignore areas."""
@@ -783,6 +838,7 @@ class MapLayer(ExplainLayer):
         if base_rev != self.doc["rev"]:
             return False
         self.store.delete()
+        self._heat_on, self._heat = False, None
         self.poses = poseest.PoseTracker()
         self._no = ()
         self._bring(None, now_ms)

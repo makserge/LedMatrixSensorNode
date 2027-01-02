@@ -59,6 +59,7 @@ STEP_RETRIES = 2
 RETRY_S = 2
 FLAP_RUNS, FLAP_WINDOW_S, FLAP_PAUSE_S = 60, 3600, 600    # 30 visits an hour: a kitchen has 20
 RESUME_LATE_S = 600                               # the rest of an "entered" list that is overdue by more is dropped after a restart or a silence
+SUN_EVERY_S, SUN_OLD_S = 300, 3600                     # how often the sun is asked for, and how long an answer counts
 DARK_REST_S = 120                                 # after a restart or a brake: a "left" list does not wait longer for a sensor
 LEFT_WAIT_MAX_S = 3600                            # a leave delay read from the file is no longer than this, whatever the clock did
 KEEP_DONE_S = 120                                 # a finished run stays in ``view`` this long, for the page
@@ -249,6 +250,8 @@ class ActionRunner(NullActions):
         old = self._load()
         self._paused = old.get("paused") is True
         self._seq = old["seq"] if isinstance(old.get("seq"), int) and not isinstance(old.get("seq"), bool) else 0
+        self._sun: Optional[tuple] = None                      # (monotonic s, state of sun.sun)
+        self._sun_next = float("-inf")
         self._old = old["zones"] if isinstance(old.get("zones"), dict) else {}
 
     # ------------------------------------------------------------ runtime.json
@@ -766,6 +769,24 @@ class ActionRunner(NullActions):
             self._name(r)
             self._changed()
         return True
+
+    def at_night(self, zone: str) -> bool:
+        """Worker: the hours of the night light of that zone. The sun is read on a thread; until it is known the night ends at 7:00."""
+        with self._lock:
+            z = self._zones.get(zone)
+            if z is None or z.night is None:
+                return False
+            minute, mono = self.time_model.local(self.clock_ms()).sec_of_day // 60, self.monotonic()
+            if M.asks_sun(z.night, minute) and mono >= self._sun_next:
+                self._sun_next = mono + SUN_EVERY_S
+                self._jobs.put(self._read_sun)
+            return M.is_night(z.night, minute, self._sun[1] if self._sun is not None and mono - self._sun[0] < SUN_OLD_S else None)
+
+    def _read_sun(self) -> None:
+        try:
+            self._sun = (self.monotonic(), self.api.states(["sun.sun"]).get("sun.sun"))
+        except HaError:
+            pass                                                  # asked again soon; the last answer holds for a while
 
     def _unanswered(self, r: _Run, exc: HaError) -> None:
         """Home Assistant did not answer a question before the list began."""

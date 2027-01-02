@@ -2,6 +2,7 @@
 import { btn, chip, clock, field, h, input, note, seg, tick } from "./ui.js";
 import { seenHeights, turn } from "./geom.js";
 import { outline, shown } from "./suggest.js";
+import { heatPanel, heatTools } from "./heatpanel.js";
 import { LIMITS, covering, dropSource, homeBox, num, scaleOf } from "./docmodel.js";
 
 const STATES = { occupied: ["on", "occupied"], held: ["held", "held"], free: ["off", "free"], unavailable: ["warn", "unavailable"], no_sensor: ["warn", "no sensor"], starting: ["off", "starting"] };
@@ -80,7 +81,7 @@ function scene(A) {
   }
   if (tab === "sensors") return { ...o, heats: A.srcSel ? heats(A, "walk", A.srcSel) : heats(A, "walk"), rooms: named(A), sources: sourceShapes(A, true), ignore: ignored(A), zones: A.doc.zones.map((z) => ({ ...z, cls: "faint" })) };
   if (tab === "map") return { ...o, rooms: sizeShapes(A), rect: A.rect, measure: A.tool === "measure" ? A.points : null };
-  return { ...o, rooms: named(A), sources: sourceShapes(A), ignore: ignored(A), zones: A.doc.zones.map((z) => ({ ...z, cls: zoneClass(A, z) })), people: A.live ? A.live.people : [] };
+  return { ...o, rooms: named(A), sources: sourceShapes(A), ignore: ignored(A), zones: A.doc.zones.map((z) => ({ ...z, cls: zoneClass(A, z) })), cells: tab === "activity" && A.hm.layer ? A.heatmap() : null, people: A.live ? A.live.people : [] };
 }
 
 function sizeShapes(A) {
@@ -119,6 +120,7 @@ function tabTools(A) {
       btn("Mark a room", () => A.useTool("room"), "sm" + (A.tool === "room" ? " sel" : "")),
       hint(A.tool === "measure" ? "Tap two points whose distance you know." : A.tool === "room" ? "Drag from one corner of the room to the opposite one." : "Tap a room to find it in the list.")];
   }
+  if (tab === "activity") return heatTools(A);
   return [chip("on", "occupied"), chip("held", "held"), chip("off", "free"), chip("warn", "no sensor"), hint("Red dot: a person now.")];
 }
 
@@ -185,7 +187,7 @@ function activityPanel(A) {
     h("h3", null, "What happened"), log(A, L.activity, "Nothing yet."),
     h("h3", null, "Adjusted by itself"), adjusted(A, L.adjusted),
     h("p", { class: "small mut" }, "Only leave delays (never below what you typed), ignored spots and the direction of a sensor left on \u201cAuto\u201d are adjusted. Zones and actions are never moved, added or deleted."),
-    remotePanel(A),
+    heatPanel(A), remotePanel(A),
     h("p", { class: "small" }, h("a", { href: "./status" }, "Status of the learner")), h("p", { class: "small mut" }, "Version " + A.state.version)];
 }
 

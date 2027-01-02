@@ -12,7 +12,7 @@ from . import actionmodel as M
 from .mapmodel import NEW_LEAVE
 
 ZONE_KEYS = ("name", "poly_cm", "margin_cm", "count_passers")
-LEAVE_KEYS = ("after_s", "after_mode", "stay_min")
+LEAVE_KEYS = ("after_s", "after_mode", "stay_min", "stay_night_min")
 LIST_KEYS = ("conditions", "steps")
 DOMAINS = ("light", "switch", "fan")
 ACTIONS = tuple("%s.%s" % (d, a) for d in DOMAINS for a in ("turn_on", "turn_off"))
@@ -69,7 +69,7 @@ def change(doc: Optional[dict], got: object) -> dict:
         raise Refused("The command changes nothing.")
     if not _whole(leave.get("after_s", T.LEAVE_MIN_S), T.LEAVE_MIN_S, T.LEAVE_MAX_S) or leave.get("after_mode", "auto") not in ("auto", "fixed"):
         raise Refused("The time after leaving is not valid.")
-    if leave.get("stay_min") is not None and not _whole(leave["stay_min"], T.STAY_MIN_MIN, T.STAY_MAX_MIN):
+    if any(leave.get(k) is not None and not _whole(leave[k], T.STAY_MIN_MIN, T.STAY_MAX_MIN) for k in ("stay_min", "stay_night_min")):
         raise Refused("The longest stay without being seen is not valid.")
     zones = list(doc["zones"])
     if got.get("zone") == "new":
@@ -92,12 +92,16 @@ def change(doc: Optional[dict], got: object) -> dict:
         zone[e] = {**zone[e], **new}
     zone["leave"] = {**zone["leave"], **leave}
     if zone["leave"].get("stay_min", 0) is None:                 # null switches the rule off
-        del zone["leave"]["stay_min"]
+        zone["leave"] = {k: v for k, v in zone["leave"].items() if k not in ("stay_min", "stay_night_min")}
+    if zone["leave"].get("stay_night_min", 0) is None:           # null: the same as by day
+        del zone["leave"]["stay_night_min"]
     if "night" in got:                                           # null: no night light
         if got["night"] is not None and not isinstance(got["night"], dict):
             raise Refused("The night light could not be read.")
         zone.pop("night", None)
         if got["night"] is not None:
             zone["night"] = got["night"]
+        elif "stay_night_min" not in got:                        # without a night light there is no night
+            zone["leave"].pop("stay_night_min", None)
     zones[at] = zone
     return {**doc, "zones": zones}
