@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.2 - Lost on the sofa
+
+- In a zone with *Stay on until somebody walks away from it*, somebody the radar loses before they were 5 seconds in one place now has a seat too: if they were
+  inside for 2 seconds or more and nobody is seen nearby for 10 seconds. Until now the light went off after the time after leaving, although they sat there. The
+  cost: when the radar loses somebody inside who then leaves unseen, the zone stays on until the limit you typed.
+
 ## 0.16.1 - Coming back at night
 
 - Somebody comes back before the time after leaving is over, it has become night meanwhile, and the lamps they had are off: they get the night light. Until now the

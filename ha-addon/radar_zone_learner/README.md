@@ -29,7 +29,7 @@ dimmed. Type once how long to wait after everyone has left. The cross removes a 
 and buttons (and for switches, scenes and scripts that sound like one) nothing is chosen until you do it. Nothing runs until you press *Save*.
 
 **People who sit still.** Some radars see somebody walk but lose them once they sit. For such a zone tick *Stay on until somebody walks away from it*. Whoever
-stays in one place of it for 5 seconds then has a seat there, and the zone stays on while a seat is taken, although nobody is seen. Only the person of a seat frees
+stays in one place of it for 5 seconds, or is lost in it after 2 seconds or more and is not seen nearby again for 10 seconds, then has a seat there, and the zone stays on while a seat is taken, although nobody is seen. Only the person of a seat frees
 it: when they are outside the zone and at least 1.2 m from the seat, or sit down in another such zone. Somebody who passes, visits or leaves ends nothing. The
 time after leaving starts when the last seat is free. A seat on which nobody was seen for 120 minutes, or the limit you type (5 minutes to 12 hours), is
 dropped. Such a zone goes on when somebody has been inside for 2 seconds, so that a passer does not switch it on. Limits: somebody who gets out unseen leaves

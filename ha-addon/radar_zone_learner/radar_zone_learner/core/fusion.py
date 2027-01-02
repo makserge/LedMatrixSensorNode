@@ -100,7 +100,7 @@ class Fusion:
         """``votes``: source id -> zone id -> ZoneVote; ``trails``: those of all sources. Returns ([MapZoneEvent], {zone id: ZoneNow}). No
         event is ever made from time nobody observed: unavailable -> anything and anything -> unavailable are states without an event."""
         events, out = [], {}
-        left = self.seats.step(trails, self._where, self._inside)
+        left = self.seats.step(now_ms, trails, self._where, self._inside)
         for zid, z in self.zones.items():
             ev, out[zid] = self._zone(zid, z, now_ms, votes, zid in left)
             if ev is not None:
@@ -152,7 +152,7 @@ class Fusion:
         z.come = (now if z.come is None else z.come) if seeing else None
         occ = bool(on or z.carry)
         if z.stay:
-            if seats:
+            if seats or (z.occ and self.seats.waits(zid)):
                 occ = True
             elif z.occ is False:
                 occ = bool(seeing) and now - z.come >= ENTER_MS

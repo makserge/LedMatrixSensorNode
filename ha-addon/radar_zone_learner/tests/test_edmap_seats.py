@@ -24,7 +24,7 @@ class Rig:
         self.now += 1000
         keys = {(k[0], int(k[1:])): p for k, p in points.items()}
         self.born = {k: self.born.get(k, p) for k, p in keys.items()}
-        self.freed += sorted(self.s.step([(k, *p, *self.born[k], self.now) for k, p in keys.items()], where, inside))
+        self.freed += sorted(self.s.step(self.now, [(k, *p, *self.born[k], self.now) for k, p in keys.items()], where, inside))
 
     def rows(self, n, **points):
         for _ in range(n):
@@ -56,6 +56,49 @@ class SeatsTest(unittest.TestCase):
         r.rows(20, a1=(300, 300))                                    # in no zone
         for k in range(12):
             r.row(a2=(210 + 60 * (k % 3), 80))                       # goes to and fro
+        self.assertEqual(r.n, (0, 0))
+
+    def test_lost_in_the_zone_before_five_seconds(self):
+        """2027-01-02: on the sofa for 8 s, never 5 s in one place, then not seen any more."""
+        r = Rig()
+        for p in ((60, 150), (85, 123), (100, 103), (100, 104), (84, 20)):
+            r.row(a1=p)
+        r.rows(9)
+        self.assertEqual((r.n, r.s.waits("sofa")), ((0, 0), True))
+        r.row()
+        self.assertEqual((r.n, r.s.waits("sofa")), ((0, 1), False))
+        for x in (110, 190, 260):                                    # seen again at the seat, and away
+            r.row(a2=(x, 20))
+        self.assertEqual((r.n, r.freed), ((0, 0), ["sofa"]))
+
+    def test_lost_on_the_way_through(self):
+        def lost(**then):
+            r = Rig()
+            for y in (190, 120, 60):
+                r.row(a1=(50, y))
+            r.rows(3)
+            r.rows(1, **then)
+            r.rows(20)
+            return r.n
+        self.assertEqual(lost(), (0, 1))
+        self.assertEqual(lost(a2=(150, 60)), (0, 0))                 # goes on beside it
+        self.assertEqual(lost(a2=(390, 290)), (0, 1))                # somebody else, too far for 4 s
+        r = Rig()                                                    # inside for a moment only
+        r.row(a1=(150, 100))
+        r.rows(2, a1=(95, 100))
+        r.rows(20)
+        self.assertEqual(r.n, (0, 0))
+        r = Rig()                                                    # one body as two points, one of them ends
+        r.rows(3, a1=(50, 100), a2=(80, 120))
+        r.row(a2=(130, 120))
+        r.row(a2=(190, 250))
+        r.rows(20)
+        self.assertEqual(r.n, (0, 0))
+        r = Rig()
+        r.rows(3, a1=(50, 100))
+        r.row()
+        r.s.drop("sofa")                                             # the zone was changed
+        r.rows(20)
         self.assertEqual(r.n, (0, 0))
 
     def test_others_free_nothing(self):
